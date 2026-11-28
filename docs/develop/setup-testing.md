@@ -29,6 +29,26 @@ formatting, crate roots, the diff and all workspace library tests. Use
 `cargo build --workspace` when all workspace members need building. Run the final
 [handoff validation](#verification) after the work is ready.
 
+### Try saved model cards in the terminal
+
+Build the CLI and start the local model card preview from the repository root
+with Node 22 or later.
+
+```bash
+cargo build --locked -p colossus-cli --bin colossus
+node scripts/preview-model-cards.mjs
+```
+
+Pass `--binary PATH` to use a different build. In `/models`, expand `demo` and
+choose `demo/long-context`. Edit the card and press Enter to save and use it.
+Send a message to see which output limit and streaming setting reached the demo
+provider. Use `/exit`, run the launcher again, and reopen the saved card to
+verify that the settings persisted.
+
+The launcher uses a loopback provider and a separate journal in
+`~/.colossus-tests/tui-model-card-preview`. It supplies its own demo credential.
+The provider test runs with `node --test scripts/preview-model-cards.test.mjs`.
+
 ## Prerequisites
 
 - Rust `1.96`, edition `2024`, rustfmt and Clippy, as pinned in `rust-toolchain.toml`.
