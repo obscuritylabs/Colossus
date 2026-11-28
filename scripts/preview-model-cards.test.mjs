@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { openPreview } from "./preview-model-cards.mjs";
+import {
+  openPreview,
+  preparePreviewDirectories,
+} from "./preview-model-cards.mjs";
 
 async function close(server) {
   await new Promise((resolve, reject) => {
@@ -12,14 +15,23 @@ async function close(server) {
 }
 
 test("the loopback demo keeps its connection and supports both streaming settings after a restart", async (t) => {
-  const workspace = await fs.mkdtemp(join(tmpdir(), "colossus-model-preview-"));
-  t.after(async () => {
-    await fs.rm(join(workspace, "preview-state.json"), { force: true });
-    await fs.rmdir(workspace);
-  });
-  const first = await openPreview(workspace);
+  // Windows temporary directories can grant other users replacement rights.
+  const parent =
+    process.platform === "win32"
+      ? (process.env.COLOSSUS_NATIVE_TEST_ROOT ?? homedir())
+      : tmpdir();
+  const profile = await fs.mkdtemp(join(parent, "colossus model preview-"));
+  t.after(() => fs.rm(profile, { recursive: true, force: true }));
+  const layout = await preparePreviewDirectories(profile);
+  const { root, workspace, home, workflows, temp } = layout;
+  assert.deepEqual(await fs.readdir(profile), [".colossus-model-card-preview"]);
+  for (const directory of [workspace, home, workflows, temp]) {
+    assert.equal(dirname(directory), root);
+  }
+  const first = await openPreview(root);
   try {
-    await assert.rejects(openPreview(workspace), { code: "EADDRINUSE" });
+    assert.deepEqual(await fs.readdir(workspace), []);
+    await assert.rejects(openPreview(root), { code: "EADDRINUSE" });
     const response = await fetch(`${first.origin}/v1/models`);
     assert.equal(response.status, 200);
     const { data } = await response.json();
@@ -33,7 +45,8 @@ test("the loopback demo keeps its connection and supports both streaming setting
     await close(first.server);
   }
 
-  const restarted = await openPreview(workspace);
+  assert.deepEqual(await preparePreviewDirectories(profile), layout);
+  const restarted = await openPreview(root);
   try {
     assert.equal(restarted.origin, first.origin);
     assert.deepEqual(restarted.state, first.state);
@@ -49,20 +62,35 @@ test("the loopback demo keeps its connection and supports both streaming setting
       });
     const complete = await turn(false);
     assert.equal(complete.status, 200);
-    const { choices } = await complete.json();
+    const { id, choices } = await complete.json();
+    assert.match(id, /\S/u);
+    assert.equal(choices[0].finish_reason, "stop");
     assert.match(
       choices[0].message.content,
       /demo\/long-context\. Output limit 2048\. Streaming off/,
     );
 
     const streamed = await turn(true);
+    assert.equal(streamed.status, 200);
     assert.equal(streamed.headers.get("content-type"), "text/event-stream");
-    const events = await streamed.text();
+    const frames = (await streamed.text()).split(/\r?\n\r?\n/u);
+    assert.equal(frames.pop(), "");
+    assert.equal(frames.pop(), "data: [DONE]");
+    const chunks = frames.map((frame) => {
+      assert.ok(frame.startsWith("data: "));
+      return JSON.parse(frame.slice("data: ".length));
+    });
+    assert.ok(chunks.length > 0);
+    assert.match(chunks[0].id, /\S/u);
+    for (const chunk of chunks) {
+      assert.equal(chunk.id, chunks[0].id);
+    }
+    const streamedChoices = chunks.flatMap((chunk) => chunk.choices);
+    assert.equal(streamedChoices.at(-1).finish_reason, "stop");
     assert.match(
-      events,
+      streamedChoices.map((choice) => choice.delta.content ?? "").join(""),
       /demo\/long-context\. Output limit 2048\. Streaming on/,
     );
-    assert.match(events, /data: \[DONE\]\n\n$/u);
 
     const invalid = await turn("auto");
     assert.equal(invalid.status, 400);
@@ -77,4 +105,16 @@ test("the loopback demo keeps its connection and supports both streaming setting
   } finally {
     await close(restarted.server);
   }
+
+  // Losing the key file must never replace the identity of a retained journal.
+  await fs.writeFile(join(home, "state.redb"), "retained journal");
+  const stateFile = join(root, "preview-state.json");
+  await fs.unlink(stateFile);
+  await assert.rejects(openPreview(root), /state|journal/i);
+  await assert.rejects(fs.stat(stateFile), { code: "ENOENT" });
+
+  // A linked workspace would make the private home visible to the TUI again.
+  await fs.rmdir(workspace);
+  await fs.symlink(home, workspace, "junction");
+  await assert.rejects(preparePreviewDirectories(profile), /preview/i);
 });

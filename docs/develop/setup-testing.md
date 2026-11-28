@@ -40,13 +40,14 @@ node scripts/preview-model-cards.mjs
 ```
 
 Pass `--binary PATH` to use a different build. In `/models`, expand `demo` and
-choose `demo/long-context`. Edit the card and press Enter to save and use it.
-Send a message to see which output limit and streaming setting reached the demo
-provider. Use `/exit`, run the launcher again, and reopen the saved card to
-verify that the settings persisted.
+choose `demo/long-context`. Set an output limit and streaming preference, then
+press Enter to save and use the card. Send a message and compare the provider’s
+reply with those settings. Use `/exit` and run the launcher again. In `/models`,
+highlight the saved card and press Ctrl-E to inspect its values.
 
-The launcher uses a loopback provider and a separate journal in
-`~/.colossus-tests/tui-model-card-preview`. It supplies its own demo credential.
+The launcher supplies a demo credential and runs the provider on loopback.
+It keeps the journal and its keys under `~/.colossus-model-card-preview/`,
+outside the preview’s `workspace/` directory.
 The provider test runs with `node --test scripts/preview-model-cards.test.mjs`.
 
 ## Prerequisites

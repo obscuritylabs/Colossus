@@ -580,6 +580,7 @@ trap - EXIT HUP INT TERM
 "${NODE:-node}" --test "$script_dir/browser-pki-evidence.test.mjs"
 "${NODE:-node}" --test "$script_dir/release-notes.test.mjs"
 "${NODE:-node}" --test "$script_dir/../development-launch.test.mjs"
+"${NODE:-node}" --test "$script_dir/../preview-model-cards.test.mjs"
 
 # Verify the complete checked-in style guide without contacting upstream.
 "${PYTHON:-python3}" -B -X warn_default_encoding -W error::EncodingWarning -m unittest discover \

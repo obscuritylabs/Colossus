@@ -1,12 +1,12 @@
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { constants, promises as fs } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 
 const quick = "demo/quick";
 const longContext = "demo/long-context";
@@ -93,8 +93,7 @@ async function previewRequest(request, response) {
   response.end("data: [DONE]\n\n");
 }
 
-async function privateDirectory(parent, name) {
-  const directory = join(parent, name);
+async function privateDirectory(directory) {
   try {
     await fs.mkdir(directory, { mode: 0o700 });
   } catch (error) {
@@ -103,43 +102,123 @@ async function privateDirectory(parent, name) {
   const stat = await fs.lstat(directory);
   if (
     !stat.isDirectory() ||
-    (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
+    stat.uid !== process.geteuid() ||
+    (stat.mode & 0o077) !== 0
   ) {
     throw new Error(`Expected a private preview directory at ${directory}`);
   }
-  return directory;
+}
+
+export async function preparePreviewDirectories(profileDirectory = homedir()) {
+  const profile = await fs.realpath(profileDirectory);
+  const root = join(profile, ".colossus-model-card-preview");
+  const directories = {
+    root,
+    workspace: join(root, "workspace"),
+    home: join(root, "colossus-home"),
+    workflows: join(root, "workflows"),
+    temp: join(root, "tmp"),
+  };
+  if (process.platform === "win32") {
+    const script = fileURLToPath(
+      new URL("./preview-model-cards-private.ps1", import.meta.url),
+    );
+    const powershell = join(
+      process.env.SystemRoot,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    );
+    await promisify(execFile)(
+      powershell,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-File",
+        script,
+        ...Object.values(directories),
+      ],
+      { windowsHide: true },
+    );
+  } else {
+    for (let path = profile; ; path = dirname(path)) {
+      const stat = await fs.lstat(path);
+      if (
+        !stat.isDirectory() ||
+        (stat.uid !== 0 && stat.uid !== process.geteuid()) ||
+        ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0)
+      ) {
+        throw new Error(
+          `Unsafe parent directory for the model preview: ${path}`,
+        );
+      }
+      if (dirname(path) === path) break;
+    }
+    for (const directory of Object.values(directories))
+      await privateDirectory(directory);
+  }
+  return directories;
 }
 
 async function readPreviewState(file) {
-  let fileInfo;
+  // lstat also excludes Windows reparse links before opening the fixed state name.
+  let info;
   try {
-    fileInfo = await fs.lstat(file);
+    info = await fs.lstat(file);
   } catch (error) {
     if (error.code === "ENOENT") return undefined;
     throw error;
   }
-  if (!fileInfo.isFile() || fileInfo.size > 1024)
+  if (
+    !info.isFile() ||
+    info.size > 1024 ||
+    (process.platform !== "win32" &&
+      (info.uid !== process.geteuid() || (info.mode & 0o077) !== 0))
+  )
     throw new Error("Invalid preview state file");
+  const handle = await fs.open(
+    file,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  );
   try {
-    const state = JSON.parse(await fs.readFile(file, "utf8"));
+    const state = JSON.parse(await handle.readFile("utf8"));
     const key = /^[0-9a-f]{64}$/u;
     if (
       Number.isInteger(state.port) &&
       state.port > 0 &&
       state.port <= 65535 &&
+      typeof state.journal === "string" &&
+      typeof state.signing === "string" &&
       key.test(state.journal) &&
       key.test(state.signing)
     )
       return state;
   } catch (error) {
     if (error.code) throw error;
+  } finally {
+    await handle.close();
   }
   throw new Error("Invalid preview state file");
 }
 
-export async function openPreview(workspace) {
-  const file = join(workspace, "preview-state.json");
+export async function openPreview(root) {
+  const file = join(root, "preview-state.json");
   const previous = await readPreviewState(file);
+  if (!previous) {
+    const entries = await fs
+      .readdir(join(root, "colossus-home"))
+      .catch((error) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      });
+    if (entries.length)
+      throw new Error(
+        "Missing preview-state.json for the existing preview home. Restore the matching state file before restarting.",
+      );
+  }
   const server = createServer(
     { requestTimeout: 10000, headersTimeout: 5000 },
     (request, response) => {
@@ -157,10 +236,20 @@ export async function openPreview(workspace) {
       signing: randomBytes(32).toString("hex"),
     };
     if (!previous) {
-      await fs.writeFile(file, JSON.stringify(state), {
-        flag: "wx",
-        mode: 0o600,
-      });
+      // Publish a complete identity without replacing a concurrent first launch.
+      const staged = join(root, `preview-state-${randomUUID()}.tmp`);
+      const handle = await fs.open(staged, "wx", 0o600);
+      try {
+        try {
+          await handle.writeFile(JSON.stringify(state));
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        await fs.link(staged, file);
+      } finally {
+        await fs.unlink(staged);
+      }
     }
     return { server, origin: `http://127.0.0.1:${port}`, state };
   } catch (error) {
@@ -239,10 +328,12 @@ function previewConfig(workflows, origin) {
   };
 }
 
-async function runTui(binary, workspace, config, temp, state) {
+async function runTui(binary, { workspace, home, temp }, config, state) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) => !name.toUpperCase().startsWith("COLOSSUS_"),
+      ([name]) =>
+        !name.toUpperCase().startsWith("COLOSSUS_") &&
+        name.toUpperCase() !== "HERDR_ENV",
     ),
   );
   const app = spawn(
@@ -254,7 +345,7 @@ async function runTui(binary, workspace, config, temp, state) {
       stdio: "inherit",
       env: {
         ...env,
-        COLOSSUS_HOME: join(workspace, "colossus-home"),
+        COLOSSUS_HOME: home,
         TEMP: temp,
         TMP: temp,
         TMPDIR: temp,
@@ -301,24 +392,18 @@ async function main() {
     );
   });
 
-  const parent = await privateDirectory(
-    await fs.realpath(homedir()),
-    ".colossus-tests",
-  );
-  const workspace = await privateDirectory(parent, "tui-model-card-preview");
-  const workflows = await privateDirectory(workspace, "workflows");
-  const temp = await privateDirectory(workspace, "tmp");
-  const { server, origin, state } = await openPreview(workspace);
+  const directories = await preparePreviewDirectories();
+  const { server, origin, state } = await openPreview(directories.root);
   try {
-    const launch = await fs.mkdtemp(join(temp, "launch-"));
+    const launch = await fs.mkdtemp(join(directories.temp, "launch-"));
     const config = join(launch, "config.json");
     try {
       await fs.writeFile(
         config,
-        JSON.stringify(previewConfig(workflows, origin)),
+        JSON.stringify(previewConfig(directories.workflows, origin)),
         { flag: "wx", mode: 0o600 },
       );
-      process.exitCode = await runTui(binary, workspace, config, temp, state);
+      process.exitCode = await runTui(binary, directories, config, state);
     } finally {
       await fs.rm(config, { force: true });
       await fs.rmdir(launch);
