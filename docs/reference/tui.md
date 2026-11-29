@@ -241,6 +241,10 @@ budget is adjusted to fit the context.
 Delete restores the focused field to its default. Ctrl-R resets the editor.
 **Save and use** records the edits for that exact model and connection in the
 runtime’s journal. Pick the saved card after restart to use the same settings.
+After refreshing a provider, reopen a saved discovery with Ctrl-E to see the
+updated default token limits. **Save and use** validates your edits and adopts
+the latest matching catalog entry, including its capability declarations. Until
+then, conversations using that card keep its previously saved settings.
 `/effort` can override the saved reasoning effort for the current conversation.
 
 ### Save a support report

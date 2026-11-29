@@ -237,3 +237,101 @@ async fn terminal_model_uses_released_limits_only_for_the_scoped_agent_operation
         .unwrap();
     assert_eq!(ordinary.model_profile, saved.model_profile);
 }
+
+#[tokio::test]
+async fn saved_discovery_adopts_refreshed_defaults_only_when_saved_again() {
+    use colossus_contracts::{
+        TerminalModelCardUpdate, TerminalModelOverrides, TerminalModelTarget,
+    };
+    use colossus_ports::RunControl;
+
+    let workspace = crate::test_support::private_tempdir();
+    let config = RuntimeConfig::controlled_chat_template(workspace.path().join("state.redb"));
+    let open = || {
+        Runtime::open_with_options(
+            &config,
+            Arc::new(DenyApproval),
+            None,
+            RuntimeOpenOptions::for_controlled_chat(workspace.path()).unwrap(),
+        )
+        .unwrap()
+    };
+    let runtime = open();
+    let session = "catalog-refresh";
+    let target = TerminalModelTarget::Discovered {
+        provider_profile: "echo".into(),
+        model: "echo".into(),
+    };
+    let refresh = |context, output, streaming| {
+        let card = ProviderModelInfo {
+            id: "echo".into(),
+            context_window_tokens: Some(context),
+            max_output_tokens: Some(output),
+            streaming: Some(streaming),
+            ..ProviderModelInfo::default()
+        };
+        runtime
+            .terminal_model_catalog
+            .get_or_fetch("echo", true, move || std::future::ready(Ok(vec![card])))
+    };
+    refresh(65_536, 8_192, true).await.unwrap();
+    let original = runtime.terminal_model_card(&target).unwrap();
+    let mut edit = TerminalModelCardUpdate {
+        target: target.clone(),
+        expected_binding: original.binding,
+        expected_revision: 0,
+        overrides: TerminalModelOverrides {
+            input_budget_tokens: Some(48_000),
+            ..Default::default()
+        },
+    };
+    let control = RunControl::default();
+    let saved = runtime
+        .save_terminal_model_card(session, edit.clone(), &control)
+        .await
+        .unwrap();
+    let selection = saved.saved_ref();
+    refresh(16_384, 1_024, false).await.unwrap();
+
+    let reopened = runtime.terminal_model_card(&target).unwrap();
+    assert_eq!(reopened.default_limits.context_window_tokens, 16_384);
+    assert_eq!(reopened.default_limits.max_output_tokens, 1_024);
+    assert_eq!(reopened.default_features.declared.streaming, Some(false));
+    assert_eq!(reopened.overrides.input_budget_tokens, Some(48_000));
+    assert_eq!(reopened.route, saved.route);
+    assert_eq!(runtime.terminal_model_cards().unwrap(), vec![saved.clone()]);
+
+    edit.expected_revision = reopened.revision;
+    assert!(
+        runtime
+            .save_terminal_model_card(session, edit.clone(), &control)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        runtime
+            .saved_terminal_model_route("primary", &selection, None)
+            .unwrap(),
+        saved.route
+    );
+    refresh(24_576, 2_048, false).await.unwrap();
+    edit.overrides.input_budget_tokens = Some(10_000);
+    let updated = runtime
+        .save_terminal_model_card(session, edit, &control)
+        .await
+        .unwrap();
+    assert_eq!(updated.route.limits.context_window_tokens, 24_576);
+    assert_eq!(updated.route.limits.max_output_tokens, 2_048);
+    assert_eq!(updated.route.limits.input_budget_tokens, 10_000);
+    assert!(!updated.route.capabilities.streaming);
+    drop(runtime);
+
+    let restored = open();
+    assert_eq!(restored.terminal_model_card(&target).unwrap(), updated);
+    assert_eq!(
+        restored
+            .saved_terminal_model_route("primary", &selection, None)
+            .unwrap(),
+        updated.route
+    );
+}

@@ -111,7 +111,9 @@ Evidence and owned follow-ups:
   `crates/colossus-cli/tests/provider_terminal_smoke/model_catalog.rs` covers
   deferred discovery, sharing an in-flight read, editing limits and capabilities,
   and reusing saved settings for actual generation after reopening both hosts.
-  Runtime tests cover optimistic revisions and connection binding.
+  Runtime tests cover optimistic revisions, connection binding, and adopting
+  refreshed defaults on save. The picker tests cover refreshing a saved
+  discovery whose provider has no browsable catalog.
   `desktop_owner` owns packaged Managed Local Terminal acceptance.
   `maintenance_coordinator` owns triage of shared card editing and selection for
   native Desktop, VS Code, and web composers.

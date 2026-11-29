@@ -226,6 +226,26 @@ fn saved_discoveries_can_be_selected_before_the_first_provider_request() {
 }
 
 #[test]
+fn saved_discovery_refresh_requires_a_listed_provider() {
+    let mut browser = ModelCatalogState::new(1);
+    let saved = editable_card();
+    browser.update(ModelCatalogUpdate::Overview(Ok(InteractiveModelCatalog {
+        saved: vec![saved.clone()],
+        supports_model_cards: true,
+        ..InteractiveModelCatalog::default()
+    })));
+    browser.paste("discovered model");
+    assert!(matches!(
+        browser.browse_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+        CatalogAction::Keep
+    ));
+    assert!(matches!(
+        browser.activate_row(),
+        CatalogAction::Select(ModelCatalogSelection::Saved(selected)) if selected == saved.saved_ref()
+    ));
+}
+
+#[test]
 fn a_legacy_worker_can_still_select_one_of_its_discovered_models() {
     let mut browser = ModelCatalogState::new(1);
     browser.update(ModelCatalogUpdate::Overview(Ok(InteractiveModelCatalog {

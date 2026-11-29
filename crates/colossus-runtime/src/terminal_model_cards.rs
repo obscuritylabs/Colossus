@@ -108,9 +108,24 @@ impl Runtime {
         let (_, index) = self.load_terminal_model_cards()?;
         let connection = self.require_terminal_card_connection(target)?;
         let stored = index.bound(target, &connection);
-        Ok(self
-            .build_terminal_card("primary", target, &connection, stored, None)?
-            .0)
+        let (mut card, _) =
+            self.build_terminal_card("primary", target, &connection, stored, None)?;
+        // A refreshed catalog can shrink below an existing override. Show the new
+        // defaults so the operator can repair the edit while the saved route stays usable.
+        if stored.is_some()
+            && connection.configured.is_none()
+            && let Some(latest) = self
+                .terminal_model_catalog
+                .released_model(&connection.provider_profile, &connection.model)?
+            && card.advertised.as_ref() != Some(&latest)
+        {
+            let defaults = discovered_defaults(&connection, &latest)?;
+            card.default_limits = defaults.limits;
+            card.default_features = defaults.feature_settings;
+            card.default_reasoning_effort = defaults.reasoning_effort;
+            card.advertised = Some(latest);
+        }
+        Ok(card)
     }
 
     /// Replace one card at its observed revision without creating a conversation.
@@ -149,7 +164,10 @@ impl Runtime {
             binding: connection.binding.clone(),
             revision,
             overrides: update.overrides,
-            advertised: current.and_then(|card| card.advertised.clone()),
+            advertised: self
+                .terminal_model_catalog
+                .released_model(&connection.provider_profile, &connection.model)?
+                .or_else(|| current.and_then(|card| card.advertised.clone())),
         };
         let (card, _) =
             self.build_terminal_card("primary", &staged.target, &connection, Some(&staged), None)?;

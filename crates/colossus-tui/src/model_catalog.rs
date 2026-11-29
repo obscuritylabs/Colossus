@@ -211,7 +211,9 @@ impl ModelCatalogState {
                         _ => None,
                     },
                 });
-                if let Some(profile) = profile {
+                if let Some(profile) = profile
+                    && self.groups.contains_key(&profile)
+                {
                     return CatalogAction::Load {
                         profile,
                         refresh: true,
