@@ -533,6 +533,38 @@ pub struct ProviderModelInfo {
     pub supported_reasoning_efforts: Vec<ReasoningEffort>,
 }
 
+/// A discovered model selected for a local terminal conversation.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalModelProfile {
+    /// Exact existing provider connection profile.
+    pub provider_profile: String,
+    /// Exact identifier released by that provider's catalog.
+    pub model: String,
+    /// User-selected total context window.
+    pub context_window_tokens: u64,
+    /// User-selected generation limit reserved from the context window.
+    pub max_output_tokens: u64,
+    /// Runtime-confirmed profile for this exact model, limits, and capabilities.
+    /// An omitted value preserves the earlier session's first issued profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_profile: Option<Box<str>>,
+}
+
+impl TerminalModelProfile {
+    /// Prefix identifying a route that supports distinct issued capability profiles.
+    pub const CONFIRMED_PROFILE_PREFIX: &str = "terminal-v2-";
+
+    /// Remember the confirmation from a successful route reply. Earlier workers
+    /// use a different profile prefix and continue receiving the prior wire shape.
+    pub fn record_confirmation(&mut self, model_profile: &str) {
+        self.confirmed_profile = model_profile
+            .strip_prefix(Self::CONFIRMED_PROFILE_PREFIX)
+            .filter(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(|_| Box::from(model_profile));
+    }
+}
+
 /// Explicitly requested, bounded diagnostics for one non-success provider response.
 ///
 /// This contract is released only by explicitly requested local diagnostics after post-effect
