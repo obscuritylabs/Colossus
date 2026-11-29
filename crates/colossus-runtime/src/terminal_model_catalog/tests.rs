@@ -74,6 +74,81 @@ async fn terminal_catalog_keeps_a_bounded_number_of_recent_providers() {
 }
 
 #[tokio::test]
+async fn reconfirmation_uses_current_capabilities_and_preserves_issued_routes() {
+    let workspace = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::controlled_chat_template(workspace.path().join("state.redb"));
+    config.use_ephemeral_storage();
+    let options = RuntimeOpenOptions::for_controlled_chat(workspace.path()).unwrap();
+    let runtime =
+        Runtime::open_with_options(&config, Arc::new(DenyApproval), None, options).unwrap();
+    let legacy_wire = serde_json::json!({
+        "provider_profile": "echo",
+        "model": "echo",
+        "context_window_tokens": 8192,
+        "max_output_tokens": 512,
+    });
+    let choice: TerminalModelProfile = serde_json::from_value(legacy_wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&choice).unwrap(), legacy_wire);
+    let session_id = "terminal-catalog-reconfirmation";
+
+    let mut before = card("echo");
+    before.streaming = Some(true);
+    runtime
+        .terminal_model_catalog
+        .get_or_fetch("echo", false, || async { Ok(vec![before]) })
+        .await
+        .unwrap();
+    let first = runtime
+        .terminal_model_route("primary", session_id, &choice, None)
+        .unwrap();
+    assert!(first.capabilities.streaming);
+    let mut first_choice = choice.clone();
+    first_choice.record_confirmation(&first.model_profile);
+    assert!(first_choice.confirmed_profile.is_some());
+
+    let mut after = card("echo");
+    after.streaming = Some(false);
+    runtime
+        .terminal_model_catalog
+        .get_or_fetch("echo", true, || async { Ok(vec![after]) })
+        .await
+        .unwrap();
+    let second = runtime
+        .terminal_model_route("primary", session_id, &choice, None)
+        .unwrap();
+    assert_eq!(first.limits, second.limits);
+    assert!(!second.capabilities.streaming);
+    assert_ne!(first.model_profile, second.model_profile);
+
+    // A confirmation that has not reached the caller does not replace the
+    // first choice, including requests from a client without a confirmation ID.
+    for earlier in [&choice, &first_choice] {
+        assert_eq!(
+            runtime
+                .pinned_terminal_model_route("primary", session_id, earlier, None)
+                .unwrap(),
+            first
+        );
+    }
+    let mut second_choice = choice.clone();
+    second_choice.record_confirmation(&second.model_profile);
+    assert_eq!(
+        runtime
+            .pinned_terminal_model_route("primary", session_id, &second_choice, None)
+            .unwrap(),
+        second
+    );
+    assert!(
+        runtime
+            .pinned_terminal_model_route("primary", "another-session", &second_choice, None)
+            .is_err()
+    );
+    let mut legacy = choice;
+    legacy.record_confirmation(&format!("terminal-{}", "a".repeat(64)));
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_wire);
+}
+
+#[tokio::test]
 async fn terminal_model_uses_released_limits_only_for_the_scoped_agent_operation() {
     let workspace = crate::test_support::private_tempdir();
     let mut config = RuntimeConfig::controlled_chat_template(workspace.path().join("state.redb"));
@@ -90,6 +165,7 @@ async fn terminal_model_uses_released_limits_only_for_the_scoped_agent_operation
         model: "echo".into(),
         context_window_tokens: 16_384,
         max_output_tokens: 1_024,
+        confirmed_profile: None,
     };
     assert!(
         runtime

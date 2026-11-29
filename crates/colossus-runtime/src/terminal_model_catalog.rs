@@ -19,7 +19,7 @@ type SelectionKey = (String, TerminalModelProfile);
 #[derive(Default)]
 pub(super) struct TerminalModelCatalog {
     entries: Mutex<Vec<(String, Arc<CachedCatalog>)>>,
-    selections: Mutex<HashMap<SelectionKey, ModelProfile>>,
+    selections: Mutex<HashMap<SelectionKey, Vec<ModelProfile>>>,
 }
 
 #[derive(Default)]
@@ -122,14 +122,21 @@ impl TerminalModelCatalog {
             })?;
         let model = prepare(card)?;
         let mut selections = self.selections.lock().map_err(|_| cache_error())?;
-        // An unacknowledged confirmation cannot revoke an earlier issued choice.
-        // Refuse new tuples at capacity while retaining all issued selections.
-        if selections.len() == MAX_SELECTED_MODELS && !selections.contains_key(&key) {
+        if let Some(issued) = selections
+            .get(&key)
+            .and_then(|variants| variants.iter().find(|issued| issued.name == model.name))
+        {
+            return Ok(issued.clone());
+        }
+        // A later confirmation, including one with a lost reply, must leave every
+        // issued profile available. Count variants instead of just request tuples.
+        if selections.values().map(Vec::len).sum::<usize>() >= MAX_SELECTED_MODELS {
             return Err(RuntimeError::Config(
                 "This runtime has reached its temporary model limit. Use an existing selection or restart the runtime to configure more temporary models.".into(),
             ));
         }
-        Ok(selections.entry(key).or_insert(model).clone())
+        selections.entry(key).or_default().push(model.clone());
+        Ok(model)
     }
 
     pub(super) fn pinned_model(
@@ -138,10 +145,13 @@ impl TerminalModelCatalog {
         profile: &TerminalModelProfile,
     ) -> Result<ModelProfile, RuntimeError> {
         let key = selection_key(session_id, profile)?;
-        self.selections
-            .lock()
-            .map_err(|_| cache_error())?
+        let selections = self.selections.lock().map_err(|_| cache_error())?;
+        selections
             .get(&key)
+            .and_then(|variants| match profile.confirmed_profile.as_deref() {
+                Some(name) => variants.iter().find(|issued| issued.name == name),
+                None => variants.first(),
+            })
             .cloned()
             .ok_or_else(|| {
                 RuntimeError::Config(
@@ -211,7 +221,16 @@ fn selection_key(
             "Invalid terminal model session ID.".into(),
         ));
     }
-    Ok((session_id.into(), profile.clone()))
+    Ok((
+        session_id.into(),
+        TerminalModelProfile {
+            provider_profile: profile.provider_profile.clone(),
+            model: profile.model.clone(),
+            context_window_tokens: profile.context_window_tokens,
+            max_output_tokens: profile.max_output_tokens,
+            confirmed_profile: None,
+        },
+    ))
 }
 
 impl Runtime {

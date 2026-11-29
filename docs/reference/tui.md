@@ -224,7 +224,8 @@ active snapshot and budget for the configured primary role. See
 
 ### Browse provider models
 
-Use Up/Down to browse and Enter to expand a provider or choose a model. Search
+Use Up/Down to browse, Enter to expand a provider or choose a model, and Esc to
+return to the conversation. Search
 includes configured profiles, saved discoveries, and expanded catalogs.
 Discovery starts when you expand a provider and uses its existing policy and
 runtime cache. Ctrl-R requests a fresh catalog from the selected provider.

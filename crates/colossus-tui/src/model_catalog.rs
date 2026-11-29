@@ -295,6 +295,7 @@ impl ModelCatalogState {
                         .unwrap_or(4_096)
                         .min(context / 2)
                         .min(available),
+                    confirmed_profile: None,
                 })
             }
             _ => None,

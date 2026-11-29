@@ -226,7 +226,7 @@ impl ModelSelectionIntent<'_> {
     pub(super) fn commit(
         self,
         options: WorkflowAgentOptions,
-        terminal: Option<TerminalSelection>,
+        mut terminal: Option<TerminalSelection>,
         route: ProviderRoute,
         control: &RunControl,
     ) -> Result<ModelCatalogApplied, String> {
@@ -240,6 +240,9 @@ impl ModelSelectionIntent<'_> {
         }
         if control.is_cancelled() {
             return Err("Model selection was cancelled.".into());
+        }
+        if let Some(TerminalSelection::Discovered(profile)) = &mut terminal {
+            profile.record_confirmation(&route.model_profile);
         }
         let uses_default = options == WorkflowAgentOptions::default() && terminal.is_none();
         if !uses_default && state.entries.len() >= 128 && !state.entries.contains_key(self.session)
@@ -527,6 +530,47 @@ mod tests {
         let chosen = selections.get("first").unwrap();
         assert_eq!(chosen.saved_model(), Some(target));
         assert!(chosen.request_options().is_none());
+    }
+
+    #[test]
+    fn transient_selection_carries_the_confirmation_returned_by_its_worker() {
+        let selections = ModelSelections::default();
+        let control = RunControl::default();
+        let mut resolved = route("alias");
+        let profile = TerminalModelProfile {
+            provider_profile: resolved.provider_profile.clone(),
+            model: resolved.model.clone(),
+            context_window_tokens: resolved.limits.context_window_tokens,
+            max_output_tokens: resolved.limits.max_output_tokens,
+            confirmed_profile: None,
+        };
+        let confirmed = format!(
+            "{}{}",
+            TerminalModelProfile::CONFIRMED_PROFILE_PREFIX,
+            "a".repeat(64)
+        );
+        for (returned, expected) in [
+            ("terminal-legacy", None),
+            (confirmed.as_str(), Some(confirmed.as_str())),
+        ] {
+            resolved.model_profile = returned.into();
+            selections
+                .begin("session")
+                .unwrap()
+                .commit(
+                    WorkflowAgentOptions::default(),
+                    Some(TerminalSelection::Discovered(profile.clone())),
+                    resolved.clone(),
+                    &control,
+                )
+                .unwrap();
+            let choice = selections
+                .get("session")
+                .unwrap()
+                .transient_model()
+                .unwrap();
+            assert_eq!(choice.confirmed_profile.as_deref(), expected);
+        }
     }
 
     #[test]
