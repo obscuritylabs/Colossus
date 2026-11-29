@@ -51,6 +51,31 @@ fn signed_bundle_round_trip_rejects_tampering() {
 }
 
 #[test]
+fn verifies_a_bundle_signed_by_dalek_2() {
+    // BundleService::build in 0.13.1 signed this payload with the fixture's [7; 32] seed.
+    const MANIFEST: &[u8] = include_bytes!("../tests/fixtures/dalek-2-manifest.json");
+    let (root, service, _, key_id, _) = fixture();
+    let artifact = root
+        .path()
+        .join("artifacts/x86_64-unknown-linux-musl/colossus");
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    fs::write(artifact, b"release").unwrap();
+    let manifest_path = root.path().join(BUNDLE_MANIFEST);
+    fs::write(&manifest_path, MANIFEST).unwrap();
+    let verified = service
+        .verify(root.path())
+        .expect("historical signed bundle");
+    assert_eq!(verified.trust_key_id, key_id);
+
+    let mut changed: BundleManifest = serde_json::from_slice(MANIFEST).unwrap();
+    changed.version = "0.13.2".into();
+    fs::write(manifest_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(
+        matches!(service.verify(root.path()), Err(BundleError::Invalid(message)) if message == "signature verification failed")
+    );
+}
+
+#[test]
 fn untrusted_signer_is_rejected() {
     let root = TempDir::new().expect("temp");
     let staged = root.path().join("staged");

@@ -32,6 +32,7 @@ colossus-session.workspace = true
 colossus-testkit.workspace = true
 colossus-work.workspace = true
 colossus-workflow.workspace = true
+flate2.workspace = true
 
 [lints]
 workspace = true
