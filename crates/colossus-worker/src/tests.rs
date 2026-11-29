@@ -1338,6 +1338,7 @@ async fn native_provider_and_model_diagnostics_authenticate_against_the_real_wor
                 model: "echo".into(),
                 context_window_tokens: 8_192,
                 max_output_tokens: 512,
+                confirmed_profile: None,
             },
             reasoning_effort: None,
             use_pinned: false,

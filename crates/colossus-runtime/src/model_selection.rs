@@ -216,14 +216,20 @@ fn prepare_terminal_model(
         },
         ..ModelFeatureSettings::default()
     };
-    let mut identity = Sha256::new();
-    identity.update(profile.provider_profile.as_bytes());
-    identity.update([0]);
-    identity.update(profile.model.as_bytes());
-    identity.update(profile.context_window_tokens.to_be_bytes());
-    identity.update(profile.max_output_tokens.to_be_bytes());
+    let identity = serde_json::to_vec(&(
+        &profile.provider_profile,
+        &profile.model,
+        profile.context_window_tokens,
+        profile.max_output_tokens,
+        settings.declared,
+    ))
+    .map_err(|error| RuntimeError::Config(error.to_string()))?;
     let model = ModelProfile::new(
-        format!("terminal-{}", hex::encode(identity.finalize())),
+        format!(
+            "{}{}",
+            TerminalModelProfile::CONFIRMED_PROFILE_PREFIX,
+            hex::encode(Sha256::digest(identity))
+        ),
         &profile.provider_profile,
         &profile.model,
         profile.context_window_tokens,

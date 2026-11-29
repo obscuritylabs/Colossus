@@ -125,6 +125,10 @@ impl ModelSelectionIntent<'_> {
         if state.pending.get(self.session) != Some(&self.intent) {
             return Err("A newer model selection replaced this request.".into());
         }
+        let terminal = terminal.map(|mut profile| {
+            profile.record_confirmation(&route.model_profile);
+            profile
+        });
         let uses_default = options == WorkflowAgentOptions::default() && terminal.is_none();
         if !uses_default && state.entries.len() >= 128 && !state.entries.contains_key(self.session)
         {

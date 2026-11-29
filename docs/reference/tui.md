@@ -228,6 +228,8 @@ return. Search includes configured profiles and models in expanded provider
 catalogs. Provider discovery starts on expansion and follows the runtime's
 provider policy. The last successful response is cached in the running runtime.
 Ctrl-R requests a fresh catalog for the selected provider.
+The current choice keeps its confirmed capabilities. Select the model again to
+apply its refreshed capabilities to the next turn.
 
 Discovered models use the provider's advertised token limits when available.
 The editor starts with a 32,768-token context window or a 4,096-token output

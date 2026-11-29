@@ -76,6 +76,7 @@ impl ModelEditor {
             model: self.model.clone(),
             context_window_tokens,
             max_output_tokens,
+            confirmed_profile: None,
         }))
     }
 }
