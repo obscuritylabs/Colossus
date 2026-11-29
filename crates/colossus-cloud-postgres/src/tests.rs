@@ -42,6 +42,24 @@ fn config() -> CloudDatabaseConfig {
     }
 }
 
+#[test]
+fn verifies_a_cloud_audit_checkpoint_signed_by_dalek_2() {
+    // ed25519-dalek 2.2.0 signed the canonical v1 fixture with the test-only [9; 32] seed.
+    const PIN: &str = "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
+    let mut anchor: crate::SignedCloudAuditCheckpoint =
+        serde_json::from_slice(include_bytes!("../tests/fixtures/dalek-2-checkpoint.json"))
+            .unwrap();
+    crate::verify_checkpoint_signature(&anchor, PIN).expect("historical cloud audit anchor");
+
+    anchor.checkpoint.project_id = "different-project".into();
+    anchor.checkpoint_sha256 =
+        crate::entities::digest(&serde_json::to_value(&anchor.checkpoint).unwrap()).unwrap();
+    assert!(matches!(
+        crate::verify_checkpoint_signature(&anchor, PIN),
+        Err(CloudError::InvalidArgument)
+    ));
+}
+
 #[tokio::test]
 #[ignore = "requires an explicit isolated local PostgreSQL fixture"]
 async fn postgres_atomic_recovery_and_replica_conformance() {

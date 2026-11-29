@@ -1,0 +1,20 @@
+{
+  "checkpoint": {
+    "format_version": 1,
+    "generated_at": "2026-01-01T00:00:00Z",
+    "heads": [
+      {
+        "chain_hash": "5152ae04345cc76d72889c2cf76ed50a11382bd10df46d20faaeae0f0721e2ca",
+        "entity_kind": "released_events",
+        "id": "thread-fixture",
+        "parent_id": "",
+        "revision": 1
+      }
+    ],
+    "project_id": "project-fixture",
+    "verified_audit_records": 1
+  },
+  "checkpoint_sha256": "741b977259df6d6b27f0b0831f7a1f58f6a1a4954e9e5a4bc232872d90ccb917",
+  "public_key": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+  "signature": "63633dcf1c97f74bb140f3bd1c90a85f36fb8dd03065787e264126d3ae0433f004666dac0b8646b323b6ca14d13a2a76fdb1e304d7ab7768d673408f1d852707"
+}

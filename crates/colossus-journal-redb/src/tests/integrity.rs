@@ -28,6 +28,61 @@ fn anchored_history() -> (
 }
 
 #[test]
+fn reopens_a_protected_journal_checkpointed_by_dalek_2() {
+    // The 0.13.1 writer created one event, its checkpoint and the separate anchor
+    // with the test-only encryption seed [7; 32] and signing seed [8; 32].
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("state.redb");
+    let compressed = include_bytes!("../../tests/fixtures/dalek-2-journal.redb.gz");
+    std::io::copy(
+        &mut flate2::read::GzDecoder::new(compressed.as_slice()),
+        &mut std::fs::File::create(&path).unwrap(),
+    )
+    .unwrap();
+    let anchor: SecureAnchor =
+        serde_json::from_slice(include_bytes!("../../tests/fixtures/dalek-2-anchor.json")).unwrap();
+    let keys = Arc::new(StaticKeyProvider::new("test-key", [7; 32]));
+    keys.store_anchor(&anchor).unwrap();
+    let mut checkpoint = {
+        let journal = journal_with_keys(&path, Arc::clone(&keys));
+        assert_eq!(
+            journal.startup_verification_report().unwrap().path,
+            "incremental"
+        );
+        let stored = journal
+            .verify()
+            .unwrap()
+            .checkpoint
+            .expect("stored checkpoint");
+        assert_eq!(stored.global_sequence, anchor.sequence);
+        assert_eq!(stored.record_hash, anchor.hash);
+        let renewed = journal.checkpoint().unwrap().expect("nonempty journal");
+        assert_eq!(renewed.signature, stored.signature);
+        stored
+    };
+
+    checkpoint.signature = "00".repeat(64);
+    let database = Database::open(&path).unwrap();
+    let write = database.begin_write().unwrap();
+    write
+        .open_table(METADATA)
+        .unwrap()
+        .insert(
+            "latest_checkpoint",
+            serde_json::to_vec(&checkpoint).unwrap().as_slice(),
+        )
+        .unwrap();
+    write.commit().unwrap();
+    drop(database);
+    let reopened = journal_with_keys(&path, Arc::clone(&keys));
+    assert!(reopened.is_recovery_mode());
+    assert_eq!(
+        keys.load_anchor().unwrap().unwrap().status,
+        SecureAnchorStatus::Quarantined
+    );
+}
+
+#[test]
 fn reverse_stream_read_detects_a_missing_anchored_prefix() {
     let (_directory, path, keys, _) = anchored_history();
     let database = Database::create(&path).expect("database");
