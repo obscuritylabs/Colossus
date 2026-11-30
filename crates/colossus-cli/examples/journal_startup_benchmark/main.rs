@@ -88,9 +88,9 @@ impl Launch {
         terminal.send(format!("\x1b[200~{draft}\x1b[201~").as_bytes());
         terminal.wait_for_composer("benchmark draft accepted", |text| text == draft);
         let usable_at = started.elapsed();
-        // Clear the draft with Ctrl+C, then use the empty composer's Ctrl+D exit.
+        // The cleared composer can display a placeholder. Ctrl+D exits once the draft is empty.
         terminal.send(b"\x03");
-        terminal.wait_for_composer("benchmark draft cleared", str::is_empty);
+        terminal.wait_for_composer("benchmark draft cleared", |text| !text.contains(draft));
         terminal.send(b"\x04");
         let status = terminal.wait_for_exit();
         if !status.success() {
