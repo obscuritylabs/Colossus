@@ -1,6 +1,6 @@
 ---
 title: Storage configuration
-description: Configure ephemeral, redb, or PostgreSQL canonical journal storage.
+description: Configure an ephemeral, redb, SQLite, or PostgreSQL event journal.
 audience: operator
 type: reference
 ---
@@ -16,15 +16,15 @@ Use this mental model when configuring storage:
 
 | Component | Purpose |
 | --- | --- |
-| Journal adapter | Retains the canonical append-only event history in process memory, redb, or PostgreSQL |
+| Journal adapter | Retains the canonical append-only event history in process memory, redb, SQLite, or PostgreSQL |
 | Protection mode | Stores payloads as plaintext canonical JSON or authenticated ciphertext |
 | Journal key | Encrypts event payloads in protected mode |
 | Signing key | Signs checkpoints in protected mode |
 | Secure anchor | Keeps the last trusted journal sequence and hash outside the journal so rollback or truncation can be detected |
 | `storage.location` | Selects the confinement base for a relative storage path |
-| `storage.path` | Selects the local redb file or the local instance identity for `ephemeral` and PostgreSQL |
+| `storage.path` | Selects the redb or SQLite database file, or the local instance identity for `ephemeral` and PostgreSQL |
 
-redb and PostgreSQL support `keys.kind: none` and the fully protected `platform` and
+redb, SQLite, and PostgreSQL support `keys.kind: none` and the fully protected `platform` and
 `environment` modes. Ephemeral storage requires `none`: a persistent secure anchor
 cannot safely describe a fresh process-local journal. PostgreSQL TLS protects the
 database connection; it does not change payload protection at rest. Normal worker IPC
@@ -42,13 +42,14 @@ see [Storage and worker](../../admin/storage-worker.md).
 | Disposable container that must survive a process restart | `redb` | `none` | Place the file on an `emptyDir` or other Pod-lifetime volume |
 | Desktop managed deployment | `redb` | `platform` | The OS credential store protects keys and the anchor |
 | Headless single-host service | `redb` | `environment` | Inject both keys and preserve the file-backed anchor |
-| One long-running worker | `redb` | Either | Let the worker own the single redb writer lease |
+| One long-running local worker | `redb` or `sqlite` | Any supported mode | Multiple terminals can attach to the worker that owns the workspace |
+| Local SQL journal with indexed stream and projection reads | `sqlite` | Any supported mode | Use a dedicated private directory for the database and its side files |
 | Shared or multi-process deployment | `postgres` | Usually `environment` | Put the journal in PostgreSQL and inject identical keys into every runtime |
 | Same-host PostgreSQL processes under one OS identity | `postgres` | `platform` can work | Every process must resolve the same service and key accounts |
 
-Start with redb unless the complete run is deliberately process-local or multiple
-processes need direct access to the canonical journal. Changing `adapter` is not a
-migration: Colossus does not import, merge, copy, or delete another adapter's journal.
+redb is the default. Keep the adapter, path, and key identity for an existing journal.
+To start a separate local journal, select the adapter explicitly and give it a new path
+and its own secure anchor. Switching adapters does not migrate history.
 
 ## Process-local ephemeral storage
 
@@ -79,7 +80,7 @@ Every invocation starts empty. Sessions, workflow progress, child jobs, approval
 idempotency claims, effect evidence, audit history, projections, memories, and OAuth
 tokens disappear when the process exits or crashes. A later Kubernetes retry is a new
 run and cannot determine whether an earlier external effect completed. Use file-backed
-redb or PostgreSQL whenever retry, resume, audit retention, or unknown-outcome recovery
+redb, SQLite, or PostgreSQL whenever retry, resume, audit retention, or unknown-outcome recovery
 matters. `state doctor` reports `persistence: process` and emits an explicit security
 posture warning in this mode.
 
@@ -137,6 +138,37 @@ there too. Keyring failure is fatal; Colossus never silently writes these keys t
 Choose stable, deployment-specific `service` and key IDs. Reusing generic identifiers
 across unrelated deployments makes their credential namespaces collide.
 
+## Local SQLite with platform keys
+
+The following configuration creates a journal in the workspace's private CLI home.
+Choose key IDs specific to this journal when using the same credential service for
+another instance.
+
+```yaml
+storage:
+  location: home_workspace
+  path: journals/state.sqlite
+  adapter: sqlite
+  startupVerification: incremental
+  keys:
+    kind: platform
+    service: dev.colossus.sqlite
+    journal_key_id: sqlite-journal-production
+    signing_key_id: sqlite-checkpoint-production
+```
+
+SQLite stores events, stream indexes, the projection outbox, and projection entries
+in one database. It uses write-ahead logging. Keep the database, its `-wal` and
+`-shm` files, and its writer lease in the same owner-private directory on a local
+filesystem. With the `workspace-development` profile and a workspace-local path,
+choose a dedicated subdirectory. Colossus protects that directory from workspace
+tools. For a filesystem backup, stop the owning worker, then copy the closed journal
+and its recovery material together. Give an environment-key deployment a separate
+`anchor_path` for each journal.
+
+Open multiple terminals with the same workspace and configuration to share the
+authenticated worker. Use `state doctor` to confirm the adapter and writer lease.
+
 ## Top-level storage fields
 
 ### `storage.location`
@@ -167,6 +199,7 @@ Its exact meaning depends on the adapter:
 | Adapter | Meaning of `storage.path` |
 | --- | --- |
 | `redb` | The canonical redb database file and the basis for its writer lease |
+| `sqlite` | The canonical SQLite database file and the basis for its writer lease and WAL side files |
 | `ephemeral` | A logical local instance identity; it is not a database path |
 | `postgres` | A local instance identity used to derive worker IPC and adjacent local state paths; it is not the PostgreSQL journal location |
 
@@ -182,11 +215,12 @@ follow the operational recovery process.
 | Value | PostgreSQL block | Concurrency model |
 | --- | --- | --- |
 | Omitted or `redb` | Must be absent | One local writer lease; other clients should use the worker |
+| `sqlite` | Must be absent | One local writer lease shared through the authenticated worker |
 | `ephemeral` | Must be absent | One fresh process-local store; no redb writer lease |
 | `postgres` | Required | Canonical journal is shared through PostgreSQL |
 
 The canonical spelling is `postgres`. An unknown adapter, a `postgres` block under
-redb or ephemeral, or `adapter: postgres` without that block fails configuration
+redb, SQLite, or ephemeral, or `adapter: postgres` without that block fails configuration
 validation. Ephemeral storage additionally rejects `platform` and `environment` keys.
 
 ### `storage.startupVerification`
@@ -213,9 +247,9 @@ verified sequence range, event count, and secure-anchor version.
 complete protected tier: authenticated payload encryption, signed checkpoints, and
 secure anchors. Encryption and signing cannot be enabled independently.
 
-Each redb file and PostgreSQL schema stores a durable protection marker. An ephemeral
-store initializes a plaintext marker for its process lifetime. A nonempty persistent
-store created before this marker existed is classified as encrypted. A configured
+Each redb file, SQLite database, and PostgreSQL schema stores a durable protection marker. An ephemeral
+store initializes a plaintext marker for its process lifetime. Nonempty redb and
+PostgreSQL stores created before this marker existed are classified as encrypted. A configured
 mismatch fails startup before event writes; Colossus never creates mixed payload
 algorithms and does not migrate protection in place. Use a fresh path or schema to
 harden or simplify a deployment.
@@ -404,6 +438,7 @@ The supported adapter/protection combinations are:
 | --- | --- | --- | --- |
 | ephemeral | One-shot process-local jobs | Invalid | Invalid |
 | redb | Simple jobs and protected local volumes | Protected interactive single-host use | Services with injected secrets |
+| SQLite | Local jobs on a private volume | Protected interactive single-host use | Services with their own keys and anchor |
 | PostgreSQL | Simple shared jobs where database controls are sufficient | Same-host processes resolving the same entries | Multi-host deployments with a central secret manager |
 
 For PostgreSQL on multiple hosts, each host also has its own local `storage.path` and,
@@ -415,9 +450,9 @@ as durable deployment state even though the journal is shared.
 | Symptom | Check |
 | --- | --- |
 | An ephemeral retry cannot find its prior run | This is expected; every process starts with an empty journal |
-| Ephemeral configuration rejects protected keys | Use `keys.kind: none`, or select redb/PostgreSQL when anchors and protected persistence are required |
-| redb startup reports a writer lease conflict | Another process owns the same `storage.path`; use its worker or stop the duplicate writer |
-| PostgreSQL configuration is rejected before connecting | `postgres` requires a `postgres` block, while redb and ephemeral forbid one |
+| Ephemeral configuration rejects protected keys | Use `keys.kind: none`, or select redb, SQLite, or PostgreSQL for protected persistence |
+| A local journal reports a writer lease conflict | Another process owns the same `storage.path`. Attach to its worker or stop the duplicate writer |
+| PostgreSQL configuration is rejected before connecting | A `postgres` block is valid only with `adapter: postgres`, which requires one |
 | PostgreSQL is healthy but journal decryption fails | Every process must use the same journal key bytes and stable key ID |
 | An old journal becomes unreadable after a config edit | Changing key IDs or secret bytes does not rotate or migrate encrypted events |
 | Startup reports a payload-protection mismatch | The nonempty path or schema was initialized in another mode; select it or use fresh storage |
@@ -446,7 +481,7 @@ secure anchor:
 colossus --config .colossus/config.yaml state doctor
 ```
 
-For a worker-owned redb deployment, also confirm the worker endpoint:
+For a worker-owned redb or SQLite deployment, also confirm the worker endpoint:
 
 ```bash
 colossus --config .colossus/config.yaml worker --status

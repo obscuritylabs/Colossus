@@ -1303,18 +1303,25 @@ fn config_init_accepts_an_explicit_sandbox_profile_override() {
 
 #[test]
 fn worker_workspace_mismatch_is_rejected() {
+    use colossus_runtime::StorageAdapter;
     let selected = tempfile::tempdir().expect("selected workspace");
     let worker = tempfile::tempdir().expect("worker workspace");
     let status = json!({"workspace": worker.path()});
-    let error = validate_worker_workspace(&status, selected.path())
+    let error = validate_selected_worker(&status, selected.path(), StorageAdapter::Redb)
         .expect_err("mismatched worker workspace");
     assert!(
         error
             .to_string()
             .contains("does not match selected workspace")
     );
-    validate_worker_workspace(&json!({"workspace": selected.path()}), selected.path())
-        .expect("matching worker workspace");
+    let legacy = json!({"workspace": selected.path()});
+    validate_selected_worker(&legacy, selected.path(), StorageAdapter::Redb)
+        .expect("older redb worker");
+    assert!(validate_selected_worker(&legacy, selected.path(), StorageAdapter::Sqlite).is_err());
+    let sqlite = json!({"workspace": selected.path(), "storage_adapter": "sqlite"});
+    validate_selected_worker(&sqlite, selected.path(), StorageAdapter::Sqlite)
+        .expect("matching SQLite worker");
+    assert!(validate_selected_worker(&sqlite, selected.path(), StorageAdapter::Redb).is_err());
 }
 
 #[test]

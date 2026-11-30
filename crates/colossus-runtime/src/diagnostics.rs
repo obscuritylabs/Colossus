@@ -187,6 +187,13 @@ impl Runtime {
         .map_err(Into::into)
     }
 
+    /// Adapter selected by runtime composition, including shared hosted storage.
+    pub fn storage_adapter_name(&self) -> &str {
+        self.storage_diagnostic["adapter"]
+            .as_str()
+            .unwrap_or("unknown")
+    }
+
     /// Bounded local storage health report without decrypted event payloads.
     pub fn state_doctor(&self) -> Result<Value, RuntimeError> {
         let (journal_head, record_hash) = self.journal.head()?;
@@ -201,11 +208,11 @@ impl Runtime {
             },
             |lease| json!({"held": true, "path": lease.path()}),
         );
-        let projection_adapter = self
-            .storage_diagnostic
-            .get("adapter")
-            .cloned()
-            .unwrap_or_else(|| Value::String("unknown".into()));
+        let projection_adapter = self.storage_adapter_name();
+        let projection_engine = match projection_adapter {
+            "ephemeral" => "redb",
+            engine => engine,
+        };
         Ok(json!({
             "recovery_mode": self.journal.is_recovery_mode(),
             "recovery_reason": self.recovery_reason,
@@ -227,13 +234,13 @@ impl Runtime {
                 "sessions": "event-journal:sessions-v1+messages-v1",
                 "session_catalog": "projection:session-catalog-v1",
                 "work": "event-journal:tasks-v1+decisions-v1",
-                "work_projection": "redb-projection:work-v1",
+                "work_projection": format!("{projection_engine}-projection:work-v1"),
                 "memory": "event-journal:memory-v1",
-                "memory_projection": "redb-projection:memory-v1",
+                "memory_projection": format!("{projection_engine}-projection:memory-v1"),
                 "memory_index": "tantivy-or-degraded",
                 "research": "event-journal:research-runs-v1+sources-v1+claims-v1",
                 "telemetry": "derived:journal-envelopes+typed-safe-counters",
-                "workflows": "event-journal+redb-projection:workflows-v1",
+                "workflows": format!("event-journal+{projection_engine}-projection:workflows-v1"),
             }
         }))
     }

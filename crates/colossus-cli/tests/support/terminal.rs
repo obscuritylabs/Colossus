@@ -25,7 +25,11 @@ impl Drop for Terminal {
 }
 
 impl Terminal {
-    pub(crate) fn start(mut command: CommandBuilder) -> Self {
+    pub(crate) fn start(command: CommandBuilder) -> Self {
+        Self::start_timed(command).0
+    }
+
+    pub(crate) fn start_timed(mut command: CommandBuilder) -> (Self, Instant) {
         environment::configure(&mut command);
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -35,6 +39,7 @@ impl Terminal {
                 pixel_height: 0,
             })
             .expect("PTY");
+        let started = Instant::now();
         let child = pair.slave.spawn_command(command).expect("CLI TUI");
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().expect("reader");
@@ -60,12 +65,15 @@ impl Terminal {
                 query_tail.drain(..start);
             }
         });
-        Self {
-            child,
-            master: pair.master,
-            writer,
-            screen,
-        }
+        (
+            Self {
+                child,
+                master: pair.master,
+                writer,
+                screen,
+            },
+            started,
+        )
     }
 
     pub(crate) fn send(&self, bytes: &[u8]) {
@@ -91,11 +99,21 @@ impl Terminal {
     }
 
     pub(crate) fn wait_until(&self, description: &str, ready: impl Fn(&str) -> bool) -> String {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        self.wait_until_observed(description, Duration::from_secs(20), ready)
+            .0
+    }
+
+    pub(crate) fn wait_until_observed(
+        &self,
+        description: &str,
+        timeout: Duration,
+        ready: impl Fn(&str) -> bool,
+    ) -> (String, Instant) {
+        let deadline = Instant::now() + timeout;
         loop {
             let screen = self.screen.lock().expect("screen").screen().contents();
             if ready(&screen) {
-                return screen;
+                return (screen, Instant::now());
             }
             assert!(
                 Instant::now() < deadline,

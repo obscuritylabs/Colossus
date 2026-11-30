@@ -8,6 +8,12 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+### Added
+
+- Choose `storage.adapter: sqlite` for a local journal with indexed session and
+  transcript reads. redb remains the default. Both adapters support encrypted
+  history and multiple terminals attached to one workspace worker.
+
 ## [0.13.1] - 2026-11-23
 
 ### Highlights

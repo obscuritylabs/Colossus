@@ -202,7 +202,11 @@ pub(super) async fn run(
         None => None,
     };
     if let Some(status) = active {
-        super::worker_dispatch::validate_worker_workspace(&status, &runtime_options.workspace)?;
+        super::worker_dispatch::validate_selected_worker(
+            &status,
+            &runtime_options.workspace,
+            config.storage.adapter,
+        )?;
         if fresh || binding.stage != Stage::Ready {
             return Err("an existing worker owns this workspace without this managed Cloud binding; stop it explicitly when idle, then retry enrollment".into());
         }

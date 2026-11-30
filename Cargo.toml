@@ -31,7 +31,9 @@ members = [
     "crates/colossus-sidecar",
     "crates/colossus-app-host",
     "crates/colossus-ports",
+    "crates/colossus-journal-format",
     "crates/colossus-journal-redb",
+    "crates/colossus-journal-sql",
     "crates/colossus-journal-postgres",
     "crates/colossus-projection",
     "crates/colossus-audit",
@@ -239,7 +241,9 @@ colossus-context = { version = "=0.13.1", path = "crates/colossus-context" }
 colossus-media = { version = "=0.13.1", path = "crates/colossus-media" }
 colossus-work = { version = "=0.13.1", path = "crates/colossus-work" }
 colossus-domain = { version = "=0.13.1", path = "crates/colossus-domain" }
+colossus-journal-format = { version = "=0.13.1", path = "crates/colossus-journal-format" }
 colossus-journal-redb = { version = "=0.13.1", path = "crates/colossus-journal-redb" }
+colossus-journal-sql = { version = "=0.13.1", path = "crates/colossus-journal-sql" }
 colossus-journal-postgres = { version = "=0.13.1", path = "crates/colossus-journal-postgres" }
 colossus-memory = { version = "=0.13.1", path = "crates/colossus-memory" }
 colossus-network = { version = "=0.13.1", path = "crates/colossus-network" }

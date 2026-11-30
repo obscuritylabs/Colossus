@@ -30,6 +30,7 @@ colossus-credentials.workspace = true
 colossus-context.workspace = true
 colossus-home.workspace = true
 colossus-journal-redb.workspace = true
+colossus-journal-sql.workspace = true
 colossus-journal-postgres.workspace = true
 colossus-memory.workspace = true
 colossus-media.workspace = true

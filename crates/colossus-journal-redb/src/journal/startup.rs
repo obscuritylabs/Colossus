@@ -1,12 +1,11 @@
 use super::*;
 
 impl RedbEventJournal {
-    pub(super) fn verify_startup(&self, mode: StartupVerificationMode) -> Result<(), StoreError> {
-        let anchor = if self.payload_protection == JournalPayloadProtection::Encrypted {
-            self.keys.load_anchor()?
-        } else {
-            None
-        };
+    pub(super) fn verify_startup(
+        &self,
+        mode: StartupVerificationMode,
+        anchor: Option<SecureAnchor>,
+    ) -> Result<(), StoreError> {
         let (head_sequence, _) = self.head()?;
         if head_sequence == 0 {
             if anchor.as_ref().is_some_and(|anchor| anchor.sequence != 0) {

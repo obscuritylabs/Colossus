@@ -17,8 +17,12 @@ canonical history.
 
 Each event has stream identity/version, global sequence, actor and lineage, payload
 protection metadata, plaintext hash, previous chain hash, and current chain hash. Appends
-optimistically validate stream versions. redb commits events, chain head, outbox work,
-and local metadata atomically. PostgreSQL locks the chain-head row for one runtime namespace and commits
+optimistically validate stream versions. redb and SQLite commit events, chain head,
+outbox work, and local metadata atomically. SQLite uses indexed tables for global
+sequence, stream/version, pending outbox work, and projection keys. Both adapters use
+the same event envelope and payload authentication. SQLite binds its signed
+checkpoints and external anchor to its database identity.
+PostgreSQL locks the chain-head row for one runtime namespace and commits
 the equivalent records in one transaction. Every event, stream, outbox, projection and
 metadata key carries that namespace; the default empty namespace preserves existing
 standalone journals. A hosted execution fence checks its lease generation inside each
@@ -125,7 +129,7 @@ durable snapshot.
 
 ## Process ownership
 
-File-backed redb permits one writer lease. The worker may own that lease and coordinate
+File-backed redb and SQLite each permit one writer lease. The worker may own that lease and coordinate
 projection, index, trigger, workflow, and child-job drains. Embedded operation is
 available only when no valid worker endpoint owns the instance. Ephemeral redb has no
 writer lease and intentionally provides no recovery across process exit; it is for
@@ -176,7 +180,29 @@ safe default after an external effect may have escaped.
 
 ## Test expectation
 
-Port compatibility is executable. In-memory, redb, and PostgreSQL implementations run
+Port compatibility is executable. In-memory, redb, SQLite, and PostgreSQL implementations run
 shared conformance suites for optimistic append, replay, reopening, outbox order, and
 projection behavior. Fault tests terminate operations around commit and acknowledgement
 boundaries to prove rollback, durable visibility, or explicit uncertainty.
+
+`session_catalog_read_budget` counts reads of protected event payloads during session
+discovery, latest selection, transcript paging, and catalog catch-up on both local
+engines. `journal_workspace_smoke` starts native processes to cover workspace ownership
+and two attached terminals. The `journal_startup_benchmark` CLI example measures the
+prompt in a real terminal on fresh and resumed launches. The `journal_benchmark`
+example in `colossus-journal-sql` measures the underlying storage operations
+independently of terminal startup.
+
+To reproduce the comparison on a local filesystem, set `SCRATCH` to an existing
+owner-private temporary directory with space for both journals. The startup harness
+seeds 900,000,000 bytes across 1,024 sessions per backend by default. It rotates the
+backend order and emits a separate warm-up sample. The usable-prompt measurement
+ends when the composer displays probe input. Resume also verifies the latest
+session's transcript.
+
+```bash
+cargo build --locked --release -p colossus-cli --bin colossus --example journal_startup_benchmark
+target/release/examples/journal_startup_benchmark measure target/release/colossus "$SCRATCH" --trials 20
+cargo run --locked --release -p colossus-journal-sql --example journal_benchmark -- redb "$SCRATCH" 900000000 encrypted 512
+cargo run --locked --release -p colossus-journal-sql --example journal_benchmark -- sqlite "$SCRATCH" 900000000 encrypted 512
+```

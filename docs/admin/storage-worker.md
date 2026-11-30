@@ -14,8 +14,10 @@ models.
 
 ## Storage adapters
 
-When `storage.adapter` is omitted, Colossus uses embedded file-backed redb. It is the
-simplest single-host choice and holds the local writer lease. `adapter: ephemeral`
+When `storage.adapter` is omitted, Colossus uses embedded file-backed redb. Select
+`adapter: sqlite` for an indexed local SQL journal in a dedicated private directory.
+Both file-backed adapters support the same application operations and writer lease.
+`adapter: ephemeral`
 instead runs the same journal and projection schema over process memory without a state
 file or writer lease. It is intended for one-shot commands only: a process exit loses
 workflow progress, effect evidence, approvals, and every other canonical event. A
@@ -47,15 +49,15 @@ a separate reviewed operation.
 `storage.keys.kind: none` stores hash-chained plaintext payloads without checkpoints or
 anchors. `platform` and `environment` enable the complete protected tier using
 independent 32-byte journal and signing keys plus a separately protected secure anchor.
-The mode is recorded in each redb file or PostgreSQL schema and cannot change in place.
+The mode is recorded in each redb file, SQLite database, or PostgreSQL schema.
 
 Startup verification defaults to `incremental`. A legacy or missing versioned anchor
 causes a one-time complete bootstrap audit and writes the version-two attestation; this
 can take tens of seconds for a large existing journal. Later clean starts verify one
 checkpoint boundary plus any uncheckpointed tail instead of decrypting all history.
 In keyless mode, incremental startup validates local head and index invariants without
-replaying historical payloads. Those checks stay bounded: redb reads its constant-time
-table lengths, and PostgreSQL reads only the first and last indexed sequence of each
+replaying historical payloads. redb reads its constant-time table lengths. SQLite
+checks indexed boundaries and its stored chain head. PostgreSQL reads only the first and last indexed sequence of each
 canonical table rather than counting rows, so startup cost does not grow with journal
 size. A PostgreSQL journal with an interior deletion is therefore detected by
 `startupVerification: full` rather than at every start.
@@ -65,8 +67,9 @@ sequence range, event count, and anchor version.
 
 ## Worker ownership
 
-Only one file-backed redb writer lease is allowed. A long-running worker can own it and expose an
-authenticated local application protocol to CLI and TUI clients:
+One worker owns a workspace at a time with either redb or SQLite. Multiple CLI or TUI
+clients can use independent sessions through that worker. The authenticated status
+response identifies the workspace and journal adapter.
 
 ```bash
 colossus --config .colossus/config.yaml worker
@@ -85,7 +88,7 @@ it never authorizes a second embedded writer.
 
 `adapter: ephemeral` has no cross-process journal to own, so every worker mode except
 `--once` is rejected: serving, `--status`, `--shutdown`, and `--public-api-dir` hosting
-would publish state no other invocation can read. Select redb or PostgreSQL when clients
+would publish state no other invocation can read. Select redb, SQLite, or PostgreSQL when clients
 must share one runtime.
 
 Ordinary workers create or load an independent versioned secret at

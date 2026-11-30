@@ -183,11 +183,12 @@ pub(super) fn compose_memory_indexes(
     {
         Arc::new(TantivyMemoryIndex::in_memory()?)
     } else {
-        let path = config
-            .memory
-            .index_path
-            .clone()
-            .unwrap_or_else(|| config.storage.path.with_extension("memory-index"));
+        let path = config.memory.index_path.clone().unwrap_or_else(|| {
+            config
+                .storage
+                .adapter
+                .auxiliary_path(&config.storage.path, "memory-index")
+        });
         config.revalidate_resolved_home_directory(&path)?;
         Arc::new(LazyTantivyMemoryIndex::new(path))
     };

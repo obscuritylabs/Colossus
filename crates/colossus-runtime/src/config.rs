@@ -795,7 +795,7 @@ pub struct StorageConfig {
     /// Base directory used to resolve the local state identity.
     #[serde(default)]
     pub location: StorageLocation,
-    /// Local state identity and redb state file when the file-backed redb adapter is active.
+    /// Local state identity and database file for the redb and SQLite adapters.
     pub path: PathBuf,
     /// Canonical journal and projection adapter.
     #[serde(default)]
@@ -811,7 +811,7 @@ pub struct StorageConfig {
     pub keys: KeyConfig,
     /// Retained private-root authority attached only by trusted host resolution.
     #[serde(skip)]
-    resolved_home_workspace: Option<ConfinedRoot>,
+    pub(super) resolved_home_workspace: Option<ConfinedRoot>,
 }
 
 /// Base directory used for relative canonical storage paths.
@@ -832,6 +832,8 @@ pub enum StorageAdapter {
     /// Embedded single-writer redb journal and projections.
     #[default]
     Redb,
+    /// Embedded single-writer SQLite journal and projections.
+    Sqlite,
     /// Fresh process-local redb journal and projections backed only by memory.
     Ephemeral,
     /// Multi-process PostgreSQL journal and projections.
@@ -839,18 +841,38 @@ pub enum StorageAdapter {
     Postgres,
 }
 
+impl StorageAdapter {
+    /// Label reported by the running journal in diagnostics and worker discovery.
+    pub const fn diagnostic_name(self) -> &'static str {
+        match self {
+            Self::Redb => "redb",
+            Self::Sqlite => "sqlite",
+            Self::Ephemeral => "ephemeral",
+            Self::Postgres => "postgresql",
+        }
+    }
+
+    /// Existing engines replace the suffix. SQLite keeps the complete journal
+    /// filename and a distinct suffix so a sibling redb journal keeps its state.
+    pub(super) fn auxiliary_path(self, journal: &Path, extension: &str) -> PathBuf {
+        match self {
+            Self::Sqlite => journal.with_added_extension(format!("sqlite-{extension}")),
+            _ => journal.with_extension(extension),
+        }
+    }
+}
+
 pub(super) fn validate_storage_config(storage: &StorageConfig) -> Result<(), RuntimeError> {
     match (storage.adapter, storage.postgres.as_ref()) {
-        (StorageAdapter::Redb | StorageAdapter::Ephemeral, None) => {}
-        (StorageAdapter::Redb, Some(_)) => {
-            return Err(RuntimeError::Config(
-                "storage.postgres must be omitted when storage.adapter is redb".into(),
-            ));
-        }
-        (StorageAdapter::Ephemeral, Some(_)) => {
-            return Err(RuntimeError::Config(
-                "storage.postgres must be omitted when storage.adapter is ephemeral".into(),
-            ));
+        (StorageAdapter::Redb | StorageAdapter::Sqlite | StorageAdapter::Ephemeral, None) => {}
+        (
+            adapter @ (StorageAdapter::Redb | StorageAdapter::Sqlite | StorageAdapter::Ephemeral),
+            Some(_),
+        ) => {
+            return Err(RuntimeError::Config(format!(
+                "storage.postgres must be omitted when storage.adapter is {}",
+                adapter.diagnostic_name()
+            )));
         }
         (StorageAdapter::Postgres, Some(postgres)) => postgres
             .validate()
@@ -1411,7 +1433,12 @@ impl RuntimeConfig {
             }
         };
         if let Some(root) = confined_root {
-            resolved.storage.path = if self.storage.adapter == StorageAdapter::Ephemeral {
+            // SQLite owns the database descriptor and its POSIX locks. Defer opening
+            // the confined leaf to the adapter after it acquires its writer lease.
+            resolved.storage.path = if matches!(
+                self.storage.adapter,
+                StorageAdapter::Ephemeral | StorageAdapter::Sqlite
+            ) {
                 root.path().join(&self.storage.path)
             } else {
                 root.prepare_file(&self.storage.path).map_err(|error| {
@@ -1440,7 +1467,7 @@ impl RuntimeConfig {
                     .index_path
                     .as_ref()
                     .map_or_else(
-                        || Ok(self.storage.path.with_extension("memory-index")),
+                        || Ok(self.storage.adapter.auxiliary_path(&self.storage.path, "memory-index")),
                         |path| {
                             if confined_relative_storage_path(path) {
                                 Ok(path.clone())
@@ -1478,7 +1505,10 @@ impl RuntimeConfig {
         }
         let path = workspace_absolute_path(workspace, &self.storage.path);
         if let Some(root) = &self.storage.resolved_home_workspace {
-            if self.storage.adapter == StorageAdapter::Ephemeral {
+            if matches!(
+                self.storage.adapter,
+                StorageAdapter::Ephemeral | StorageAdapter::Sqlite
+            ) {
                 root.relative(&path).map_err(|error| {
                     RuntimeError::Config(format!(
                         "home-workspace state identity is unsafe: {error}"

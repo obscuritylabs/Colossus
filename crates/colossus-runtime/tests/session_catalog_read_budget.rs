@@ -1,7 +1,7 @@
 //! Read budgets for protected file-backed session discovery and transcript paging.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -13,9 +13,12 @@ use colossus_contracts::{
     ModelMessageRole, NewEvent, ProjectionWorkItem, SessionMessageAppend, SignedCheckpoint,
     StartupVerificationMode,
 };
+use colossus_home::ConfinedRoot;
 use colossus_journal_redb::{Ed25519CheckpointSigner, RedbEventJournal, StaticKeyProvider};
+use colossus_journal_sql::SqliteEventJournal;
 use colossus_ports::{
-    EventJournal, KeyProvider, ProjectionStore, SessionRepository, StoreError, VerificationReport,
+    CheckpointSigner, EventJournal, KeyProvider, ProjectionStore, SessionRepository, StoreError,
+    VerificationReport,
 };
 use colossus_projection::{ProjectionWorker, SESSION_SUMMARY_PROJECTION, default_handlers};
 use colossus_session::{
@@ -30,26 +33,58 @@ const PAGE_LIMIT: usize = 5;
 const PAGE_BYTES: usize = 16 * 1024;
 const MULTIPART_TEXT: &str = "Multipart fixture kept in canonical message";
 
-fn open_protected_redb(path: &Path, keys: Arc<dyn KeyProvider>) -> Arc<RedbEventJournal> {
-    let signer = Arc::new(Ed25519CheckpointSigner::new("catalog-test", [19; 32]));
-    Arc::new(
-        RedbEventJournal::open_with_startup_verification(
-            path,
-            keys,
-            signer,
-            StartupVerificationMode::Incremental,
-        )
-        .expect("open protected redb"),
-    )
+#[test]
+fn redb_session_reads_respect_the_budget() {
+    session_reads_respect_the_budget(|path, keys, signer, mode| {
+        RedbEventJournal::open_with_startup_verification(path, keys, signer, mode)
+    });
 }
 
 #[test]
-fn redb_session_reads_respect_the_budget() {
-    let directory = tempfile::tempdir().expect("private fixture directory");
-    let path = directory.path().join("journal.db");
+fn sqlite_session_reads_respect_the_budget() {
+    session_reads_respect_the_budget(|path, keys, signer, mode| {
+        SqliteEventJournal::open(path, keys, signer, mode)
+    });
+}
+
+fn session_reads_respect_the_budget<J: EventJournal + ProjectionStore + 'static>(
+    open: impl Fn(
+        &Path,
+        Arc<dyn KeyProvider>,
+        Arc<dyn CheckpointSigner>,
+        StartupVerificationMode,
+    ) -> Result<J, StoreError>,
+) {
+    let parent = if cfg!(windows) {
+        PathBuf::from(
+            std::env::var_os("COLOSSUS_NATIVE_TEST_ROOT")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .expect("protected Windows fixture parent"),
+        )
+    } else {
+        std::env::temp_dir()
+    };
+    let directory = tempfile::tempdir_in(parent).expect("fixture directory");
+    let database = ConfinedRoot::bind(directory.path().canonicalize().unwrap().join("data"))
+        .expect("private journal directory");
+    let path = database
+        .prepare_file(Path::new("journal.db"))
+        .expect("private journal path");
     let keys: Arc<dyn KeyProvider> = Arc::new(StaticKeyProvider::new("catalog-fixture", [17; 32]));
+    let open_protected = || {
+        let signer = Arc::new(Ed25519CheckpointSigner::new("catalog-test", [19; 32]));
+        Arc::new(
+            open(
+                &path,
+                keys.clone(),
+                signer,
+                StartupVerificationMode::Incremental,
+            )
+            .expect("open protected journal"),
+        )
+    };
     {
-        let store = open_protected_redb(&path, keys.clone());
+        let store = open_protected();
         seed(store.clone());
         let mut handlers = default_handlers();
         handlers.push(Arc::new(SessionCatalogProjection));
@@ -65,7 +100,7 @@ fn redb_session_reads_respect_the_budget() {
         assert!(store.checkpoint().unwrap().is_some());
     }
 
-    let reopened = open_protected_redb(&path, keys);
+    let reopened = open_protected();
     assert!(!reopened.is_recovery_mode());
     let journal = Arc::new(ObservedReads::new(reopened.clone()));
     let legacy = EventSourcedSessionRepository::new(journal.clone());
@@ -265,6 +300,7 @@ struct QueryCost {
     outbox_reads: usize,
     ranged_envelopes: usize,
     largest_range: usize,
+    payload_decryptions: usize,
     message_decryptions: usize,
 }
 
@@ -276,6 +312,7 @@ struct ObservedReads {
     outbox_reads: AtomicUsize,
     ranged_envelopes: AtomicUsize,
     largest_range: AtomicUsize,
+    payload_decryptions: AtomicUsize,
     message_decryptions: AtomicUsize,
 }
 
@@ -289,6 +326,7 @@ impl ObservedReads {
             outbox_reads: AtomicUsize::new(0),
             ranged_envelopes: AtomicUsize::new(0),
             largest_range: AtomicUsize::new(0),
+            payload_decryptions: AtomicUsize::new(0),
             message_decryptions: AtomicUsize::new(0),
         }
     }
@@ -307,6 +345,7 @@ impl ObservedReads {
             outbox_reads: self.outbox_reads.swap(0, Ordering::Relaxed),
             ranged_envelopes: self.ranged_envelopes.swap(0, Ordering::Relaxed),
             largest_range: self.largest_range.swap(0, Ordering::Relaxed),
+            payload_decryptions: self.payload_decryptions.swap(0, Ordering::Relaxed),
             message_decryptions: self.message_decryptions.swap(0, Ordering::Relaxed),
         }
     }
@@ -384,6 +423,7 @@ impl EventJournal for ObservedReads {
     }
 
     fn decrypt_payload(&self, event: &EventEnvelope) -> Result<Value, StoreError> {
+        self.payload_decryptions.fetch_add(1, Ordering::Relaxed);
         if event.event_type == MESSAGE_EVENT {
             self.message_decryptions.fetch_add(1, Ordering::Relaxed);
         }

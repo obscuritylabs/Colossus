@@ -80,6 +80,9 @@ impl RedbEventJournal {
             signature: hex::encode(signature),
             created_at: utc_now()?,
         };
+        if let Some(anchor) = self.keys.load_anchor()? {
+            Self::require_redb_anchor(&anchor)?;
+        }
         self.keys.store_anchor(&SecureAnchor {
             format_version: SECURE_ANCHOR_FORMAT_VERSION,
             sequence,
