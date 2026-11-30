@@ -8,11 +8,74 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
-### Added
+## [0.14.0] - 2026-11-30
+
+### Highlights
 
 - Choose `storage.adapter: sqlite` for a local journal with indexed session and
   transcript reads. redb remains the default. Both adapters support encrypted
   history and multiple terminals attached to one workspace worker.
+- The TUI opens directly at the composer and stays responsive when pasting into
+  long conversations. On an indexed journal, listing sessions and finding the
+  latest session use metadata without decrypting message bodies.
+- Open `/models` to browse configured profiles and expand a provider's model
+  catalog on demand. Press Ctrl-E to edit token limits, streaming, image input,
+  tool calls, and reasoning effort. **Save and use** keeps the model card for
+  that connection across restarts.
+- Press F2 and open **Agents** to see child jobs and pending decisions across
+  this terminal's open conversations. Press Enter on a job to open its parent
+  conversation.
+
+On a local Windows benchmark with 900 MB of encrypted payloads in 1,024
+sessions, median time to resume and accept input was 536 ms with redb and
+576 ms with SQLite. The closed databases used 6.44 GB and 2.72 GB respectively.
+[Benchmark results](https://github.com/obscuritylabs/Colossus/pull/418#issuecomment-7283516953)
+
+### Upgrade notes
+
+- Existing redb journals keep their format and keys. To start a separate SQLite
+  history, choose a new database path in an owner-private directory. Give a
+  protected SQLite journal its own secure anchor. See the
+  [SQLite configuration example](https://obscuritylabs.github.io/Colossus/reference/configuration/storage/#local-sqlite-with-platform-keys).
+
+<!-- colossus:release-notes base=v0.13.1 -->
+
+### Merged changes
+
+#### Added
+
+- **tui:** show session agents in Command Center ([a30e2e7](https://github.com/obscuritylabs/Colossus/commit/a30e2e72900cda7c53c555887a331057cb5514e6))
+- **tui:** browse and select provider models ([469bd7d](https://github.com/obscuritylabs/Colossus/commit/469bd7d4a1609724dba296c3ff91d76b7897b6d9))
+- **tui:** persist terminal model card settings ([d4bb049](https://github.com/obscuritylabs/Colossus/commit/d4bb04963c12b90f3bc67cea5ceb03e6cc02f15d))
+- **storage:** add SQLite as a local journal backend ([853805b](https://github.com/obscuritylabs/Colossus/commit/853805b4cc2f07d4682717b8c9711ad657c774e1))
+
+#### Fixed
+
+- **tui:** respect refreshed catalog data on model card saves ([66a053d](https://github.com/obscuritylabs/Colossus/commit/66a053d8e4d0e641f541e8756c5ab8c91974417d))
+- **tui:** preserve confirmed catalog capabilities ([58ebfd8](https://github.com/obscuritylabs/Colossus/commit/58ebfd8444272ce86dd5c547b509e4d096ba1f10))
+- **bench:** accept the empty composer after clearing startup input ([baedf76](https://github.com/obscuritylabs/Colossus/commit/baedf7624d84012e3ece98f52ea92a235420daf6))
+
+#### Security
+
+- **deps:** upgrade Dalek signing dependencies ([846cb0b](https://github.com/obscuritylabs/Colossus/commit/846cb0bfbbb44dd2f31693129bdec568af3656e7))
+
+#### Changed
+
+- **tui:** open directly to the composer ([ec7206c](https://github.com/obscuritylabs/Colossus/commit/ec7206c931e4695d1758496061480dde00660cfb))
+- **storage:** index terminal session discovery ([72df33a](https://github.com/obscuritylabs/Colossus/commit/72df33a8472dd00744ff9e5ce282c4b67beaf140))
+- **startup:** reuse verified bundled plugin metadata ([0f61a54](https://github.com/obscuritylabs/Colossus/commit/0f61a5411ddd1459f3a7635d2040c7d313b94846))
+- **tui:** keep paste responsive in long transcripts ([f8bfe8b](https://github.com/obscuritylabs/Colossus/commit/f8bfe8b624b19354c16010bfe5377d9d12652bc8))
+
+#### Maintenance
+
+- prune stale docs and unreachable code ([9131ecf](https://github.com/obscuritylabs/Colossus/commit/9131ecf2c32d70ec92066032427862ee9e1e6912))
+- run Control Plane acceptance on Linux ([90e31db](https://github.com/obscuritylabs/Colossus/commit/90e31dbde01f60f27e7bb36dc56af0d2586e8131))
+
+**Source:** [613a7ee](https://github.com/obscuritylabs/Colossus/commit/613a7eec85c733ca32fef2448cd54cd8e61999a1)
+
+**Full changelog:** [v0.13.1...v0.14.0](https://github.com/obscuritylabs/Colossus/compare/v0.13.1...v0.14.0)
+
+<!-- /colossus:release-notes -->
 
 ## [0.13.1] - 2026-11-23
 
