@@ -61,6 +61,7 @@ async fn dispatch_general(
             "terminal_model_cards": true,
             "pid": std::process::id(),
             "workspace": runtime.workspace(),
+            "storage_adapter": runtime.storage_adapter_name(),
             "sandbox_profile": runtime.sandbox_profile(),
             "approval_mode": approval_mode.get(),
             "security_posture": runtime.security_posture(),

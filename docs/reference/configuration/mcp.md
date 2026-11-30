@@ -87,7 +87,7 @@ Use configured credential headers when it needs authentication. OAuth, Agent
 Plugin servers, stdio, and legacy negotiation are outside this placement.
 
 In an ordinary local Execute run through the CLI or TUI with a file-backed
-redb store, a call can return its result immediately or return a task. Existing
+redb or SQLite store, a call can return its result immediately or return a task. Existing
 tool activity shows the original call as active during follow-up and reports its
 terminal outcome. Current access and release policy must authorize each
 follow-up and the originating call. For a pinned access policy, grant
@@ -232,7 +232,7 @@ that ambient boundary.
 | `headers` | Optional non-secret literal headers; at most 64 |
 | `credentialHeaders` | Optional secret headers backed by environment references; at most 16 |
 | `protocolVersion` | Optional `auto` (default), `2026-07-28`, or `2025-11-25`; remote-only lifecycle selection |
-| `enableTasks` | Optional boolean, default `false`. Requires pinned `2026-07-28`, a top-level HTTP server, and exact tool names. Takes effect in local Execute runs with file-backed redb. |
+| `enableTasks` | Optional boolean, default `false`. Requires pinned `2026-07-28`, a top-level HTTP server, and exact tool names. Takes effect in local Execute runs with file-backed redb or SQLite. |
 | `allowStateless` | Optional boolean; default `false`; accepts missing session IDs in 2025 compatibility connections; ignored for 2026 |
 | `oauth` | Optional OAuth 2.1 authorization-code configuration |
 | Stdio fields | `command`, `args`, `workingDirectory`, and `environment` must be absent |

@@ -100,7 +100,7 @@ pub struct Runtime {
     pub(super) colossus_home_root: Option<ConfinedRoot>,
     pub(super) automatic_agent_instructions: bool,
     pub(super) instruction_snapshots: Arc<InstructionSnapshotStore>,
-    pub(super) writer_lease: Option<RedbWriterLease>,
+    pub(super) writer_lease: Option<LocalWriterLease>,
     pub(super) storage_diagnostic: Value,
     pub(super) security_posture: SecurityPostureReport,
     pub(super) journal: Arc<dyn EventJournal>,
@@ -271,11 +271,7 @@ impl Runtime {
         config.browser.validate()?;
         config.computer.validate()?;
         validate_builtin_plugin_trust_identity(&config.plugins)?;
-        let storage_adapter = match config.storage.adapter {
-            StorageAdapter::Redb => "redb",
-            StorageAdapter::Ephemeral => "ephemeral",
-            StorageAdapter::Postgres => "postgresql",
-        };
+        let storage_adapter = config.storage.adapter.diagnostic_name();
         let startup_verification = match config.storage.startup_verification {
             StartupVerificationMode::Incremental => "incremental",
             StartupVerificationMode::Full => "full",
@@ -755,7 +751,10 @@ impl Runtime {
                 }
                 McpOAuthCredentialStoreKind::Auto => match &config.storage.keys {
                     KeyConfig::None => {
-                        let path = storage_path.with_extension("mcp-oauth.redb");
+                        let path = config
+                            .storage
+                            .adapter
+                            .auxiliary_path(&storage_path, "mcp-oauth.redb");
                         match config.open_resolved_home_file(&path)? {
                             Some(file) => mcp_executor.with_plaintext_oauth_storage_file(
                                 file.into_file(),
@@ -774,7 +773,10 @@ impl Runtime {
                         repository_id.clone(),
                     ),
                     KeyConfig::Environment { .. } => {
-                        let path = storage_path.with_extension("mcp-oauth.redb");
+                        let path = config
+                            .storage
+                            .adapter
+                            .auxiliary_path(&storage_path, "mcp-oauth.redb");
                         match config.open_resolved_home_file(&path)? {
                             Some(file) => mcp_executor.with_encrypted_oauth_storage_file(
                                 file.into_file(),
@@ -798,7 +800,10 @@ impl Runtime {
                     repository_id.clone(),
                 ),
                 McpOAuthCredentialStoreKind::PlaintextState => {
-                    let path = storage_path.with_extension("mcp-oauth.redb");
+                    let path = config
+                        .storage
+                        .adapter
+                        .auxiliary_path(&storage_path, "mcp-oauth.redb");
                     match config.open_resolved_home_file(&path)? {
                         Some(file) => mcp_executor.with_plaintext_oauth_storage_file(
                             file.into_file(),
@@ -815,7 +820,10 @@ impl Runtime {
                                 .into(),
                         ));
                     }
-                    let path = storage_path.with_extension("mcp-oauth.redb");
+                    let path = config
+                        .storage
+                        .adapter
+                        .auxiliary_path(&storage_path, "mcp-oauth.redb");
                     match config.open_resolved_home_file(&path)? {
                         Some(file) => mcp_executor.with_encrypted_oauth_storage_file(
                             file.into_file(),

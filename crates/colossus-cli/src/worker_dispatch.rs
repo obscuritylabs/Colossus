@@ -25,7 +25,7 @@ pub(super) fn reject_ephemeral_worker_attachment(
     // current process, so it stays valid for process-local state.
     if matches!(command, Command::Worker(worker) if !worker.once) {
         return Err(
-            "ephemeral storage is process-local and cannot host or reach a worker; use redb or PostgreSQL for a persistent worker, or `colossus worker --once` to drain this process"
+            "ephemeral storage is process-local and cannot host or reach a worker; use redb, SQLite or PostgreSQL for a persistent worker, or `colossus worker --once` to drain this process"
                 .into(),
         );
     }
@@ -53,7 +53,7 @@ pub(super) async fn dispatch_to_worker_if_active(
     if config.storage.adapter == colossus_runtime::StorageAdapter::Ephemeral {
         if worker_required {
             return Err(
-                "ephemeral storage cannot attach to an existing worker; use redb or PostgreSQL for the desktop TUI"
+                "ephemeral storage cannot attach to an existing worker; use redb, SQLite or PostgreSQL for the desktop TUI"
                     .into(),
             );
         }
@@ -77,7 +77,7 @@ pub(super) async fn dispatch_to_worker_if_active(
         return Ok(false);
     };
     match client.ping().await {
-        Ok(status) => validate_worker_workspace(&status, workspace)?,
+        Ok(status) => validate_selected_worker(&status, workspace, config.storage.adapter)?,
         Err(error) if worker_probe_allows_embedded_fallback(&error, worker_required) => {
             return Ok(false);
         }
@@ -1363,9 +1363,10 @@ async fn dispatch_always_on(
     print_json(&profile)
 }
 
-pub(super) fn validate_worker_workspace(
+pub(super) fn validate_selected_worker(
     status: &Value,
     workspace: &Path,
+    storage: colossus_runtime::StorageAdapter,
 ) -> Result<(), Box<dyn Error>> {
     let worker_workspace = status
         .get("workspace")
@@ -1380,6 +1381,19 @@ pub(super) fn validate_worker_workspace(
             selected_workspace.display()
         ))
         .into());
+    }
+    let expected = storage.diagnostic_name();
+    match status.get("storage_adapter") {
+        Some(actual) if actual.as_str() != Some(expected) => {
+            return Err(cli_error(format!(
+                "active worker uses a different storage adapter; select the configuration for the running worker or restart it with {expected}"
+            )).into());
+        }
+        // Workers from before SQLite support only reported their workspace.
+        None if storage == colossus_runtime::StorageAdapter::Sqlite => {
+            return Err(cli_error("active worker cannot confirm SQLite storage; restart it with the SQLite configuration").into());
+        }
+        _ => {}
     }
     Ok(())
 }

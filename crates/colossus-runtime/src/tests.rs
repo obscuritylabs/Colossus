@@ -2275,12 +2275,72 @@ fn storage_adapter_requires_exact_postgres_configuration_pairing() {
     assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_ok());
     config.storage.adapter = StorageAdapter::Redb;
     assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_err());
+    config.storage.adapter = StorageAdapter::Sqlite;
+    assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_err());
     config.storage.adapter = StorageAdapter::Ephemeral;
     assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_err());
     config.storage.postgres = None;
     assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_ok());
     config.use_platform_storage();
     assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_err());
+}
+
+#[test]
+fn file_adapters_reopen_their_own_sessions_and_reject_the_other_format() {
+    let workspace = private_tempdir();
+    let partition = private_tempdir();
+    let root = fs::canonicalize(partition.path()).expect("private journal partition");
+    let config_for = |adapter, path: &str| {
+        let mut config = RuntimeConfig::offline_template(path);
+        config.storage.adapter = adapter;
+        config.storage.location = super::StorageLocation::HomeWorkspace;
+        RuntimeConfig::from_yaml(&config.to_yaml().expect("serialize"))
+            .expect("parse adapter")
+            .resolve_storage_paths(workspace.path(), &root)
+            .expect("resolve")
+    };
+    let open = |config: &RuntimeConfig| {
+        Runtime::open_with_options(
+            config,
+            Arc::new(DenyApproval),
+            None,
+            RuntimeOpenOptions::for_workspace(workspace.path()).expect("workspace"),
+        )
+    };
+    let redb = config_for(StorageAdapter::Redb, "journals/state.redb");
+    let sqlite = config_for(StorageAdapter::Sqlite, "journals/state.sqlite");
+    assert_ne!(redb.memory.index_path, sqlite.memory.index_path);
+    let oauth_path = |config: &RuntimeConfig| {
+        config
+            .storage
+            .adapter
+            .auxiliary_path(&config.storage.path, "mcp-oauth.redb")
+    };
+    assert_ne!(oauth_path(&redb), oauth_path(&sqlite));
+    let mut saved = Vec::new();
+    for config in [&redb, &sqlite] {
+        let runtime = open(config).expect("new runtime");
+        let label = config.storage.adapter.diagnostic_name();
+        let session = runtime.create_session(Some(label)).expect("save session");
+        let doctor = runtime.state_doctor().expect("storage health");
+        assert_eq!(doctor["storage"]["adapter"], label);
+        assert_eq!(doctor["projection_store"]["adapter"], label);
+        assert_eq!(doctor["writer_lease"]["held"], true);
+        saved.push(session.id);
+    }
+    for (adapter, other_file) in [
+        (StorageAdapter::Sqlite, "journals/state.redb"),
+        (StorageAdapter::Redb, "journals/state.sqlite"),
+    ] {
+        assert!(open(&config_for(adapter, other_file)).is_err());
+    }
+    for (config, id) in [&redb, &sqlite].into_iter().zip(saved) {
+        let runtime = open(config).expect("reopen original journal");
+        let sessions = runtime.list_sessions(2).expect("list sessions");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, id);
+        assert!(!runtime.journal().is_recovery_mode());
+    }
 }
 
 #[test]

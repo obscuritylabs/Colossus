@@ -1,9 +1,24 @@
 use super::*;
+use colossus_journal_sql::SqliteEventJournal;
+
+pub(super) enum LocalWriterLease {
+    Redb(RedbWriterLease),
+    Sqlite(Arc<SqliteEventJournal>),
+}
+
+impl LocalWriterLease {
+    pub(super) fn path(&self) -> &Path {
+        match self {
+            Self::Redb(lease) => lease.path(),
+            Self::Sqlite(journal) => journal.writer_lease_path(),
+        }
+    }
+}
 
 /// Canonical storage adapters and diagnostics constructed as one startup unit.
 pub(super) struct StorageComposition {
     pub(super) keys: Arc<dyn KeyProvider>,
-    pub(super) writer_lease: Option<RedbWriterLease>,
+    pub(super) writer_lease: Option<LocalWriterLease>,
     pub(super) journal: Arc<dyn EventJournal>,
     pub(super) projections: Arc<dyn ProjectionStore>,
     pub(super) recovery_reason: Option<String>,
@@ -16,8 +31,10 @@ pub(super) fn compose_storage(
     tls_roots: &AdditionalRootCertificates,
     home: Option<&ConfinedRoot>,
 ) -> Result<StorageComposition, RuntimeError> {
-    if config.storage.adapter != StorageAdapter::Ephemeral
-        && !config.has_resolved_home_workspace()
+    if matches!(
+        config.storage.adapter,
+        StorageAdapter::Redb | StorageAdapter::Postgres
+    ) && !config.has_resolved_home_workspace()
         && let Some(parent) = storage_path.parent()
     {
         fs::create_dir_all(parent)?;
@@ -143,7 +160,7 @@ pub(super) fn compose_storage(
             let startup_verification = redb.startup_verification_report()?;
             StorageComposition {
                 keys: Arc::clone(&keys),
-                writer_lease: Some(lease),
+                writer_lease: Some(LocalWriterLease::Redb(lease)),
                 journal: redb.clone(),
                 projections: redb,
                 recovery_reason,
@@ -153,6 +170,41 @@ pub(super) fn compose_storage(
                     "payload_protection": config.storage.keys.protection_label(),
                     "startup_verification": startup_verification,
                 }),
+            }
+        }
+        StorageAdapter::Sqlite => {
+            let mode = config.storage.startup_verification;
+            let sqlite = Arc::new(match &config.storage.resolved_home_workspace {
+                Some(root) => {
+                    let relative = root.relative(storage_path).map_err(|error| {
+                        RuntimeError::Config(format!(
+                            "home-workspace SQLite path is unsafe: {error}"
+                        ))
+                    })?;
+                    SqliteEventJournal::open_confined(
+                        root,
+                        relative,
+                        Arc::clone(&keys),
+                        signer,
+                        mode,
+                    )?
+                }
+                None => SqliteEventJournal::open(storage_path, Arc::clone(&keys), signer, mode)?,
+            });
+            let recovery_reason = sqlite.recovery_reason()?;
+            let diagnostic = json!({
+                "adapter": "sqlite",
+                "path": storage_path,
+                "payload_protection": config.storage.keys.protection_label(),
+                "startup_verification": sqlite.startup_verification_report(),
+            });
+            StorageComposition {
+                keys,
+                writer_lease: Some(LocalWriterLease::Sqlite(Arc::clone(&sqlite))),
+                journal: sqlite.clone(),
+                projections: sqlite,
+                recovery_reason,
+                diagnostic,
             }
         }
         StorageAdapter::Postgres => {

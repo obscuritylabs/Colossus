@@ -50,6 +50,7 @@ when those boundaries change.
 | `colossus-integrations` | Keep manifest, credential, dispatch, and live Splunk MCP acceptance tests. |
 | `colossus-journal-postgres` | Keep shared journal conformance, transaction ownership, outage, and recovery tests. |
 | `colossus-journal-redb` | Keep shared journal conformance, encryption, tamper, migration, and crash-recovery tests; retained on-disk readers protect current state. |
+| `colossus-journal-format`, `colossus-journal-sql` | Run the shared journal and projection contracts against native SQLite, including reopen, interrupted transactions, custody of WAL side files, and secure-anchor recovery. The frozen redb journal verifies compatibility of the shared encoding. |
 | `colossus-linux-native` | Keep bounded file-handle capture and strict NFS volume-scope parser tests; run native capture checks on Linux CI. |
 | `colossus-mcp` | Keep strict configuration, protocol, OAuth, tool ceiling, and subprocess/remote tests. |
 | `colossus-memory` | Keep canonical lifecycle, scope, Tantivy projection, and fallback tests. |

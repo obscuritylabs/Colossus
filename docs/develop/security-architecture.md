@@ -226,12 +226,14 @@ and their payloads remain excluded from the child conversation.
 `storage.adapter: ephemeral` retains those keyless integrity checks only for the life of
 one process. It rejects protected keys because their anchor would outlive the journal,
 emits a security-posture warning, and cannot provide crash recovery or durable evidence
-for uncertain external effects. Operators must select redb or PostgreSQL whenever that
+for uncertain external effects. Operators must select redb, SQLite, or PostgreSQL whenever that
 evidence is required across retry or restart.
 
-Each redb file and PostgreSQL schema stores a protection marker. Empty stores initialize
-from configuration; nonempty markerless stores are conservatively classified as
-encrypted. A mismatch aborts runtime construction before event writes. Mixed algorithms
+Each redb file, SQLite database, and PostgreSQL schema stores its protection mode.
+A new store initializes from configuration. Legacy redb and PostgreSQL stores with
+events and no marker are classified as encrypted. SQLite verifies its schema and
+binds its signed checkpoints and anchor to that specific database.
+A mismatch aborts runtime construction before event writes. Mixed algorithms
 and in-place protection migration are unsupported. Incremental plaintext startup checks
 only bounded local head/index invariants, while full startup and explicit audit
 verification replay all payloads. Runtime-owned structured posture findings feed CLI,

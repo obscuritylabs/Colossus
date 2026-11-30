@@ -122,7 +122,42 @@ pub(super) fn derive_development_sandbox(
 
     let control = workspace.join(".colossus");
     fs::create_dir_all(&control)?;
-    let protected_filesystem = vec![fs::canonicalize(control)?.display().to_string()];
+    let control = fs::canonicalize(control)?;
+    let mut protected_filesystem = vec![control.display().to_string()];
+    if config.storage.adapter == StorageAdapter::Sqlite {
+        let path = config.resolved_storage_path_at(workspace)?;
+        let parent = path.parent().ok_or_else(|| {
+            RuntimeError::Config("SQLite storage.path must name a database file".into())
+        })?;
+        // The database, WAL and shared memory come and go as a unit. Native
+        // process sandboxes can mask the directory for their entire lifetime.
+        let directory = if let Some(root) = &config.storage.resolved_home_workspace {
+            let relative = root
+                .relative(&path)
+                .map_err(|err| RuntimeError::Config(err.to_string()))?;
+            match relative.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+                Some(dir) => root
+                    .prepare_directory(dir)
+                    .map_err(|err| RuntimeError::Config(err.to_string()))?,
+                None => root.path().to_path_buf(),
+            }
+        } else {
+            ConfinedRoot::bind(parent)
+                .map_err(|err| {
+                    RuntimeError::Config(format!("unsafe SQLite journal directory: {err}"))
+                })?
+                .path()
+                .to_path_buf()
+        };
+        let directory = fs::canonicalize(directory)?;
+        let workspace = fs::canonicalize(workspace)?;
+        if !directory.starts_with(control)
+            && let Some(mask) =
+                sqlite_directory_mask(&directory, &workspace, &filesystem, &executables)?
+        {
+            protected_filesystem.push(mask);
+        }
+    }
     let path = std::env::join_paths(&command_roots)
         .map_err(|error| RuntimeError::Config(format!("invalid development PATH: {error}")))?
         .to_string_lossy()
@@ -134,6 +169,27 @@ pub(super) fn derive_development_sandbox(
         shell: Some(shell),
         path,
     })
+}
+
+fn sqlite_directory_mask(
+    directory: &Path,
+    workspace: &Path,
+    grants: &[FilesystemGrant],
+    executables: &[PathBuf],
+) -> Result<Option<String>, RuntimeError> {
+    let exposed = grants.iter().any(|grant| {
+        matches!(grant.mode.as_str(), "read" | "write") && directory.starts_with(&grant.root)
+    });
+    if !exposed {
+        return Ok(None);
+    }
+    if workspace.starts_with(directory) || executables.iter().any(|exe| exe.starts_with(directory))
+    {
+        return Err(RuntimeError::Config(
+            "workspace-development requires SQLite in a dedicated private directory separate from the workspace root and sandbox executables".into(),
+        ));
+    }
+    Ok(Some(directory.display().to_string()))
 }
 
 pub(super) fn development_environment_names() -> Vec<String> {
@@ -290,6 +346,64 @@ mod tests {
         );
         assert!(workspace.path().join(".colossus").is_dir());
         assert!(!derived.path.is_empty());
+    }
+
+    #[test]
+    fn development_profile_protects_the_sqlite_directory_and_its_side_files() {
+        let workspace = crate::test_support::private_tempdir();
+        let workspace = fs::canonicalize(workspace.path()).expect("workspace");
+        let mut config = RuntimeConfig::offline_template("journal/state.sqlite");
+        config.storage.adapter = StorageAdapter::Sqlite;
+        config.sandbox.profile = WORKSPACE_DEVELOPMENT_PROFILE.into();
+        config.sandbox.backend = if cfg!(windows) {
+            "windows_job"
+        } else {
+            "native"
+        }
+        .into();
+        let derived = derive_development_sandbox(&config, &workspace).expect("derive protections");
+        let directory = fs::canonicalize(workspace.join("journal")).expect("private directory");
+        assert!(
+            derived
+                .protected_filesystem
+                .contains(&directory.display().to_string())
+        );
+        config.storage.path = "state.sqlite".into();
+        assert!(derive_development_sandbox(&config, &workspace).is_err());
+        assert!(!workspace.join("state.sqlite").exists());
+    }
+
+    #[test]
+    fn sqlite_state_under_an_external_command_root_is_also_masked() {
+        let temporary = crate::test_support::private_tempdir();
+        let root = temporary.path();
+        let workspace = root.join("workspace");
+        let command_root = root.join("bin");
+        let exe = command_root.join("tool");
+        let grants = [FilesystemGrant {
+            root: command_root.display().to_string(),
+            mode: "read".into(),
+        }];
+        let journal = command_root.join("private-journal");
+        assert_eq!(
+            sqlite_directory_mask(&journal, &workspace, &grants, std::slice::from_ref(&exe))
+                .unwrap(),
+            Some(journal.display().to_string())
+        );
+        assert!(
+            sqlite_directory_mask(
+                &command_root,
+                &workspace,
+                &grants,
+                std::slice::from_ref(&exe)
+            )
+            .is_err()
+        );
+        assert!(
+            sqlite_directory_mask(&root.join("private-home"), &workspace, &grants, &[exe])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

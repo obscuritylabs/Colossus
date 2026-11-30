@@ -414,14 +414,18 @@ async fn runtime_command(
         }
         Command::Worker(WorkerCommand { shutdown: true, .. }) => {
             let client = WorkerClient::from_config(&config)?;
-            validate_worker_workspace(&client.ping().await?, &runtime_options.workspace)?;
+            validate_selected_worker(
+                &client.ping().await?,
+                &runtime_options.workspace,
+                config.storage.adapter,
+            )?;
             print_json(&client.call(WorkerOperation::Shutdown).await?)?;
             return Ok(());
         }
         Command::Worker(WorkerCommand { status: true, .. }) => {
             let client = WorkerClient::from_config(&config)?;
             let status = client.ping().await?;
-            validate_worker_workspace(&status, &runtime_options.workspace)?;
+            validate_selected_worker(&status, &runtime_options.workspace, config.storage.adapter)?;
             print_json(&status)?;
             return Ok(());
         }

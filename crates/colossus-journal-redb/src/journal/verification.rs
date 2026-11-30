@@ -13,6 +13,7 @@ impl RedbEventJournal {
             // Serialize anchor changes with checkpoints so quarantine cannot be overwritten.
             if let Ok(_guard) = self.writer.lock()
                 && let Ok(Some(mut anchor)) = self.keys.load_anchor()
+                && Self::require_redb_anchor(&anchor).is_ok()
             {
                 anchor.status = SecureAnchorStatus::Quarantined;
                 let _ = self.keys.store_anchor(&anchor);
@@ -25,6 +26,9 @@ impl RedbEventJournal {
         // Load the external anchor before pinning the database snapshot. A checkpoint
         // may advance concurrently, but every earlier anchor must remain in that snapshot.
         let anchor = self.keys.load_anchor()?;
+        if let Some(anchor) = &anchor {
+            Self::require_redb_anchor(anchor)?;
+        }
         let read = self.database.begin_read().map_err(adapter_error)?;
         let event_table = read.open_table(EVENTS).map_err(adapter_error)?;
         let stream_event_table = read.open_table(STREAM_EVENTS).map_err(adapter_error)?;

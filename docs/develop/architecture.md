@@ -35,7 +35,7 @@ flowchart LR
     end
     subgraph Adapters
       Provider["Providers"]
-      Journal["ephemeral/file redb or PostgreSQL"]
+      Journal["ephemeral/file redb, SQLite, or PostgreSQL"]
       Sandbox["Sandbox and effect adapters"]
       Extensions["Integrations, MCP, Agent Plugins"]
     end

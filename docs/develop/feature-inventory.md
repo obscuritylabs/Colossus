@@ -18,7 +18,7 @@ the owning crates and tests.
 | Durable journal, projections, recovery, and audit export | journal, projection, audit, telemetry crates | [State and recovery](state-recovery.md), [Audit and recovery](../admin/audit-telemetry-recovery.md) | Shared conformance, tamper, crash, outage, and export tests |
 | Providers, model routing, and normalized turns | `colossus-provider`, `colossus-agent`, `colossus-runtime` | [Choose a provider](../use/providers/index.md), [Providers and models](../reference/configuration/providers-models.md) | Provider and agent suites plus CLI provider smoke tests |
 | Sessions and context | `colossus-session`, `colossus-context`, `colossus-runtime` | [Sessions](../use/sessions.md), [context and snapshots](../use/sessions-context.md) | Repository, snapshot, compaction, and branch tests |
-| Indexed session discovery and transcript paging | `colossus-session`, `colossus-runtime`, `colossus-projection` | [Derived state](state-recovery.md#derived-state) | Protected Redb discovery, upgrade, and transcript read-budget tests, runtime restart tests, and CLI/TUI acceptance |
+| Indexed session discovery and transcript paging | `colossus-session`, `colossus-runtime`, `colossus-projection` | [Derived state](state-recovery.md#derived-state) | Protected redb and SQLite discovery, upgrade, and transcript read-budget tests, runtime restart tests, and CLI/TUI acceptance |
 | Human conversation export | `colossus-session` indexed reader, `colossus-contracts` DTOs, `colossus-api-runtime` disclosure and `colossus-presentation` formatter; client host adapters | [Export a conversation](../use/sessions.md#export-a-conversation), [API contract](application-sdk.md#canonical-conversation-export) | Fixed-snapshot, disclosure, cursor, byte-bound, shared-formatting, staging and host-adapter tests; client browser tests cover their rendered workflows |
 | Tasks, decisions, plans, goals, and subagents | `colossus-work`, `colossus-agent`, `colossus-runtime` | [Tasks, decisions, and plans](../use/tasks-decisions-plans.md), [Goals and subagents](../use/goals-subagents.md) | Lifecycle, lineage, budget, cancellation, and recovery tests |
 | Memory and lexical projection | `colossus-memory` | [Memories](../use/memories.md), [Context and memory configuration](../reference/configuration/context-memory-research.md) | Canonical lifecycle, Tantivy, fallback, and recovery tests |
@@ -52,8 +52,17 @@ registry publication remains a hosted release operation.
 
 ## Interface coverage
 
+CLI and TUI users can select redb or SQLite in their runtime configuration and attach
+to the same authenticated worker. The journal is a host-level choice for public
+API/SDK clients, including Desktop and VS Code clients connecting to that worker.
+Desktop and VS Code Managed Local provision redb for their existing private instances.
+Their respective client owners own any future managed selector or migration.
+The web client uses its hosted runtime's configured storage. The offline development
+credential rewrap tool accepts frozen redb sources. See the
+[storage configuration](../reference/configuration/storage.md#local-sqlite-with-platform-keys).
+
 Remote MCP Tasks first targets ordinary Execute runs through the local CLI and
-TUI with file-backed redb. Existing tool activity shows the call as pending
+TUI with a local writer lease (redb or SQLite). Existing tool activity shows the call as pending
 and delivers its released terminal outcome. The `colossus-mcp` and runtime owners
 maintain the authorized follow-up and restart receipts. The CLI owner tracks
 standalone `mcp call` support. The

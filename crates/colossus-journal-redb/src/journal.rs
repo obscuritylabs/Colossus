@@ -46,10 +46,16 @@ impl RedbEventJournal {
                 "an in-memory redb journal requires plaintext payload protection".into(),
             ));
         }
-        let database = Database::builder()
-            .create_with_backend(redb::backends::InMemoryBackend::new())
-            .map_err(adapter_error)?;
-        Self::open_database(database, keys, signer, mode)
+        Self::open_database(
+            || {
+                Database::builder()
+                    .create_with_backend(redb::backends::InMemoryBackend::new())
+                    .map_err(adapter_error)
+            },
+            keys,
+            signer,
+            mode,
+        )
     }
 
     /// Open or create a journal, then verify it before enabling writes.
@@ -73,8 +79,12 @@ impl RedbEventJournal {
         signer: Arc<dyn CheckpointSigner>,
         mode: StartupVerificationMode,
     ) -> Result<Self, StoreError> {
-        let database = Database::create(path).map_err(adapter_error)?;
-        Self::open_database(database, keys, signer, mode)
+        Self::open_database(
+            || Database::create(path).map_err(adapter_error),
+            keys,
+            signer,
+            mode,
+        )
     }
 
     /// Open from an already no-follow, owner-validated read/write file.
@@ -84,20 +94,31 @@ impl RedbEventJournal {
         signer: Arc<dyn CheckpointSigner>,
         mode: StartupVerificationMode,
     ) -> Result<Self, StoreError> {
-        let database = Database::builder()
-            .create_file(file)
-            .map_err(adapter_error)?;
-        Self::open_database(database, keys, signer, mode)
+        Self::open_database(
+            || Database::builder().create_file(file).map_err(adapter_error),
+            keys,
+            signer,
+            mode,
+        )
     }
 
     fn open_database(
-        database: Database,
+        open: impl FnOnce() -> Result<Database, StoreError>,
         keys: Arc<dyn KeyProvider>,
         signer: Arc<dyn CheckpointSigner>,
         mode: StartupVerificationMode,
     ) -> Result<Self, StoreError> {
-        Self::ensure_schema(&database)?;
         let payload_protection = keys.payload_protection();
+        let anchor = if payload_protection == JournalPayloadProtection::Encrypted {
+            keys.load_anchor()
+        } else {
+            Ok(None)
+        };
+        if let Ok(Some(anchor)) = &anchor {
+            Self::require_redb_anchor(anchor)?;
+        }
+        let database = open()?;
+        Self::ensure_schema(&database)?;
         Self::initialize_payload_protection(&database, payload_protection)?;
         let journal = Self {
             database,
@@ -117,12 +138,28 @@ impl RedbEventJournal {
                 anchor_format_version: None,
             }),
         };
-        let startup = journal.quarantine_result(journal.verify_startup(mode));
+        let startup = journal
+            .quarantine_result(anchor.and_then(|anchor| journal.verify_startup(mode, anchor)));
         if let Err(error) = startup {
             journal.recovery_mode.store(true, Ordering::Release);
             *journal.recovery_reason.lock().map_err(adapter_error)? = Some(error.to_string());
         }
         Ok(journal)
+    }
+
+    fn require_redb_anchor(anchor: &SecureAnchor) -> Result<(), StoreError> {
+        if anchor
+            .verification_profile
+            .as_deref()
+            .is_some_and(|profile| {
+                profile.starts_with(colossus_journal_format::SQLITE_ANCHOR_PROFILE_PREFIX)
+            })
+        {
+            return Err(StoreError::Verification(
+                "a SQLite secure anchor cannot be used for a redb journal".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn ensure_schema(database: &Database) -> Result<bool, StoreError> {
