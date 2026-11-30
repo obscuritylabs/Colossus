@@ -2096,6 +2096,47 @@ async fn workflow_and_system_mcp_calls_never_receive_risk_auto_approval() {
 }
 
 #[tokio::test]
+async fn windows_jobs_only_inherit_the_development_executables_and_workspace() {
+    let workspace = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let explicit = colossus_contracts::FilesystemGrant {
+        root: "explicit".into(),
+        mode: "read".into(),
+    };
+    let discovery = colossus_contracts::FilesystemGrant {
+        root: "command directory".into(),
+        mode: "read".into(),
+    };
+    let execute = colossus_contracts::FilesystemGrant {
+        root: exe.display().to_string(),
+        mode: "execute".into(),
+    };
+    let policy = BuiltInPolicy::offline_default()
+        .with_sandbox("windows_job", "workspace-development", false)
+        .with_filesystem_root(&explicit.root, &explicit.mode)
+        .with_workspace_development(
+            vec![discovery.clone(), execute.clone()],
+            Vec::new(),
+            Vec::new(),
+        );
+    let mut request = shell_request(&exe, workspace.path());
+    let job = policy.decide(&request).await.unwrap().obligations;
+    assert!(job.filesystem.contains(&execute));
+    assert!(job.filesystem.contains(&explicit));
+    assert!(!job.filesystem.contains(&discovery));
+    request.action = "filesystem.read".into();
+    assert!(
+        policy
+            .decide(&request)
+            .await
+            .unwrap()
+            .obligations
+            .filesystem
+            .contains(&discovery)
+    );
+}
+
+#[tokio::test]
 async fn workspace_development_obligations_are_removed_by_workflow_lineage() {
     let workspace = tempfile::tempdir().expect("workspace");
     let policy = BuiltInPolicy::offline_default()

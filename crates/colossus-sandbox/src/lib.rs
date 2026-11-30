@@ -77,6 +77,9 @@ mod process;
 pub use process::SandboxProcessExecutor;
 use process::*;
 
+#[cfg(windows)]
+mod windows_shell;
+
 mod helper;
 use helper::*;
 pub use helper::{SandboxHelperError, run_helper_stdio, run_native_protection_probe};

@@ -63,6 +63,7 @@ fn policy(directory: &Path, timeout: u64, output: u64) -> BuiltInPolicy {
 }
 fn request(directory: &Path, command: &str, timeout: u64, output: u64) -> EffectRequest {
     let spec = ProcessSpec {
+        shell_command: false,
         lifetime: Some(ProcessLifetime::Workspace),
         cwd: directory.into(),
         args: vec!["-c".into(), command.into()],

@@ -674,8 +674,11 @@ pub(super) async fn ensure_oci_resources_absent_async(
 }
 
 pub(super) fn configure_command(command: &mut Command, job: &SandboxJob) {
+    #[cfg(windows)]
+    colossus_windows_process::configure_command_arguments(command, &job.process.args);
+    #[cfg(not(windows))]
+    command.args(&job.process.args);
     command
-        .args(&job.process.args)
         .current_dir(&job.process.cwd)
         .env_clear()
         .envs(&job.process.environment)

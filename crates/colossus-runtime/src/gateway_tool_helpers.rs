@@ -116,6 +116,17 @@ fn ambient_executable_in(root: &Path, requested: &Path) -> Option<PathBuf> {
     })
 }
 
+fn granted_executable_name_matches(candidate: &Path, requested: &Path) -> bool {
+    let requested = requested.as_os_str();
+    candidate.file_name().is_some_and(|name| {
+        name == requested
+            || (cfg!(windows)
+                && name.eq_ignore_ascii_case("git.exe")
+                && (requested.eq_ignore_ascii_case("git")
+                    || requested.eq_ignore_ascii_case("git.exe")))
+    })
+}
+
 fn canonical_executable(path: &Path) -> Option<PathBuf> {
     let path = fs::canonicalize(path).ok().filter(|path| path.is_file())?;
     #[cfg(unix)]
@@ -603,9 +614,7 @@ impl GatewayToolExecutor {
             .iter()
             .filter(|candidate| {
                 candidate == &requested_path
-                    || candidate
-                        .file_name()
-                        .is_some_and(|name| name == requested_path.as_os_str())
+                    || granted_executable_name_matches(candidate, requested_path)
             })
             .collect::<Vec<_>>();
         match matches.as_slice() {
@@ -846,6 +855,27 @@ fn prioritize_granted_managed_ripgrep(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn bare_git_argv_names_only_match_the_granted_native_image() {
+        let executable = Path::new(r"C:\tools\git.exe");
+        for name in ["git", "GIT", "Git.EXE"] {
+            assert!(granted_executable_name_matches(executable, Path::new(name)));
+            assert!(!granted_executable_name_matches(
+                Path::new(r"C:\tools\git.cmd"),
+                Path::new(name)
+            ));
+        }
+        assert!(!granted_executable_name_matches(
+            executable,
+            Path::new(r".\git")
+        ));
+        assert!(!granted_executable_name_matches(
+            executable,
+            Path::new(r"C:\other\git.exe")
+        ));
+    }
 
     #[test]
     fn damaged_managed_ripgrep_rejects_isolated_command_path() {

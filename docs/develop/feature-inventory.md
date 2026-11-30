@@ -325,6 +325,14 @@ Evidence and owned follow-ups:
   revision, including stale-revision rejection and uncertain-outcome handling.
 - **Shells:** [public API conformance](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-api-runtime/src/service_tests/process_sessions.rs)
   and [Desktop browser acceptance](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/active-shells.spec.ts).
+  Windows TUI `!git status` and model `shell.run` share the runtime's shell
+  executor. The [Windows native acceptance](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/windows_sandbox.rs)
+  runs status and stages a file with spaces in its name through the operator
+  entry point. It verifies the index from a separate Git process and checks
+  that the isolated shell protects the workspace's Colossus control data.
+  Desktop's embedded TUI shares this behavior. Desktop native chat, VS Code,
+  API/SDK, and web clients reach model tools through their connected runtime.
+  Their own terminal and composer controls have separate coverage.
   `vscode_owner`: add scoped inspection/read/Stop through the public SDK.
   `cli_owner`: determine the intended human workflow and either supply operator
   controls with acceptance evidence or document a reason for the difference.

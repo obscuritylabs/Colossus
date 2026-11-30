@@ -1848,6 +1848,7 @@ impl EffectExecutor for McpExecutor {
         }
         let protocol = protocol_input(&input.operation)?;
         let process = ProcessSpec {
+            shell_command: false,
             lifetime: None,
             cwd: server
                 .cwd

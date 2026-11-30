@@ -59,15 +59,48 @@ use tokio::{
 
 #[cfg(target_os = "windows")]
 #[test]
+fn windows_directory_delete_right_requires_a_disjoint_writable_subtree() {
+    use std::path::Path;
+
+    let workspace = Path::new(r"C:\repo");
+    let control = workspace.join(".colossus");
+    let git = workspace.join(".git");
+    let protected = [control.clone()];
+    let write = rappct::acl::AccessMask::FILE_GENERIC_WRITE.0;
+    let read = rappct::acl::AccessMask::FILE_GENERIC_READ.0;
+    for path in [workspace, &control, &control.join("private")] {
+        assert_eq!(
+            super::windows_directory_access(write, path, &protected),
+            write
+        );
+    }
+    assert_eq!(
+        super::windows_directory_access(read, &git, &protected),
+        read
+    );
+    assert_eq!(
+        super::windows_directory_access(write, &git, &protected),
+        write | 0x40
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
 fn canonical_drive_paths_use_process_compatible_syntax_after_authorization() {
     assert_eq!(
-        super::windows_process_value(r"\\?\C:\workspace\allowed.txt"),
+        super::windows_process_path(std::path::Path::new(r"\\?\C:\workspace\allowed.txt")),
         r"C:\workspace\allowed.txt"
     );
-    assert_eq!(
-        super::windows_process_value(r"\\?\UNC\server\share"),
-        r"\\?\UNC\server\share"
-    );
+    for path in [
+        r"\\?\UNC\server\share".to_owned(),
+        r"\\?\C:\directory.\git.exe".to_owned(),
+        format!(r"\\?\C:\{}\git.exe", "long-directory\\".repeat(24)),
+    ] {
+        assert_eq!(
+            super::windows_process_path(std::path::Path::new(&path)),
+            path
+        );
+    }
 }
 
 struct AdapterPostDenyPolicy(BuiltInPolicy);
@@ -234,6 +267,7 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
         permit_expires_at_unix_ms: i128::MAX,
         executable: PathBuf::from("/bin/echo"),
         process: super::ProcessSpec {
+            shell_command: false,
             lifetime: None,
             cwd: PathBuf::from("/tmp"),
             args: Vec::new(),
@@ -290,6 +324,7 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
 fn process_stdin_completion_is_additive_strict_and_mcp_only() {
     let directory = tempdir().expect("directory");
     let mut process = super::ProcessSpec {
+        shell_command: false,
         lifetime: None,
         cwd: directory.path().into(),
         args: Vec::new(),
@@ -507,6 +542,7 @@ fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
             permit_expires_at_unix_ms: i128::MAX,
             executable: PathBuf::from("/bin/echo"),
             process: super::ProcessSpec {
+                shell_command: false,
                 lifetime: None,
                 cwd: PathBuf::from("/tmp"),
                 args: vec!["direct".into()],
@@ -565,6 +601,7 @@ fn direct_backends_do_not_claim_filesystem_confinement_for_cwd_or_argv() {
             ..PolicyObligations::default()
         };
         let mut process = ProcessSpec {
+            shell_command: false,
             lifetime: None,
             cwd: cwd.path().into(),
             args: vec!["/path/outside/declared/filesystem".into()],
@@ -592,6 +629,7 @@ fn danger_full_access_requires_no_process_resource_allowlists() {
         .canonicalize()
         .expect("canonical executable");
     let process = ProcessSpec {
+        shell_command: false,
         lifetime: None,
         cwd: cwd.path().into(),
         args: Vec::new(),
@@ -799,6 +837,7 @@ fn oci_profile_applies_resource_and_privilege_limits_without_argv_secrets() {
         permit_expires_at_unix_ms: i128::MAX,
         executable: PathBuf::from("/usr/bin/example"),
         process: super::ProcessSpec {
+            shell_command: false,
             lifetime: None,
             cwd: directory.path().into(),
             args: vec!["check".into()],

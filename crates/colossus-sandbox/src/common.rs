@@ -67,6 +67,9 @@ pub enum ProcessStdinCompletion {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessSpec {
+    /// The runtime selected the interpreter for command-form shell source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shell_command: bool,
     /// Managed invocation lifetime, included in the authorized request hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifetime: Option<colossus_contracts::ProcessLifetime>,

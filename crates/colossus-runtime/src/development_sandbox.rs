@@ -47,10 +47,11 @@ pub(super) fn derive_development_sandbox(
     }
 
     let shell = resolve_platform_shell()?;
+    let canonical_workspace = fs::canonicalize(workspace)?;
     let mut command_roots = platform_command_roots()
         .into_iter()
         .filter_map(|path| fs::canonicalize(path).ok())
-        .filter(|path| path.is_dir() && !path.starts_with(workspace))
+        .filter(|path| path.is_dir() && !path.starts_with(&canonical_workspace))
         .collect::<Vec<_>>();
     let packaged_ripgrep = managed_ripgrep().ok().flatten();
     if let Some(path) = std::env::var_os("PATH") {
@@ -58,7 +59,7 @@ pub(super) fn derive_development_sandbox(
             std::env::split_paths(&path)
                 .filter(|path| path.is_absolute())
                 .filter_map(|path| fs::canonicalize(path).ok())
-                .filter(|path| path.is_dir() && !path.starts_with(workspace)),
+                .filter(|path| path.is_dir() && !path.starts_with(&canonical_workspace)),
         );
     }
     command_roots.sort();
@@ -67,7 +68,7 @@ pub(super) fn derive_development_sandbox(
     if let Some(directory) = packaged_ripgrep
         .as_ref()
         .and_then(|path| path.parent())
-        .filter(|directory| !directory.starts_with(workspace))
+        .filter(|directory| !directory.starts_with(&canonical_workspace))
         && !command_roots.iter().any(|root| root == directory)
     {
         if command_roots.len() == MAX_COMMAND_ROOTS {
@@ -102,14 +103,14 @@ pub(super) fn derive_development_sandbox(
     });
 
     let mut executables = vec![shell.clone()];
-    if let Some(git) = resolve_in_roots("git", &command_roots) {
+    if let Some(git) = resolve_git_in_roots(&command_roots, &canonical_workspace) {
         filesystem.push(FilesystemGrant {
             root: git.display().to_string(),
             mode: "execute".into(),
         });
         executables.push(git);
     }
-    if let Some(ripgrep) = packaged_ripgrep.filter(|path| !path.starts_with(workspace)) {
+    if let Some(ripgrep) = packaged_ripgrep.filter(|path| !path.starts_with(&canonical_workspace)) {
         filesystem.push(FilesystemGrant {
             root: ripgrep.display().to_string(),
             mode: "execute".into(),
@@ -208,12 +209,17 @@ fn dedupe_grants(grants: &mut Vec<FilesystemGrant>) {
     grants.dedup_by(|left, right| left.root == right.root && left.mode == right.mode);
 }
 
-fn resolve_in_roots(name: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+fn resolve_git_in_roots(roots: &[PathBuf], workspace: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "git.exe" } else { "git" };
     roots.iter().find_map(|root| {
-        let candidate = root.join(name);
-        fs::canonicalize(candidate)
-            .ok()
-            .filter(|path| path.is_file())
+        fs::canonicalize(root.join(name)).ok().filter(|path| {
+            path.is_file()
+                && !path.starts_with(workspace)
+                && (!cfg!(windows)
+                    || path
+                        .file_name()
+                        .is_some_and(|file| file.eq_ignore_ascii_case(name)))
+        })
     })
 }
 
@@ -312,6 +318,27 @@ fn platform_runtime_roots() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn git_discovery_requires_an_external_native_executable() {
+        let temporary = tempfile::tempdir().expect("temporary roots");
+        let workspace = temporary.path().join("workspace");
+        let bin = temporary.path().join("bin");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&bin).unwrap();
+        let workspace = fs::canonicalize(workspace).unwrap();
+        let roots = [workspace.clone(), bin.clone()];
+        fs::write(workspace.join("git.exe"), b"workspace").unwrap();
+        fs::write(bin.join("git.cmd"), b"wrapper").unwrap();
+        fs::write(bin.join("git"), b"extensionless").unwrap();
+        assert!(resolve_git_in_roots(&roots, &workspace).is_none());
+        fs::write(bin.join("git.exe"), b"external").unwrap();
+        assert_eq!(
+            resolve_git_in_roots(&roots, &workspace),
+            Some(fs::canonicalize(bin.join("git.exe")).unwrap())
+        );
+    }
 
     #[test]
     fn development_preset_derives_workspace_shell_and_control_state_protection() {

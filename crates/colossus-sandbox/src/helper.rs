@@ -537,18 +537,11 @@ impl WindowsProtectedAclGuard {
     fn create(
         system_root: &Path,
         package: &AppContainerSid,
-        paths: &[String],
+        protected: Vec<PathBuf>,
     ) -> Result<Self, SandboxHelperError> {
         let icacls = fs::canonicalize(system_root.join("System32").join("icacls.exe"))
             .map_err(|error| SandboxHelperError::Setup(format!("Windows icacls: {error}")))?;
         let sid = package.as_string().to_owned();
-        let mut protected = paths
-            .iter()
-            .map(fs::canonicalize)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| SandboxHelperError::Setup(format!("protected path: {error}")))?;
-        protected.sort();
-        protected.dedup();
         let mut guard = Self {
             icacls,
             sid,
@@ -601,6 +594,22 @@ impl WindowsProtectedAclGuard {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_directory_access(mask: u32, directory: &Path, protected: &[PathBuf]) -> u32 {
+    // FILE_DELETE_CHILD lets Git replace and remove its lock files. It can
+    // override a child's deny, so keep it off every protected path and parent.
+    const FILE_DELETE_CHILD: u32 = 0x0040;
+    if mask & AccessMask::FILE_GENERIC_WRITE.0 == AccessMask::FILE_GENERIC_WRITE.0
+        && !protected
+            .iter()
+            .any(|root| directory.starts_with(root) || root.starts_with(directory))
+    {
+        mask | FILE_DELETE_CHILD
+    } else {
+        mask
     }
 }
 
@@ -723,6 +732,12 @@ pub(super) fn supervise_windows_job(
         .map_err(|_| SandboxHelperError::Setup("Windows system root is unavailable".into()))?;
     let canonical_system_root = fs::canonicalize(&system_root)
         .map_err(|error| SandboxHelperError::Setup(format!("Windows system root: {error}")))?;
+    let installed_program_roots = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter_map(|path| fs::canonicalize(path).ok())
+        .filter(|path| path.is_dir())
+        .collect::<Vec<_>>();
     let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         SandboxHelperError::Setup("Windows local app-data root is unavailable".into())
     })?;
@@ -734,10 +749,16 @@ pub(super) fn supervise_windows_job(
     for grant in &job.obligations.filesystem {
         let root = fs::canonicalize(&grant.root)
             .map_err(|error| SandboxHelperError::Setup(format!("grant root: {error}")))?;
-        if grant.mode == "execute" && root.starts_with(&canonical_system_root) {
-            // Windows grants AppContainers read/execute access to operating-system binaries.
-            // Avoid mutating protected System32 ACLs while retaining the exact executable
-            // identity check performed before the helper is invoked.
+        if grant.mode == "execute"
+            && (root.starts_with(&canonical_system_root)
+                || (windows_shell::is_git_exe(&root)
+                    && root.is_file()
+                    && installed_program_roots
+                        .iter()
+                        .any(|dir| root.starts_with(dir))))
+        {
+            // Windows system tools and machine-installed Git use their existing
+            // ACLs. The AppContainer still has to be able to execute the image.
             continue;
         }
         let mask = match grant.mode.as_str() {
@@ -759,10 +780,20 @@ pub(super) fn supervise_windows_job(
     for (root, mask) in grants {
         collect_windows_acl_targets(&root, mask, &mut acl_targets)?;
     }
-    for (path, mask) in acl_targets {
+    let mut protected = job
+        .obligations
+        .protected_filesystem
+        .iter()
+        .map(fs::canonicalize)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| SandboxHelperError::Setup(format!("protected path: {error}")))?;
+    protected.sort();
+    protected.dedup();
+    for (path, mut mask) in acl_targets {
         let metadata = fs::metadata(&path)
             .map_err(|error| SandboxHelperError::Setup(format!("grant target: {error}")))?;
         let resource = if metadata.is_dir() {
+            mask = windows_directory_access(mask, &path, &protected);
             ResourcePath::Directory(path.clone())
         } else if metadata.is_file() {
             ResourcePath::File(path.clone())
@@ -776,19 +807,11 @@ pub(super) fn supervise_windows_job(
             SandboxHelperError::Setup(format!("AppContainer ACL {}: {error}", path.display()))
         })?;
     }
-    let mut protected_acl = WindowsProtectedAclGuard::create(
-        &canonical_system_root,
-        package,
-        &job.obligations.protected_filesystem,
-    )?;
+    let mut protected_acl =
+        WindowsProtectedAclGuard::create(&canonical_system_root, package, protected)?;
 
     let mut temporary = WindowsTemporaryGuard::create(job, package)?;
-    let mut environment = job
-        .process
-        .environment
-        .iter()
-        .map(|(name, value)| (name.clone(), windows_process_value(value)))
-        .collect::<BTreeMap<_, _>>();
+    let mut environment = job.process.environment.clone();
     for reserved in [
         "systemroot",
         "windir",
@@ -1022,19 +1045,9 @@ pub(super) fn supervise_windows_job(
 
 #[cfg(target_os = "windows")]
 pub(super) fn windows_process_path(path: &Path) -> String {
-    windows_process_value(&path.display().to_string())
-}
-
-#[cfg(target_os = "windows")]
-pub(super) fn windows_process_value(value: &str) -> String {
-    value
-        .strip_prefix(r"\\?\")
-        .filter(|path| {
-            path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                && path.as_bytes().get(1) == Some(&b':')
-        })
-        .unwrap_or(value)
-        .to_owned()
+    colossus_windows_process::compatible_process_path(path)
+        .display()
+        .to_string()
 }
 
 #[cfg(target_os = "windows")]

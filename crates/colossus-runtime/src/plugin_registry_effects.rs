@@ -64,6 +64,7 @@ impl PluginRegistryEffectExecutor {
                     fs::canonicalize(executable).map_err(failed)?
                 };
                 let spec = ProcessSpec {
+                    shell_command: false,
                     lifetime: None,
                     cwd: self.workspace.clone(),
                     args: vec!["get".into()],

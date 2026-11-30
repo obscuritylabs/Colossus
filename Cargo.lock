@@ -2554,6 +2554,7 @@ name = "colossus-windows-process"
 version = "0.14.0"
 dependencies = [
  "colossus-windows-native",
+ "dunce",
  "getrandom 0.4.3",
  "tempfile",
  "thiserror 2.0.18",

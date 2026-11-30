@@ -114,15 +114,17 @@ impl GatewayToolExecutor {
             );
             Some(isolated)
         };
+        let mut spec = tool_process_spec(
+            cwd,
+            args,
+            environment,
+            optional_tool_u64(call, "timeout_ms")?,
+            optional_tool_u64(call, "max_output_bytes")?,
+        );
+        spec.shell_command = cfg!(windows) && command_mode && !danger_full_access;
         Ok(PreparedShell {
             executable,
-            spec: tool_process_spec(
-                cwd,
-                args,
-                environment,
-                optional_tool_u64(call, "timeout_ms")?,
-                optional_tool_u64(call, "max_output_bytes")?,
-            ),
+            spec,
             invocation,
             isolated,
             danger_full_access,

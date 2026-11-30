@@ -255,9 +255,18 @@ impl PolicyDecisionPoint for BuiltInPolicy {
         if let Some(development) = self.workspace_development.as_ref()
             && inherits_workspace_development(request)
         {
-            obligations
-                .filesystem
-                .extend(development.filesystem.iter().cloned());
+            // The AppContainer supplies its own system PATH. The preset's
+            // discovery directories are ordinary file-tool read roots. Giving
+            // them to a Windows job would recursively change installation ACLs.
+            let windows_process =
+                obligations.sandbox_backend == "windows_job" && is_process_action(&request.action);
+            obligations.filesystem.extend(
+                development
+                    .filesystem
+                    .iter()
+                    .filter(|grant| !(windows_process && grant.mode == "read"))
+                    .cloned(),
+            );
             obligations
                 .protected_filesystem
                 .extend(development.protected_filesystem.iter().cloned());
