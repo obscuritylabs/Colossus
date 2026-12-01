@@ -22,6 +22,109 @@ const JOURNAL_KEY: &str = "77777777777777777777777777777777777777777777777777777
 const SIGNING_KEY: &str = "8888888888888888888888888888888888888888888888888888888888888888";
 const WINDOWS_JOB_TIMEOUT_MS: u64 = 10_000;
 
+#[tokio::test]
+async fn windows_user_shell_starts_the_configured_ambient_shell() {
+    check_user_shell(
+        colossus_runtime::SandboxConfig::default(),
+        &[("echo shell-ready", 0, "shell-ready")],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn windows_user_shell_powershell_reads_from_the_selected_workspace() {
+    let mut sandbox = colossus_runtime::SandboxConfig::platform_isolating();
+    sandbox.profile = "workspace-development".into();
+    check_user_shell(
+        sandbox,
+        &[
+            (
+                "using namespace System.IO\nparam($name = 'marker file.txt')\nGet-Content -LiteralPath $name | Select-String marker",
+                0,
+                "workspace marker",
+            ),
+            (r#".\show-file.cmd "marker file.txt""#, 0, "workspace marker"),
+            (r#"Get-Content -LiteralPath '..\parent marker.txt'"#, 0, "parent marker"),
+            ("cmd.exe /D /C exit 7; return $?", 1, "False"),
+            ("Write-Output 'before exit'; exit 17", 17, "before exit"),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn windows_user_shell_cmd_preserves_quoted_paths_and_exit_codes() {
+    let mut sandbox = colossus_runtime::SandboxConfig::platform_isolating();
+    sandbox.profile = "windows-appcontainer-v1".into();
+    sandbox.executables = vec![WindowsTools::discover().cmd];
+    check_user_shell(
+        sandbox,
+        &[
+            (r#"type "marker file.txt""#, 0, "workspace marker"),
+            (
+                r#".\show-file.cmd "marker file.txt""#,
+                0,
+                "workspace marker",
+            ),
+            ("exit /b 7", 7, ""),
+        ],
+    )
+    .await;
+}
+
+async fn check_user_shell(
+    mut sandbox: colossus_runtime::SandboxConfig,
+    cases: &[(&str, i32, &str)],
+) {
+    use colossus_policy::DenyApproval;
+    use colossus_ports::RunControl;
+    use colossus_runtime::{Runtime, RuntimeConfig, RuntimeOpenOptions};
+    use std::sync::Arc;
+
+    let parent = tempdir().expect("private test parent");
+    let project = parent.path().join("project");
+    let workspace = project.join("selected workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::write(project.join("parent marker.txt"), "parent marker").expect("parent marker");
+    fs::write(workspace.join("marker file.txt"), "workspace marker").expect("marker");
+    fs::write(workspace.join("show-file.cmd"), "@type \"%~1\"\r\n").expect("fixture command");
+    if sandbox.backend == "windows_job" {
+        sandbox
+            .filesystem
+            .push(colossus_contracts::FilesystemGrant {
+                root: project.display().to_string(),
+                mode: "read".into(),
+            });
+    }
+    sandbox.helper_path = Some(env!("CARGO_BIN_EXE_colossus").into());
+    let mut config = RuntimeConfig::offline_template(parent.path().join("state.redb"));
+    config.use_ephemeral_storage();
+    config.memory.index_enabled = false;
+    config.sandbox = sandbox;
+    config.workflows.repository = parent.path().join("workflows");
+    config.workflows.user = parent.path().join("user-workflows");
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(&workspace).expect("workspace options"),
+    )
+    .expect("offline runtime");
+    let session = runtime.create_session(None).expect("session");
+    for &(command, exit_code, stdout) in cases {
+        let result = runtime
+            .run_user_shell(&session.id, command, &RunControl::default())
+            .await
+            .expect("run user shell");
+        assert_eq!(result["exit_code"], exit_code, "{command}: {result}");
+        assert_eq!(
+            result["stdout"].as_str().unwrap().trim(),
+            stdout,
+            "{command}: {result}"
+        );
+    }
+}
+
 fn run<I, S>(binary: &Path, config: &Path, arguments: I) -> Output
 where
     I: IntoIterator<Item = S>,

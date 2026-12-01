@@ -355,6 +355,7 @@ fn credential_control_variables_never_reach_ambient_or_explicit_process_environm
         ..PolicyObligations::default()
     };
     let mut spec = ProcessSpec {
+        shell_command: false,
         lifetime: None,
         cwd,
         args: vec![],

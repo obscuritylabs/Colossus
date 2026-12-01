@@ -360,6 +360,12 @@ grant and invokes it without startup profiles. `argv` preserves exact execution 
 requires its first entry to resolve to one configured or derived executable. Shell
 wrappers used in `argv` cannot request login, interactive, or startup-profile behavior.
 
+On Windows, command-form PowerShell and Cmd resolve relative paths from the
+selected working directory. For example, use `Get-Content -LiteralPath 'release notes.md'`
+in PowerShell or `type "release notes.md"` in Cmd. In a private workspace where
+PowerShell cannot traverse the parent directories, `$PWD` can show a
+`ColossusWorkspace:` drive. Its `ProviderPath` is the Windows directory.
+
 Both forms require `justification`, a nonblank plain-text task purpose of at most
 512 Unicode characters, without control or bidirectional characters. Do not include
 credentials, hidden reasoning, or claims of authorization. This field is required even

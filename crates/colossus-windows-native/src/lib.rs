@@ -16,6 +16,8 @@ mod clipboard;
 pub use clipboard::try_copy_local_text;
 
 pub use error::WindowsNativeError;
+#[cfg(windows)]
+pub use path::is_dos_device_name;
 pub use path::{
     BoundPath, FileIdentity, create_private_directory, create_private_file, replace_private_file,
 };

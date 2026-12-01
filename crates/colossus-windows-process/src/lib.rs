@@ -34,6 +34,8 @@ pub use private_io::{PrivateIoLease, PrivatePipe, PrivatePipeError, PrivateReade
 mod windows_impl;
 #[cfg(windows)]
 pub use windows_impl::context::dispatch_browser_context_helper;
+#[cfg(windows)]
+pub use windows_impl::{compatible_process_path, configure_command_arguments};
 
 #[cfg(test)]
 mod tests;

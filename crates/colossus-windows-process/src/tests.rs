@@ -86,6 +86,36 @@ fn create_process_environment_uses_drive_syntax_after_canonicalization() {
 
 #[cfg(windows)]
 #[test]
+fn direct_cmd_reads_a_quoted_filename_with_spaces() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("quoted name.txt"),
+        b"expected contents",
+    )
+    .unwrap();
+    let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
+    let mut command = std::process::Command::new(cmd);
+    command.current_dir(directory.path());
+    super::configure_command_arguments(
+        &mut command,
+        &[
+            "/D".into(),
+            "/S".into(),
+            "/C".into(),
+            r#"type "quoted name.txt""#.into(),
+        ],
+    );
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"expected contents");
+}
+
+#[cfg(windows)]
+#[test]
 fn cmd_command_payload_uses_cmd_quote_semantics_instead_of_crt_escaping() {
     let command = super::windows_impl::windows_command_line(
         std::ffi::OsStr::new(r"\\?\C:\Windows\System32\cmd.exe"),

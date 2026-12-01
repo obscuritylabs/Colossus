@@ -325,6 +325,11 @@ Evidence and owned follow-ups:
   revision, including stale-revision rejection and uncertain-outcome handling.
 - **Shells:** [public API conformance](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-api-runtime/src/service_tests/process_sessions.rs)
   and [Desktop browser acceptance](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/active-shells.spec.ts).
+  [Windows shell acceptance](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/windows_sandbox.rs)
+  exercises the TUI's operator command path, including PowerShell and Cmd reading
+  a quoted filename in a private workspace and returning the command's exit code.
+  The Desktop embedded TUI uses the same path. CLI, native Desktop, VS Code,
+  API/SDK and web clients share the runtime executor when a model calls `shell.run`.
   `vscode_owner`: add scoped inspection/read/Stop through the public SDK.
   `cli_owner`: determine the intended human workflow and either supply operator
   controls with acceptance evidence or document a reason for the difference.

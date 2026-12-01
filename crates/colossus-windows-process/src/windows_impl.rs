@@ -602,8 +602,11 @@ fn spawn_owned(
         "UpdateProcThreadAttribute(handle list)",
     )?;
 
-    let executable = wide(request.executable.as_os_str());
-    let command_line_value = windows_command_line(request.executable.as_os_str(), &arguments);
+    // Legacy .NET hosts also read their own module path during startup.
+    // Supply an equivalent Win32 spelling only at this launch boundary.
+    let image = crate::compatible_process_path(&request.executable).as_os_str();
+    let executable = wide(image);
+    let command_line_value = windows_command_line(image, &arguments);
     let mut command_line = wide(OsStr::new(&command_line_value));
     if command_line.len() > 32_767 {
         return Err(WindowsProcessError::Invalid(
@@ -847,8 +850,8 @@ fn pipe(operation: &'static str) -> Result<(OwnedHandle, OwnedHandle), WindowsPr
     ))
 }
 
-pub(super) fn windows_command_line(executable: &OsStr, arguments: &[String]) -> String {
-    let cmd_command_index = std::path::Path::new(executable)
+fn cmd_command_index(executable: &OsStr, arguments: &[String]) -> Option<usize> {
+    std::path::Path::new(executable)
         .file_name()
         .and_then(OsStr::to_str)
         .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
@@ -858,8 +861,24 @@ pub(super) fn windows_command_line(executable: &OsStr, arguments: &[String]) -> 
             })
         })
         .flatten()
-        .filter(|index| index + 2 == arguments.len());
-    if let Some(index) = cmd_command_index {
+        .filter(|index| index + 2 == arguments.len())
+}
+
+/// Keep the command source following cmd.exe /C or /K intact across CreateProcessW.
+pub fn configure_command_arguments(command: &mut std::process::Command, arguments: &[String]) {
+    use std::os::windows::process::CommandExt as _;
+
+    if let Some(index) = cmd_command_index(command.get_program(), arguments) {
+        command
+            .args(&arguments[..=index])
+            .raw_arg(format!("\"{}\"", arguments[index + 1]));
+    } else {
+        command.args(arguments);
+    }
+}
+
+pub(super) fn windows_command_line(executable: &OsStr, arguments: &[String]) -> String {
+    if let Some(index) = cmd_command_index(executable, arguments) {
         let prefix = std::iter::once(executable.to_string_lossy().into_owned())
             .chain(arguments[..=index].iter().cloned())
             .map(|argument| quote_argument(&argument))
@@ -906,16 +925,22 @@ fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// Use a legacy Win32 path only if every component keeps its filesystem meaning.
+pub fn compatible_process_path(path: &std::path::Path) -> &std::path::Path {
+    let candidate = dunce::simplified(path);
+    // A reserved name can have multiple extensions or a superscript port number.
+    if candidate.as_os_str() != path.as_os_str()
+        && candidate
+            .iter()
+            .any(colossus_windows_native::is_dos_device_name)
+    {
+        return path;
+    }
+    candidate
+}
+
 pub(super) fn wide_process_path(value: &std::path::Path) -> Vec<u16> {
-    let encoded = value.as_os_str().encode_wide().collect::<Vec<_>>();
-    let verbatim_drive =
-        encoded.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16])
-            && encoded.get(5) == Some(&(b':' as u16));
-    encoded
-        .into_iter()
-        .skip(if verbatim_drive { 4 } else { 0 })
-        .chain(std::iter::once(0))
-        .collect()
+    wide(crate::compatible_process_path(value).as_os_str())
 }
 
 pub(super) fn environment_block(
@@ -929,22 +954,12 @@ pub(super) fn environment_block(
     });
     let mut block = Vec::new();
     for (name, value) in entries {
-        let value = process_value(value);
+        let value = crate::compatible_process_path(std::path::Path::new(value)).display();
         block.extend(format!("{name}={value}").encode_utf16());
         block.push(0);
     }
     block.push(0);
     block
-}
-
-fn process_value(value: &str) -> &str {
-    value
-        .strip_prefix(r"\\?\")
-        .filter(|path| {
-            path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                && path.as_bytes().get(1) == Some(&b':')
-        })
-        .unwrap_or(value)
 }
 
 fn last_error(operation: &'static str) -> WindowsProcessError {

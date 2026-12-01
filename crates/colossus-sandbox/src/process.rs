@@ -208,6 +208,9 @@ impl SandboxProcessExecutor {
         self.protected.restrict_process(&mut job_obligations)?;
         validate_process_spec(&spec, &request.resource, permit.obligations())?;
         validate_stdin_completion(&spec, &request.action)?;
+        #[cfg(windows)]
+        windows_shell::prepare_arguments(&mut spec, request, &job_obligations)?;
+        #[cfg(not(windows))]
         normalize_path_arguments(&mut spec, permit.obligations())?;
         if permit.obligations().sandbox_backend
             == SandboxBoundaryMode::DangerFullAccess.as_backend()

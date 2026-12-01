@@ -16,6 +16,7 @@ zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 colossus-windows-native.workspace = true
+dunce = "1.0.5"
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_WindowsFilteringPlatform",

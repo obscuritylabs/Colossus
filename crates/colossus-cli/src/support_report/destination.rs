@@ -267,33 +267,12 @@ pub(super) fn output_name(path: &Path) -> Result<&OsStr, SaveError> {
     {
         return Err(SaveError::Destination);
     }
+    let name = path.file_name().ok_or(SaveError::Destination)?;
     #[cfg(windows)]
-    if reserved_windows_leaf(trailing) {
+    if colossus_windows_native::is_dos_device_name(name) {
         return Err(SaveError::Destination);
     }
-    path.file_name().ok_or(SaveError::Destination)
-}
-
-#[cfg(windows)]
-fn reserved_windows_leaf(name: &[u8]) -> bool {
-    let stem = name.split(|byte| *byte == b'.').next().unwrap_or_default();
-    [
-        b"CON".as_slice(),
-        b"PRN",
-        b"AUX",
-        b"NUL",
-        b"CONIN$",
-        b"CONOUT$",
-    ]
-    .iter()
-    .any(|reserved| stem.eq_ignore_ascii_case(reserved))
-        || stem.get(..3).is_some_and(|prefix| {
-            (prefix.eq_ignore_ascii_case(b"COM") || prefix.eq_ignore_ascii_case(b"LPT"))
-                && matches!(
-                    &stem[3..],
-                    [b'1'..=b'9'] | b"\xc2\xb9" | b"\xc2\xb2" | b"\xc2\xb3"
-                )
-        })
+    Ok(name)
 }
 
 #[cfg(windows)]

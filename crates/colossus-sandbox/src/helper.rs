@@ -155,7 +155,11 @@ pub(super) fn execute_sandbox_job(
 }
 
 pub(super) fn direct_command(job: &SandboxJob) -> Command {
-    let mut command = Command::new(&job.executable);
+    #[cfg(windows)]
+    let executable = colossus_windows_process::compatible_process_path(&job.executable);
+    #[cfg(not(windows))]
+    let executable = &job.executable;
+    let mut command = Command::new(executable);
     configure_command(&mut command, job);
     command
 }
@@ -783,12 +787,7 @@ pub(super) fn supervise_windows_job(
     )?;
 
     let mut temporary = WindowsTemporaryGuard::create(job, package)?;
-    let mut environment = job
-        .process
-        .environment
-        .iter()
-        .map(|(name, value)| (name.clone(), windows_process_value(value)))
-        .collect::<BTreeMap<_, _>>();
+    let mut environment = job.process.environment.clone();
     for reserved in [
         "systemroot",
         "windir",
@@ -1022,19 +1021,9 @@ pub(super) fn supervise_windows_job(
 
 #[cfg(target_os = "windows")]
 pub(super) fn windows_process_path(path: &Path) -> String {
-    windows_process_value(&path.display().to_string())
-}
-
-#[cfg(target_os = "windows")]
-pub(super) fn windows_process_value(value: &str) -> String {
-    value
-        .strip_prefix(r"\\?\")
-        .filter(|path| {
-            path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                && path.as_bytes().get(1) == Some(&b':')
-        })
-        .unwrap_or(value)
-        .to_owned()
+    colossus_windows_process::compatible_process_path(path)
+        .display()
+        .to_string()
 }
 
 #[cfg(target_os = "windows")]
