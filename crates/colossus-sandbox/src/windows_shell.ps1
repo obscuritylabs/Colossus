@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
-try { $source = $reader.ReadToEnd() } finally { $reader.Dispose() }
+try { $invocation = Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject $reader.ReadToEnd() } finally { $reader.Dispose() }
+$source = $invocation.source
 
 # Initialize a separate top-level runspace on this console host. The submitted
 # source keeps its grammar, streams and explicit exit codes.
@@ -8,21 +9,17 @@ $runspace = [RunspaceFactory]::CreateRunspace($Host)
 try {
     $runspace.Open()
     $setup = {
+        param($driveRoot, $location)
         # Windows PowerShell can fall back to C:\ when the AppContainer can
         # open the workspace but cannot enumerate its parent directories.
         if ($PWD.ProviderPath -ne [Environment]::CurrentDirectory) {
-            $null = Microsoft.PowerShell.Management\New-PSDrive -Name ColossusWorkspace -PSProvider FileSystem -Root ([Environment]::CurrentDirectory) -Scope Global -ErrorAction Stop
-            Microsoft.PowerShell.Management\Set-Location -LiteralPath 'ColossusWorkspace:\' -ErrorAction Stop
+            $null = Microsoft.PowerShell.Management\New-PSDrive -Name ColossusWorkspace -PSProvider FileSystem -Root $driveRoot -Scope Global -ErrorAction Stop
+            Microsoft.PowerShell.Management\Set-Location -LiteralPath "ColossusWorkspace:\$location" -ErrorAction Stop
         }
-        function global:Invoke-ColossusUnavailableGit {
-            throw 'Windows Git commands require exactly one git.exe execute grant'
-        }
-        $git = $env:COLOSSUS_SANDBOX_GIT_EXE
-        if (-not $git) { $git = 'Invoke-ColossusUnavailableGit' }
-        Microsoft.PowerShell.Utility\Set-Alias -Scope Global -Name git -Value $git -ErrorAction Stop
-        Microsoft.PowerShell.Utility\Set-Alias -Scope Global -Name git.exe -Value $git -ErrorAction Stop
     }
     $init = $runspace.CreatePipeline($setup.ToString(), $false)
+    $init.Commands[0].Parameters.Add('driveRoot', $invocation.drive_root)
+    $init.Commands[0].Parameters.Add('location', $invocation.location)
     try { $null = $init.Invoke() } finally { $init.Dispose() }
 
     # ConsoleHost records the user pipeline in history to preserve its final

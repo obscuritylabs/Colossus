@@ -208,14 +208,10 @@ impl SandboxProcessExecutor {
         self.protected.restrict_process(&mut job_obligations)?;
         validate_process_spec(&spec, &request.resource, permit.obligations())?;
         validate_stdin_completion(&spec, &request.action)?;
-        normalize_path_arguments(&mut spec, permit.obligations())?;
         #[cfg(windows)]
-        if spec.shell_command
-            && request.action == "shell.run"
-            && job_obligations.sandbox_backend == "windows_job"
-        {
-            windows_shell::bind_command(&mut spec, Path::new(&request.resource), &job_obligations)?;
-        }
+        windows_shell::prepare_arguments(&mut spec, request, &job_obligations)?;
+        #[cfg(not(windows))]
+        normalize_path_arguments(&mut spec, permit.obligations())?;
         if permit.obligations().sandbox_backend
             == SandboxBoundaryMode::DangerFullAccess.as_backend()
         {
@@ -349,15 +345,7 @@ impl SandboxProcessExecutor {
             .stderr(Stdio::piped())
             .kill_on_drop(!streaming);
         #[cfg(target_os = "windows")]
-        for name in [
-            "SystemRoot",
-            "WINDIR",
-            "USERPROFILE",
-            "LOCALAPPDATA",
-            "ProgramFiles",
-            "ProgramFiles(x86)",
-            "ProgramW6432",
-        ] {
+        for name in ["SystemRoot", "WINDIR", "USERPROFILE", "LOCALAPPDATA"] {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }

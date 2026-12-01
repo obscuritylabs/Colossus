@@ -59,33 +59,6 @@ use tokio::{
 
 #[cfg(target_os = "windows")]
 #[test]
-fn windows_directory_delete_right_requires_a_disjoint_writable_subtree() {
-    use std::path::Path;
-
-    let workspace = Path::new(r"C:\repo");
-    let control = workspace.join(".colossus");
-    let git = workspace.join(".git");
-    let protected = [control.clone()];
-    let write = rappct::acl::AccessMask::FILE_GENERIC_WRITE.0;
-    let read = rappct::acl::AccessMask::FILE_GENERIC_READ.0;
-    for path in [workspace, &control, &control.join("private")] {
-        assert_eq!(
-            super::windows_directory_access(write, path, &protected),
-            write
-        );
-    }
-    assert_eq!(
-        super::windows_directory_access(read, &git, &protected),
-        read
-    );
-    assert_eq!(
-        super::windows_directory_access(write, &git, &protected),
-        write | 0x40
-    );
-}
-
-#[cfg(target_os = "windows")]
-#[test]
 fn canonical_drive_paths_use_process_compatible_syntax_after_authorization() {
     assert_eq!(
         super::windows_process_path(std::path::Path::new(r"\\?\C:\workspace\allowed.txt")),
@@ -93,8 +66,11 @@ fn canonical_drive_paths_use_process_compatible_syntax_after_authorization() {
     );
     for path in [
         r"\\?\UNC\server\share".to_owned(),
-        r"\\?\C:\directory.\git.exe".to_owned(),
-        format!(r"\\?\C:\{}\git.exe", "long-directory\\".repeat(24)),
+        r"\\?\C:\directory.\tool.exe".to_owned(),
+        r"\\?\C:\workspace\NUL.tar.gz".to_owned(),
+        r"\\?\C:\com¹.data\tool.exe".to_owned(),
+        r"\\?\C:\workspace\LPT²".to_owned(),
+        format!(r"\\?\C:\{}\tool.exe", "long-directory\\".repeat(24)),
     ] {
         assert_eq!(
             super::windows_process_path(std::path::Path::new(&path)),

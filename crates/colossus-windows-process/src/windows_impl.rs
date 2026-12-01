@@ -925,6 +925,20 @@ fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// Use a legacy Win32 path only if every component keeps its filesystem meaning.
+pub fn compatible_process_path(path: &std::path::Path) -> &std::path::Path {
+    let candidate = dunce::simplified(path);
+    // A reserved name can have multiple extensions or a superscript port number.
+    if candidate.as_os_str() != path.as_os_str()
+        && candidate
+            .iter()
+            .any(colossus_windows_native::is_dos_device_name)
+    {
+        return path;
+    }
+    candidate
+}
+
 pub(super) fn wide_process_path(value: &std::path::Path) -> Vec<u16> {
     wide(crate::compatible_process_path(value).as_os_str())
 }

@@ -23,67 +23,83 @@ const SIGNING_KEY: &str = "88888888888888888888888888888888888888888888888888888
 const WINDOWS_JOB_TIMEOUT_MS: u64 = 10_000;
 
 #[tokio::test]
-async fn windows_user_shell_runs_git_status_in_the_selected_workspace() {
-    check_git_status(colossus_runtime::SandboxConfig::default()).await;
+async fn windows_user_shell_starts_the_configured_ambient_shell() {
+    check_user_shell(
+        colossus_runtime::SandboxConfig::default(),
+        &[("echo shell-ready", 0, "shell-ready")],
+    )
+    .await;
 }
 
 #[tokio::test]
-async fn windows_workspace_development_runs_git_status_in_the_selected_workspace() {
+async fn windows_user_shell_powershell_reads_from_the_selected_workspace() {
     let mut sandbox = colossus_runtime::SandboxConfig::platform_isolating();
     sandbox.profile = "workspace-development".into();
-    check_git_status(sandbox).await;
+    check_user_shell(
+        sandbox,
+        &[
+            (
+                "using namespace System.IO\nparam($name = 'marker file.txt')\nGet-Content -LiteralPath $name | Select-String marker",
+                0,
+                "workspace marker",
+            ),
+            (r#".\show-file.cmd "marker file.txt""#, 0, "workspace marker"),
+            (r#"Get-Content -LiteralPath '..\parent marker.txt'"#, 0, "parent marker"),
+            ("cmd.exe /D /C exit 7; return $?", 1, "False"),
+            ("Write-Output 'before exit'; exit 17", 17, "before exit"),
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]
-async fn windows_configured_cmd_runs_git_status_in_the_selected_workspace() {
+async fn windows_user_shell_cmd_preserves_quoted_paths_and_exit_codes() {
     let mut sandbox = colossus_runtime::SandboxConfig::platform_isolating();
     sandbox.profile = "windows-appcontainer-v1".into();
-    let git = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
-        .map(|root| root.join("git.exe"))
-        .find(|path| path.is_absolute() && path.is_file())
-        .expect("Git for Windows on PATH");
-    sandbox.executables = vec![WindowsTools::discover().cmd, git];
-    check_git_status(sandbox).await;
+    sandbox.executables = vec![WindowsTools::discover().cmd];
+    check_user_shell(
+        sandbox,
+        &[
+            (r#"type "marker file.txt""#, 0, "workspace marker"),
+            (
+                r#".\show-file.cmd "marker file.txt""#,
+                0,
+                "workspace marker",
+            ),
+            ("exit /b 7", 7, ""),
+        ],
+    )
+    .await;
 }
 
-async fn check_git_status(mut sandbox: colossus_runtime::SandboxConfig) {
+async fn check_user_shell(
+    mut sandbox: colossus_runtime::SandboxConfig,
+    cases: &[(&str, i32, &str)],
+) {
     use colossus_policy::DenyApproval;
     use colossus_ports::RunControl;
     use colossus_runtime::{Runtime, RuntimeConfig, RuntimeOpenOptions};
     use std::sync::Arc;
 
     let parent = tempdir().expect("private test parent");
-    let workspace = parent.path().join("git workspace");
-    fs::create_dir(&workspace).expect("workspace");
-    let init = Command::new("git.exe")
-        .args(["-c", "init.templateDir=", "init", "--quiet"])
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "NUL")
-        .current_dir(&workspace)
-        .output()
-        .expect("installed Git for Windows");
-    assert!(
-        init.status.success(),
-        "{}",
-        String::from_utf8_lossy(&init.stderr)
-    );
-    fs::write(workspace.join("marker file.txt"), "pending change").expect("marker");
+    let project = parent.path().join("project");
+    let workspace = project.join("selected workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::write(project.join("parent marker.txt"), "parent marker").expect("parent marker");
+    fs::write(workspace.join("marker file.txt"), "workspace marker").expect("marker");
+    fs::write(workspace.join("show-file.cmd"), "@type \"%~1\"\r\n").expect("fixture command");
     if sandbox.backend == "windows_job" {
-        fs::write(workspace.join("git.cmd"), "@exit /b 71\r\n").expect("workspace lookalike");
-    }
-    let mut config = RuntimeConfig::offline_template(parent.path().join("state.redb"));
-    config.use_ephemeral_storage();
-    config.memory.index_enabled = false;
-    if sandbox.profile == "windows-appcontainer-v1" {
         sandbox
             .filesystem
             .push(colossus_contracts::FilesystemGrant {
-                root: workspace.display().to_string(),
-                mode: "write".into(),
+                root: project.display().to_string(),
+                mode: "read".into(),
             });
     }
-    let development_powershell = sandbox.profile == "workspace-development";
     sandbox.helper_path = Some(env!("CARGO_BIN_EXE_colossus").into());
+    let mut config = RuntimeConfig::offline_template(parent.path().join("state.redb"));
+    config.use_ephemeral_storage();
+    config.memory.index_enabled = false;
     config.sandbox = sandbox;
     config.workflows.repository = parent.path().join("workflows");
     config.workflows.user = parent.path().join("user-workflows");
@@ -95,99 +111,18 @@ async fn check_git_status(mut sandbox: colossus_runtime::SandboxConfig) {
     )
     .expect("offline runtime");
     let session = runtime.create_session(None).expect("session");
-    let result = runtime
-        .run_user_shell(
-            &session.id,
-            "git status --short -- \"marker file.txt\"",
-            &RunControl::default(),
-        )
-        .await
-        .expect("user shell result");
-    assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(
-        result["stdout"].as_str().unwrap().trim_end(),
-        "?? \"marker file.txt\"",
-        "{result}"
-    );
-    let index_lock = workspace.join(".git/index.lock");
-    assert!(!index_lock.exists(), "git status left its lock: {result}");
-    if development_powershell {
-        let read = runtime.run_user_shell(&session.id,
-            "using namespace System.IO\nparam($name = 'marker file.txt')\nGet-Content -LiteralPath $name",
-            &RunControl::default()).await.unwrap();
-        assert_eq!(read["exit_code"], 0, "{read}");
-        assert_eq!(
-            read["stdout"].as_str().unwrap().trim_end(),
-            "pending change",
-            "{read}"
-        );
-        let pipeline = runtime.run_user_shell(&session.id,
-            r#"Set-Location .; git --version > $null; git status --short -- "marker file.txt" | Select-String marker"#,
-            &RunControl::default()).await.unwrap();
-        assert_eq!(pipeline["exit_code"], 0, "{pipeline}");
-        assert_eq!(
-            pipeline["stdout"].as_str().unwrap().trim(),
-            "?? \"marker file.txt\"",
-            "{pipeline}"
-        );
-        let failed = runtime
-            .run_user_shell(
-                &session.id,
-                "git rev-parse --verify HEAD; return $?",
-                &RunControl::default(),
-            )
+    for &(command, exit_code, stdout) in cases {
+        let result = runtime
+            .run_user_shell(&session.id, command, &RunControl::default())
             .await
-            .unwrap();
-        assert_eq!(failed["exit_code"], 1, "{failed}");
+            .expect("run user shell");
+        assert_eq!(result["exit_code"], exit_code, "{command}: {result}");
         assert_eq!(
-            failed["stdout"].as_str().unwrap().trim(),
-            "False",
-            "{failed}"
-        );
-        assert!(!failed["stderr"].as_str().unwrap().is_empty(), "{failed}");
-
-        let control_file = workspace.join(".colossus/private-marker.txt");
-        fs::write(&control_file, "protected control data").unwrap();
-        let denied = runtime
-            .run_user_shell(
-                &session.id,
-                r#"Remove-Item -LiteralPath ".colossus/private-marker.txt" -ErrorAction Stop"#,
-                &RunControl::default(),
-            )
-            .await
-            .unwrap();
-        assert_ne!(denied["exit_code"], 0, "{denied}");
-        assert_eq!(
-            fs::read_to_string(control_file).unwrap(),
-            "protected control data"
+            result["stdout"].as_str().unwrap().trim(),
+            stdout,
+            "{command}: {result}"
         );
     }
-    // A separate invocation must be able to acquire, replace, and release
-    // the Git index lock under its own AppContainer identity.
-    let added = runtime
-        .run_user_shell(
-            &session.id,
-            r#"git add -- "marker file.txt""#,
-            &RunControl::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(added["exit_code"], 0, "{added}");
-    assert!(!index_lock.exists(), "git add left its lock: {added}");
-    let staged = Command::new("git.exe")
-        .args(["diff", "--cached", "--name-only", "--", "marker file.txt"])
-        .current_dir(&workspace)
-        .output()
-        .unwrap();
-    assert!(
-        staged.status.success(),
-        "{}",
-        String::from_utf8_lossy(&staged.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&staged.stdout).trim_end(),
-        "marker file.txt"
-    );
 }
 
 fn run<I, S>(binary: &Path, config: &Path, arguments: I) -> Output

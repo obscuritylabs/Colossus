@@ -32,13 +32,10 @@ pub use private_io::{PrivateIoLease, PrivatePipe, PrivatePipeError, PrivateReade
 
 #[cfg(windows)]
 mod windows_impl;
-/// Present a canonical path to Windows child tools using its shortest equivalent spelling.
-#[cfg(windows)]
-pub use dunce::simplified as compatible_process_path;
-#[cfg(windows)]
-pub use windows_impl::configure_command_arguments;
 #[cfg(windows)]
 pub use windows_impl::context::dispatch_browser_context_helper;
+#[cfg(windows)]
+pub use windows_impl::{compatible_process_path, configure_command_arguments};
 
 #[cfg(test)]
 mod tests;
