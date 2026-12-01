@@ -8,6 +8,30 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-01
+
+### Highlights
+
+- Windows PowerShell now starts reliably in private workspaces. PowerShell and
+  Cmd run commands from the selected directory, including relative commands with
+  quoted filenames. The TUI reports the shell's exit code. External tools such
+  as Git use the selected shell's executable search path and permissions.
+
+<!-- colossus:release-notes base=v0.14.0 -->
+
+### Merged changes
+
+#### Fixed
+
+- **windows:** run Git commands in the selected workspace ([29e43a4](https://github.com/obscuritylabs/Colossus/commit/29e43a488ab677c4a08b561eb8ca357efa896d3b))
+- **windows:** preserve shell paths and working directories ([47ca3e4](https://github.com/obscuritylabs/Colossus/commit/47ca3e45c4622e5d5c8c8eddab2734562424aab6))
+
+**Source:** [0e3b5ff](https://github.com/obscuritylabs/Colossus/commit/0e3b5ff1e9a68e914d51d4136fcd39473f3580bb)
+
+**Full changelog:** [v0.14.0...v0.14.1](https://github.com/obscuritylabs/Colossus/compare/v0.14.0...v0.14.1)
+
+<!-- /colossus:release-notes -->
+
 ## [0.14.0] - 2026-11-30
 
 ### Highlights
