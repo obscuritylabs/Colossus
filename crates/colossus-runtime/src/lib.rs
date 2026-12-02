@@ -98,6 +98,8 @@ mod security_posture;
 mod services;
 mod session_activity;
 mod session_catalog;
+mod session_recovery;
+pub use session_recovery::{SessionRecoveryAction, SessionRecoveryStatus};
 mod sessions_context;
 mod shared_storage;
 mod shared_storage_fence;

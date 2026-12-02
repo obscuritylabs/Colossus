@@ -125,6 +125,7 @@ pub(super) const TERMINAL_COMPLETIONS: &[&str] = &[
     "/resume",
     "/sessions",
     "/session show",
+    "/session recover",
     "/session new",
     "/session resume",
     "/session export",

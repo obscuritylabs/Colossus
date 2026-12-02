@@ -723,6 +723,17 @@ impl EmbeddedInteractiveHost {
                 self.switch_session(session.id).await
             }
             "resume" => self.resume_session("", session_id, events).await,
+            arguments if session_recovery::is_command(arguments) => {
+                let command = session_recovery::parse(arguments)?;
+                let status = self.runtime.recover_session(session_id, command.action.clone())
+                    .map_err(|error| error.to_string())?;
+                let mut result = match command.open_session(&status, session_id) {
+                    Some(target) => self.switch_session(target).await?,
+                    None => HostCommandResult::document(PresentationDocument::new()),
+                };
+                session_recovery::present(&mut result, status);
+                Ok(result)
+            }
             arguments if arguments == "export" || arguments.starts_with("export ") => {
                 if self.drafts.contains(session_id)? {
                     return Err("This draft has no saved transcript to export.".into());
@@ -738,7 +749,7 @@ impl EmbeddedInteractiveHost {
                 self.switch_session(arguments.trim_start_matches("resume ").trim().into())
                     .await
             }
-            _ => Err("/session expects show, new, resume [SESSION_ID], or export PATH [--format markdown|text|json]".into()),
+            _ => Err("/session expects show, new, resume [SESSION_ID], recover, or export PATH [--format markdown|text|json]".into()),
         }
     }
 

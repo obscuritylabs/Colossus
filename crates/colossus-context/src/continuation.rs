@@ -240,6 +240,37 @@ impl ProviderContinuationRepository for EventSourcedProviderContinuations {
         Ok((state.plan.session_id == session_id && state.view.id == id).then_some(state))
     }
 
+    fn admitted_for_run(
+        &self,
+        session_id: &str,
+        run_id: &str,
+    ) -> Result<Option<(ProviderContinuation, u64)>, StoreError> {
+        let Some(journal) = &self.journal else {
+            return Ok(None);
+        };
+        let mut tail = journal.read_stream_backwards(
+            &format!("provider-continuation-candidate:{session_id}"),
+            None,
+            1,
+        )?;
+        let Some(event) = tail.pop().filter(|event| {
+            event.event_type == "provider.continuation.admitted.v1"
+                && event.context.session_id.as_deref() == Some(session_id)
+                && event.context.run_id.as_deref() == Some(run_id)
+        }) else {
+            return Ok(None);
+        };
+        let state: ProviderContinuation = serde_json::from_value(journal.decrypt_payload(&event)?)
+            .map_err(|_| StoreError::Verification("invalid admitted provider state".into()))?;
+        Self::validate(&state)?;
+        if state.plan.session_id != session_id || !state.settled_hash.is_empty() {
+            return Err(StoreError::Verification(
+                "invalid recovery candidate binding".into(),
+            ));
+        }
+        Ok(Some((state, event.global_sequence)))
+    }
+
     fn admission_events(
         &self,
         session_id: &str,

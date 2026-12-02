@@ -131,6 +131,25 @@ may inspect the immediately preceding protected settled record and restore it on
 after canonical and provider bindings validate. It never fabricates private blocks
 or repeats tool execution.
 
+### Operator recovery of a tool turn
+
+The native runtime serializes recovery of an idle session with work admission.
+The operator inspects the current turn and confirms the validated session head.
+In-place settlement requires the protected candidate admitted for that exact run
+and recorded post-release results for every call after its admission. Recovery
+validates the canonical prefix, call ordering, replay request, and snapshot before
+committing the original assistant and tool observations with the settlement
+receipt. The next dispatch applies the ordinary provider and tool authority
+checks.
+
+When evidence is incomplete or a legacy transcript has an unmatched call, the
+runtime can create a linked continuation from a transcript-valid prefix. Its
+bounded conversational text, origin link, and tool review hold commit in one
+batch. Recovery applies only to the selected local conversation, preserves the
+source journal, and makes no provider or tool calls. The linked conversation
+offers tool-free turns until a local operator acknowledges reviewing the possible
+external effects. Agent tools then use the usual policy and approval checks.
+
 ### Terminal model cards
 
 Local terminal model card overrides use a bounded canonical snapshot. Opening

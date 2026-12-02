@@ -77,6 +77,41 @@ pub trait SessionRepository: Send + Sync {
         }))
     }
 
+    /// Read the linked continuation previously created for an incomplete conversation.
+    fn recovery_continuation(
+        &self,
+        _source_id: &str,
+    ) -> Result<Option<colossus_contracts::SessionRecoveryLink>, StoreError> {
+        Ok(None)
+    }
+
+    /// Create the linked continuation, copied messages and its review hold in one transaction.
+    fn create_recovery_continuation(
+        &self,
+        _link: &colossus_contracts::SessionRecoveryLink,
+        _messages: Vec<SessionMessageAppend>,
+        _actor: Actor,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Adapter(
+            "session recovery is unavailable".into(),
+        ))
+    }
+
+    /// Read the active effect-review hold that prevents agent tool use.
+    fn pending_recovery_review(
+        &self,
+        _id: &str,
+    ) -> Result<Option<colossus_contracts::SessionRecoveryLink>, StoreError> {
+        Ok(None)
+    }
+
+    /// Record explicit operator review of the potentially executed effects.
+    fn review_recovery_effects(&self, _id: &str, _actor: Actor) -> Result<(), StoreError> {
+        Err(StoreError::Adapter(
+            "session recovery is unavailable".into(),
+        ))
+    }
+
     /// Compare and set native visibility. The runtime separately owns active-run admission.
     /// Adapters without durable lifecycle support reject writes.
     fn set_session_archived(

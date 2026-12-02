@@ -321,7 +321,16 @@ impl AgentService {
                     .allowed_tools
                     .is_none_or(|allowed| allowed.contains(&definition.name))
         });
-        if !route.capabilities.tool_calls {
+        let recovery_tools_held = self
+            .sessions
+            .pending_recovery_review(&session_id)?
+            .is_some();
+        if recovery_tools_held && plan_target.is_some() {
+            return Err(AgentError::Configuration(
+                "review the interrupted tool effects before running Plan Mode in this recovered conversation".into(),
+            ));
+        }
+        if !route.capabilities.tool_calls || recovery_tools_held {
             definitions.clear();
         }
         let initial_offered_tools = definitions
@@ -347,7 +356,7 @@ impl AgentService {
             return Err(AgentError::SessionIntegrity {
                 session_id: session_id.clone(),
                 message: format!(
-                    "run {} turn {} may have executed tool calls [{}] without committing their provider transcript; repair from durable effect evidence or start a new session",
+                    "run {} turn {} may have executed tool calls [{}] without committing their provider transcript. Open /session recover in the TUI to inspect recovery options.",
                     pending.run_id,
                     pending.turn,
                     pending.call_ids.join(", ")
@@ -363,7 +372,7 @@ impl AgentService {
         validate_model_transcript(&messages).map_err(|error| AgentError::SessionIntegrity {
             session_id: session_id.clone(),
             message: format!(
-                "{error}; start a new session or repair this legacy session from durable effect evidence"
+                "{error}. Open /session recover in the TUI to inspect recovery options."
             ),
         })?;
         if !route.capabilities.tool_calls

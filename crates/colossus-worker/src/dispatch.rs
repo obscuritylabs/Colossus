@@ -252,6 +252,12 @@ async fn dispatch_general(
         } => Ok(serde_json::to_value(
             runtime.set_session_archived(&session_id, archived)?,
         )?),
+        WorkerOperation::SessionRecovery {
+            session_id,
+            recovery,
+        } => Ok(serde_json::to_value(
+            runtime.recover_session(&session_id, recovery)?,
+        )?),
         WorkerOperation::SessionMessages { session_id } => Ok(serde_json::to_value(
             runtime.session_messages(&session_id)?,
         )?),

@@ -1,4 +1,8 @@
 use super::*;
+use colossus_contracts::{
+    ModelToolCall, PendingSessionToolTurn, ProviderContinuation, ProviderContinuationView,
+    WorkflowAgentOptions,
+};
 use colossus_journal_redb::StaticKeyProvider;
 use colossus_ports::{ProviderContinuationRepository as _, RuntimeExecutionFence};
 use colossus_testkit::InMemoryProjectionStore;
@@ -219,6 +223,217 @@ fn open_runtime(
         options = options.with_shared_storage(storage).unwrap();
     }
     Runtime::open_with_options(config, Arc::new(DenyApproval), None, options).unwrap()
+}
+
+#[tokio::test]
+async fn session_recovery_settles_exact_protected_results_after_restart() {
+    let (base, server) = scripted_messages_server(1, |step| {
+        (
+            200,
+            "application/json",
+            response_body(
+                step,
+                &[json!({"type":"text","text":"continued"})],
+                "end_turn",
+                false,
+            ),
+        )
+    })
+    .await;
+    let workspace = crate::test_support::private_tempdir();
+    let config = recovery_config(workspace.path(), base, false, true);
+    let keys = Arc::new(StaticKeyProvider::new("recovery-test", [8; 32]));
+    let runtime = open_runtime(&config, workspace.path(), Some(&keys));
+    let session = runtime.create_session(Some("Recovered title")).unwrap().id;
+    let run_id = "interrupted-tool-run";
+    let context = ExecutionContext {
+        correlation_id: run_id.into(),
+        session_id: Some(session.clone()),
+        run_id: Some(run_id.into()),
+        ..ExecutionContext::default()
+    };
+    let actor = system_actor("agent");
+    let user = ModelMessage {
+        role: ModelMessageRole::User,
+        content: "Preserve my conversation".into(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        agent_message_origin: None,
+    };
+    runtime
+        .sessions
+        .append_message(&session, run_id, user.clone(), terminal_actor())
+        .unwrap();
+    let stream_id = format!("run:{run_id}");
+    runtime.journal.append(NewEvent {
+        event_version: 1,
+        stream_id: stream_id.clone(),
+        expected_stream_version: 0,
+        classification: EventClassification::System,
+        event_type: "run.started.v1".into(),
+        actor: actor.clone(),
+        context: context.clone(),
+        payload: json!({"role":"primary", "model_profile":"echo", "mode":AgentRunMode::Execute}),
+    }).unwrap();
+    let requests_tools = colossus_tools::model_definitions(runtime.tools.as_ref())
+        .into_iter()
+        .filter(|tool| tool.name == "session.set_title")
+        .collect::<Vec<_>>();
+    assert_eq!(requests_tools.len(), 1);
+    let request = ModelRequest {
+        instructions: "fixture instructions".into(),
+        messages: vec![user],
+        tools: requests_tools,
+        max_output_tokens: None,
+    };
+    let provider = &runtime.recovery_provider;
+    let plan = provider
+        .continuation_plan("primary", &request, &context)
+        .unwrap()
+        .unwrap();
+    let assistant = ModelMessage {
+        role: ModelMessageRole::Assistant,
+        content: "".into(),
+        tool_calls: vec![ModelToolCall {
+            call_id: "title-0".into(),
+            name: "session.set_title".into(),
+            arguments: json!({"title":"Recovery title 0"}),
+        }],
+        tool_call_id: None,
+        agent_message_origin: None,
+    };
+    let hidden_reasoning = vec![
+        json!({"type":"anthropic_replay"}),
+        json!({"message": assistant, "content": signed_title(0)}),
+    ];
+    let bytes = serde_json::to_vec(&hidden_reasoning).unwrap().len();
+    let candidate_id = "admitted-recovery-candidate";
+    provider
+        .continuations
+        .stage(ProviderContinuation {
+            view: ProviderContinuationView {
+                replay: true,
+                id: candidate_id.into(),
+                covered_count: 2,
+                context_binding_hash: plan.context_binding_hash.clone(),
+                reserved_tokens: (bytes as u64).div_ceil(3) + 64,
+                bytes,
+            },
+            plan,
+            settled_hash: String::new(),
+            assistant,
+            replay_request: None,
+            route_binding: String::new(),
+            hidden_reasoning,
+        })
+        .unwrap();
+    let options = WorkflowAgentOptions::default();
+    let resolved = provider
+        .resolve_workflow_model("primary", &options)
+        .unwrap();
+    let effort = provider
+        .route_with_options("primary", &options)
+        .unwrap()
+        .reasoning_effort;
+    provider
+        .remember_released_candidate(
+            Some(&session),
+            Some(run_id),
+            Some(candidate_id.into()),
+            &request,
+            &resolved,
+            effort,
+        )
+        .unwrap();
+    let events = provider.tool_turn_admission_events(&context).unwrap();
+    let pending = PendingSessionToolTurn {
+        run_id: run_id.into(),
+        turn: 1,
+        call_ids: vec!["title-0".into()],
+    };
+    runtime
+        .sessions
+        .begin_tool_turn_with_events(&session, pending, actor.clone(), events)
+        .unwrap();
+    let titled = runtime
+        .sessions
+        .set_title(&session, "Recovery title 0", actor.clone())
+        .unwrap();
+    runtime
+        .journal
+        .append(NewEvent {
+            event_version: 1,
+            stream_id: stream_id.clone(),
+            expected_stream_version: 1,
+            classification: EventClassification::System,
+            event_type: "tool.call.completed.v1".into(),
+            actor,
+            context,
+            payload: json!({
+                "call_id":"title-0",
+                "name":"session.set_title",
+                "output":serde_json::to_string(&titled).unwrap(),
+                "exit_code":0,
+                "images":[],
+            }),
+        })
+        .unwrap();
+    assert_eq!(runtime.session_messages(&session).unwrap().len(), 1);
+    drop(runtime);
+
+    let runtime = open_runtime(&config, workspace.path(), Some(&keys));
+    let SessionRecoveryStatus::Settle { confirmation, .. } = runtime
+        .recover_session(&session, SessionRecoveryAction::Inspect)
+        .unwrap()
+    else {
+        panic!("protected admitted candidate and released result should support settlement");
+    };
+    let apply = SessionRecoveryAction::Apply { confirmation };
+    assert_eq!(
+        runtime.recover_session(&session, apply.clone()).unwrap(),
+        SessionRecoveryStatus::Settled
+    );
+    assert_eq!(
+        runtime.recover_session(&session, apply).unwrap(),
+        SessionRecoveryStatus::Healthy
+    );
+    assert!(
+        runtime
+            .sessions
+            .pending_tool_turn(&session)
+            .unwrap()
+            .is_none()
+    );
+    let evidence = runtime.journal.read_stream(&stream_id).unwrap();
+    assert_eq!(evidence.len(), 2);
+    assert_private_blocks_absent(&runtime, &session, 1);
+    drop(runtime);
+
+    let runtime = open_runtime(&config, workspace.path(), Some(&keys));
+    let result = runtime
+        .run_model_in_session(
+            "primary",
+            "fixture instructions",
+            "Continue now",
+            Some(1),
+            &session,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.output, "continued");
+    let sent = server.await.unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
+    assert!(sent[0].to_string().contains("Recovery title 0"));
+    assert_eq!(
+        runtime
+            .get_session(&session)
+            .unwrap()
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("Recovery title 0")
+    );
 }
 
 fn flattened_blocks(request: &Value) -> Vec<(Value, Value)> {

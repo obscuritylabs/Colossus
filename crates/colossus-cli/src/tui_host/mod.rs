@@ -52,6 +52,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 
 mod session_drafts;
+mod session_recovery;
 use session_drafts::{SessionDrafts, empty_transcript, empty_work};
 
 const INTERACTIVE_PROMPT_TIMEOUT: Duration = Duration::from_secs(5 * 60);

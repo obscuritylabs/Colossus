@@ -34,6 +34,7 @@ pub use catalog::{IndexedSessionCatalog, SESSION_CATALOG_PROJECTION, SessionCata
 mod page;
 mod repository;
 pub use repository::*;
+mod recovery;
 mod transcript;
 pub use transcript::{CanonicalTranscriptReader, MAX_TRANSCRIPT_PAGE_BYTES};
 

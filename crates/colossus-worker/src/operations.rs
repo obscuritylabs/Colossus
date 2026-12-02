@@ -552,6 +552,13 @@ pub enum WorkerOperation {
         /// Archive when true; restore when false.
         archived: bool,
     },
+    /// Inspect or explicitly recover an idle local conversation.
+    SessionRecovery {
+        /// Exact durable session identity in this runtime workspace.
+        session_id: String,
+        /// Inspect, apply a reviewed recovery plan, or acknowledge earlier effects.
+        recovery: colossus_runtime::SessionRecoveryAction,
+    },
     /// Reconstruct append-only messages for one session.
     SessionMessages {
         /// Exact session identifier.

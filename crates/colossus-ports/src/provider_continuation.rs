@@ -16,6 +16,15 @@ pub trait ProviderContinuationRepository: Send + Sync {
         session_id: &str,
         id: &str,
     ) -> Result<Option<ProviderContinuation>, StoreError>;
+    /// Read the protected candidate admitted for this exact pending run after restart.
+    /// The returned sequence bounds the evidence that may settle this candidate.
+    fn admitted_for_run(
+        &self,
+        _session_id: &str,
+        _run_id: &str,
+    ) -> Result<Option<(ProviderContinuation, u64)>, StoreError> {
+        Ok(None)
+    }
     /// Prepare protected candidate admission for the session pending-marker transaction.
     fn admission_events(
         &self,

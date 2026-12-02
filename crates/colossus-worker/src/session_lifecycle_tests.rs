@@ -8,6 +8,9 @@ fn session_lifecycle_operations_preserve_authenticated_request_shape() {
         json!({"operation":"session_lifecycle","session_id":"exact-session"}),
         json!({"operation":"session_set_archived","session_id":"exact-session","archived":true}),
         json!({"operation":"session_set_archived","session_id":"exact-session","archived":false}),
+        json!({"operation":"session_recovery","session_id":"exact-session","recovery":{"action":"inspect"}}),
+        json!({"operation":"session_recovery","session_id":"exact-session","recovery":{"action":"apply","confirmation":"a0b1c2d3e4f5a6b7"}}),
+        json!({"operation":"session_recovery","session_id":"exact-session","recovery":{"action":"review_effects"}}),
     ] {
         let operation: WorkerOperation =
             serde_json::from_value(document.clone()).expect("native lifecycle request");
@@ -23,6 +26,14 @@ fn session_lifecycle_operations_preserve_authenticated_request_shape() {
         }))
         .is_err(),
         "native session controls must not accept nominated application ownership"
+    );
+    assert!(
+        serde_json::from_value::<WorkerOperation>(json!({
+            "operation":"session_recovery","session_id":"exact-session",
+            "recovery":{"action":"review_effects","application_id":"caller-supplied-owner"}
+        }))
+        .is_err(),
+        "recovery actions must not accept nominated application ownership"
     );
 }
 

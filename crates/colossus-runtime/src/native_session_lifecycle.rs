@@ -130,6 +130,51 @@ impl NativeSessionLifecycle {
         }
     }
 
+    /// Keep the source conversation idle throughout an explicit recovery transaction.
+    pub(super) fn with_recovery_admission<T>(
+        &self,
+        session_id: &str,
+        recover: impl FnOnce() -> Result<T, crate::RuntimeError>,
+    ) -> Result<T, crate::RuntimeError> {
+        let activities = self
+            .activities
+            .lock()
+            .map_err(|_| StoreError::Adapter("native session admission unavailable".into()))?;
+        let lifecycle = self
+            .sessions
+            .session_lifecycle(session_id)?
+            .ok_or_else(|| StoreError::NotFound("recovery source session".into()))?;
+        if lifecycle.archived {
+            return Err(
+                StoreError::Adapter("restore this session before recovering it".into()).into(),
+            );
+        }
+        if let Some(processes) = &self.processes {
+            self.ensure_processes_idle(session_id, &processes.active_session_owners())?;
+        }
+        if activities
+            .values()
+            .any(|activity| activity.sessions.iter().any(|id| id == session_id))
+            || crate::always_on::has_claimed_wake(self.journal.as_ref(), session_id)?
+            || !self
+                .work
+                .list_subagents(Some(session_id), Some(SubagentStatus::Queued), 1)?
+                .is_empty()
+            || !self
+                .work
+                .list_subagents(Some(session_id), Some(SubagentStatus::Running), 1)?
+                .is_empty()
+        {
+            return Err(StoreError::Adapter(
+                "session has active or waiting work; stop it before recovery".into(),
+            )
+            .into());
+        }
+        let result = recover();
+        drop(activities);
+        result
+    }
+
     /// A dropped in-flight future retains its fence: cancellation is not confirmed cleanup.
     /// Callers release explicitly after the operation returns, including normal errors.
     pub(super) fn begin_operation(&self, session_id: &str) -> Result<String, StoreError> {
@@ -219,8 +264,7 @@ impl NativeSessionLifecycle {
         for owner in owners {
             if self.process_owner_is_related(session_id, owner)? {
                 return Err(StoreError::Adapter(
-                    "session has active or unconfirmed process work; stop it before archiving"
-                        .into(),
+                    "session has active or unconfirmed process work".into(),
                 ));
             }
         }

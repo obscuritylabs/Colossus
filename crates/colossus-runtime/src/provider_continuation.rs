@@ -633,6 +633,68 @@ impl GatewayModelProvider {
         Ok(())
     }
 
+    pub(super) fn recovered_settlement(
+        &self,
+        mut state: ProviderContinuation,
+        canonical: &[ModelMessage],
+        context: &ExecutionContext,
+        role: &str,
+        options: &colossus_contracts::WorkflowAgentOptions,
+        tools: &dyn ToolRegistry,
+    ) -> Result<Option<Vec<NewEvent>>, StoreError> {
+        if state.view.replay {
+            let Some(saved) = &state.replay_request else {
+                return Ok(None);
+            };
+            let Ok(resolved) = self.resolve_workflow_model(role, options) else {
+                return Ok(None);
+            };
+            let Ok(route) = self.route_with_options(role, options) else {
+                return Ok(None);
+            };
+            let Ok(route_binding) = self.route_binding(&resolved, route.reasoning_effort) else {
+                return Ok(None);
+            };
+            let Ok(request_binding) =
+                self.request_binding(&resolved, route.reasoning_effort, saved)
+            else {
+                return Ok(None);
+            };
+            let current_tools = colossus_tools::model_definitions(tools);
+            if state.route_binding != route_binding
+                || state.plan.binding != request_binding
+                || saved.tools.iter().any(|tool| !current_tools.contains(tool))
+            {
+                return Ok(None);
+            }
+            let mut replay = saved.messages.clone();
+            replay.push(state.assistant.clone());
+            let protected_count = replay.len();
+            let Some(suffix) = canonical.get(state.view.covered_count..) else {
+                return Ok(None);
+            };
+            replay.extend_from_slice(suffix);
+            if !route.capabilities.image_inputs {
+                let before = replay[..protected_count].to_vec();
+                colossus_tools::omit_unsupported_model_tool_images(&mut replay);
+                if replay[..protected_count] != before {
+                    return Ok(None);
+                }
+            }
+            if !colossus_tools::model_tool_observations_within_bounds(&replay)
+                || validate_model_transcript(&replay).is_err()
+            {
+                return Ok(None);
+            }
+        }
+        if self.validate_settlement(&mut state, canonical).is_err() {
+            return Ok(None);
+        }
+        self.continuations
+            .settlement_events(&state, context)
+            .map(Some)
+    }
+
     pub(super) fn settle(&self, context: &ExecutionContext) -> Result<(), ModelProviderError> {
         let Some(session) = &context.session_id else {
             return Ok(());

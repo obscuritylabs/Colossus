@@ -106,6 +106,29 @@ colossus tui --resume
 ```
 
 To switch to a known session without browsing, enter `/resume SESSION_ID`.
+
+### Recover an incomplete tool turn
+
+If a tool turn was interrupted before its results reached the transcript, open the
+saved session in the TUI and run `/session recover`. Do this once the session is
+idle. Restore an archived session before recovering it. Recovery reads the
+local journal and shows a confirmation for the available action.
+
+1. Use the displayed `/session recover apply CONFIRMATION` command. Colossus
+   settles the original turn when the saved provider exchange and every outcome
+   can be verified. Continue with a new prompt once settlement finishes.
+2. When the original turn cannot be settled, the command creates a linked
+   conversation with bounded user and assistant text from the last validated
+   history. Run `/session recover open` to switch to it. The source retains its
+   history, attachments, recorded tool outcomes, work records, and audit trail.
+3. In the linked conversation, you can send a new prompt with agent tools paused.
+   Inspect the source and verify any effects that may have occurred. Run
+   `/session recover review-effects` in the continuation when you are ready for
+   ordinary tool permissions to apply again.
+
+The inspection and recovery actions work offline. Sending the next prompt uses
+the configured provider. Restoring conversation history leaves external effects
+for you to reconcile.
 Navigation takes effect immediately even while the current session is running;
 that session continues in the background. `/session show` displays the active
 session.

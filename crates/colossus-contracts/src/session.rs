@@ -324,6 +324,27 @@ pub struct PendingSessionToolTurn {
     pub call_ids: Vec<String>,
 }
 
+/// Durable lineage for a conversation recovered from an incomplete tool exchange.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRecoveryLink {
+    /// Incomplete conversation retained for inspection.
+    pub source_session_id: String,
+    /// New conversation created from the validated prefix.
+    pub session_id: String,
+    /// Last validated message sequence eligible for copying.
+    pub through_sequence: u64,
+    /// Number of bounded conversational messages copied.
+    pub copied_messages: usize,
+    /// Calls from the incomplete exchange that the operator may need to reconcile.
+    pub call_ids: Vec<String>,
+}
+
+impl SessionRecoveryLink {
+    /// Identifier prefix for recovery branches. Keeps ordinary turn admission reads unchanged.
+    pub const SESSION_PREFIX: &str = "recovered-";
+}
+
 /// A provider-visible conversation violates tool call/result ordering.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelTranscriptIntegrityError {

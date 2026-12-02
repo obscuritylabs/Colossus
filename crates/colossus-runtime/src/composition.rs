@@ -139,6 +139,7 @@ pub struct Runtime {
     pub(super) gateway: Arc<EffectGateway>,
     pub(super) _risk_evaluator: Arc<dyn RiskEvaluator>,
     pub(super) providers: Arc<ProviderRegistry>,
+    pub(super) recovery_provider: Arc<GatewayModelProvider>,
     pub(super) terminal_model_catalog: crate::terminal_model_catalog::TerminalModelCatalog,
     pub(super) search: Arc<dyn SearchProvider>,
     pub(super) agent: Arc<AgentService>,
@@ -968,7 +969,7 @@ impl Runtime {
             .filter(|spec| active_tools.contains(&spec.name))
             .collect::<Vec<_>>();
         let tool_registry: Arc<dyn ToolRegistry> = Arc::new(StaticToolRegistry::new(tool_specs)?);
-        let model_provider: Arc<dyn ModelProvider> = Arc::new(GatewayModelProvider {
+        let recovery_provider = Arc::new(GatewayModelProvider {
             gateway: Arc::clone(&gateway),
             providers: Arc::clone(&providers),
             sessions: Arc::clone(&sessions),
@@ -977,6 +978,7 @@ impl Runtime {
             keyless,
             pending: StdMutex::default(),
         });
+        let model_provider: Arc<dyn ModelProvider> = recovery_provider.clone();
         let risk_evaluator: Arc<dyn RiskEvaluator> = Arc::new(GatewayRiskEvaluator {
             provider: Arc::clone(&model_provider),
         });
@@ -1248,6 +1250,7 @@ impl Runtime {
             gateway,
             _risk_evaluator: risk_evaluator,
             providers,
+            recovery_provider,
             terminal_model_catalog: Default::default(),
             search: search_provider,
             agent,
