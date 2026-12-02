@@ -182,7 +182,7 @@ pub(crate) async fn desktop_status(
     state: State<'_, AppState>,
 ) -> Result<DesktopStatusDto, CommandErrorDto> {
     let settings = settings_store()?.load()?;
-    refresh_live_space_search_index(&state, &settings).await;
+    refresh_live_space_search_index(&state, &settings, None).await;
     let status = desktop_status_from(&state, &settings).await?;
     emit_space_events(&app, &status);
     spawn_external_health_probes(&app, settings.external_targets).await;
@@ -957,7 +957,7 @@ pub(crate) async fn search_space_threads(
             "The Workspace is unknown.",
         ));
     }
-    refresh_live_space_search_index(&state, &settings).await;
+    refresh_live_space_search_index(&state, &settings, Some(&request)).await;
     let offset = if request.cursor.is_empty() {
         0
     } else {
@@ -976,9 +976,19 @@ pub(crate) async fn search_space_threads(
     )
 }
 
-async fn refresh_live_space_search_index(state: &AppState, settings: &DesktopSettings) {
+async fn refresh_live_space_search_index(
+    state: &AppState,
+    settings: &DesktopSettings,
+    search: Option<&SearchSpaceThreadsInput>,
+) {
     let mut requests = Vec::new();
     for space_id in state.live_managed_target_ids().await {
+        if search
+            .and_then(|query| query.space_id.as_ref())
+            .is_some_and(|scope| scope != &space_id)
+        {
+            continue;
+        }
         let Some(target) = state.target(&space_id).await else {
             continue;
         };
@@ -987,34 +997,41 @@ async fn refresh_live_space_search_index(state: &AppState, settings: &DesktopSet
             let mut runs = Vec::new();
             let mut page_token = String::new();
             let mut seen_tokens = BTreeSet::new();
-            loop {
-                let remaining = SPACE_SUMMARY_REFRESH_TIMEOUT.checked_sub(started.elapsed())?;
-                let response = tokio::time::timeout(
+            while let Some(remaining) = SPACE_SUMMARY_REFRESH_TIMEOUT.checked_sub(started.elapsed())
+            {
+                let Ok(Ok(response)) = tokio::time::timeout(
                     remaining,
-                    target.list_runs(ListRunsRequest {
+                    target.list_primary_threads(ListRunsRequest {
                         session_id: None,
                         statuses: Vec::new(),
                         page: Some(PageRequest {
                             page_size: SPACE_SEARCH_INDEX_PAGE_SIZE,
                             page_token,
                         }),
-                        include_archived: false,
+                        include_archived: search.is_some_and(|query| query.include_archived),
                     }),
                 )
                 .await
-                .ok()?
-                .ok()?;
+                else {
+                    break;
+                };
                 let available = MAX_SPACE_SEARCH_INDEX_RUNS.saturating_sub(runs.len());
                 runs.extend(response.runs.into_iter().take(available).map(RunDto::from));
+                // Badge reconciliation only needs the recent page. An explicit
+                // search may extend the local index within its existing budget.
+                if search.is_none() {
+                    break;
+                }
                 let Some(next_page_token) = next_space_search_page_token(
                     response.page.as_ref(),
                     &mut seen_tokens,
                     runs.len(),
                 ) else {
-                    return Some((space_id, runs));
+                    break;
                 };
                 page_token = next_page_token;
             }
+            (!runs.is_empty()).then_some((space_id, runs))
         });
     }
     for result in join_all(requests).await.into_iter().flatten() {
@@ -2614,9 +2631,16 @@ async fn probe_connected_external(
     let _permit = permit;
     // The timeout owns the read future so expiry releases the shared listing slot.
     // The SDK keeps a separate native-read permit inside any uncancellable keychain job.
-    let result = tokio::time::timeout(EXTERNAL_PROBE_TIMEOUT, existing.list_runs(request)).await;
+    let result = tokio::time::timeout(
+        EXTERNAL_PROBE_TIMEOUT,
+        existing.list_primary_threads(request),
+    )
+    .await;
     let health = match result {
         Ok(Ok(_)) => Some(ExternalHealth::connected()),
+        Ok(Err(error)) if error.reason == colossus_sdk::ApiErrorReason::ThreadIndexRebuilding => {
+            Some(ExternalHealth::connected())
+        }
         Ok(Err(error)) if error.code == ApiErrorCode::Unavailable => {
             Some(ExternalHealth::unreachable())
         }

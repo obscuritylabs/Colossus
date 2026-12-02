@@ -96,6 +96,7 @@ pub struct SystemServiceAdapter {
     policy_posture: bool,
     prompt_prediction: bool,
     session_transcript: bool,
+    thread_summaries: bool,
     agent_communication: bool,
     human_terminals: bool,
     model_catalog: Option<Arc<dyn ModelCatalogProvider>>,
@@ -113,6 +114,7 @@ impl SystemServiceAdapter {
             policy_posture: false,
             prompt_prediction: false,
             session_transcript: false,
+            thread_summaries: false,
             agent_communication: false,
             human_terminals: false,
             model_catalog: None,
@@ -153,6 +155,10 @@ impl SystemServiceAdapter {
         self.prompt_prediction = true;
         self
     }
+    pub(crate) fn with_thread_summaries(mut self) -> Self {
+        self.thread_summaries = true;
+        self
+    }
     pub(crate) fn with_session_transcript(mut self) -> Self {
         self.session_transcript = true;
         self
@@ -178,6 +184,7 @@ impl SystemService for SystemServiceAdapter {
             ("agent_runs.create", scopes::RUNS_EXECUTE),
             ("agent_runs.model_selection", scopes::RUNS_EXECUTE),
             ("agent_runs.read", scopes::RUNS_READ),
+            (colossus_api::THREAD_SUMMARIES_CAPABILITY, scopes::RUNS_READ),
             (
                 colossus_api::AGENT_COMMUNICATION_READ_CAPABILITY,
                 scopes::AGENT_MESSAGES_READ,
@@ -207,6 +214,7 @@ impl SystemService for SystemServiceAdapter {
                 && (name != colossus_api::HUMAN_TERMINAL_CAPABILITY || self.human_terminals)
                 && (name != "runtime.policy_posture.v1" || self.policy_posture)
                 && (name != colossus_api::SESSION_TRANSCRIPT_CAPABILITY || self.session_transcript)
+                && (name != colossus_api::THREAD_SUMMARIES_CAPABILITY || self.thread_summaries)
                 && (name != colossus_api::NEXT_PROMPT_CAPABILITY
                     || (self.prompt_prediction && caller.principal().has_scope(scopes::RUNS_READ)))
                 && (!matches!(
@@ -653,7 +661,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transcript_capability_requires_implementation_and_only_read_authority() {
+    async fn transcript_and_thread_capabilities_require_implementation_and_read_authority() {
         for (implemented, scopes, expected) in [
             (false, vec![scopes::RUNS_READ], false),
             (true, vec![], false),
@@ -665,7 +673,7 @@ mod tests {
             (true, vec![scopes::RUNS_READ], true),
         ] {
             let service = if implemented {
-                service().with_session_transcript()
+                service().with_session_transcript().with_thread_summaries()
             } else {
                 service()
             };
@@ -676,16 +684,20 @@ mod tests {
                 .into_inner()
                 .server_info
                 .unwrap();
-            assert_eq!(
-                info.capabilities
-                    .iter()
-                    .find(
-                        |capability| capability.name == colossus_api::SESSION_TRANSCRIPT_CAPABILITY
-                    )
-                    .unwrap()
-                    .enabled,
-                expected
-            );
+            for name in [
+                colossus_api::SESSION_TRANSCRIPT_CAPABILITY,
+                colossus_api::THREAD_SUMMARIES_CAPABILITY,
+            ] {
+                assert_eq!(
+                    info.capabilities
+                        .iter()
+                        .find(|capability| capability.name == name)
+                        .unwrap()
+                        .enabled,
+                    expected,
+                    "{name}"
+                );
+            }
         }
     }
 

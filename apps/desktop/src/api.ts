@@ -1136,6 +1136,13 @@ export function listRuns(
   return call("list_runs", { targetId, request });
 }
 
+export function listThreads(
+  targetId: string,
+  request: Omit<ListRunsRequest, "sessionId">,
+): Promise<RunPage> {
+  return call("list_threads", { targetId, request });
+}
+
 export function listSessionActivity(
   targetId: string,
   request: ListSessionActivityRequest,

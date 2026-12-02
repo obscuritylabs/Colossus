@@ -38,7 +38,7 @@ sidecar = [
     "dep:serde",
     "dep:tempfile",
 ]
-embedded = []
+embedded = ["dep:prost-types"]
 serialization = ["dep:serde"]
 
 [dependencies]

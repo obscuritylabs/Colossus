@@ -103,6 +103,21 @@ pub fn assert_projection_store_conformance(store: &dyn ProjectionStore) {
         store.get("test", "record-1").expect("record"),
         Some(serde_json::json!({"value": 1}))
     );
+    let requested = ["missing".into(), "record-1".into(), "record-1".into()];
+    let records = store
+        .get_many("test", &requested)
+        .expect("named projection records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records.get("record-1"),
+        Some(&serde_json::json!({"value": 1}))
+    );
+    assert!(
+        store
+            .get_many("another", &requested)
+            .expect("isolated partition")
+            .is_empty()
+    );
     assert_eq!(
         store.list("test", "record-", 10).expect("list"),
         vec![("record-1".into(), serde_json::json!({"value": 1}))]

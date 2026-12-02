@@ -104,6 +104,10 @@ interface StartupFixture {
   finish(phase: "ready" | "failed"): void;
   sendStarting(): void;
   historyTargets: string[];
+  runReads: string[];
+  sessionReads: (string | null)[];
+  rebuilding: boolean;
+  threadCount: number;
   statusPolls: number;
 }
 
@@ -124,6 +128,10 @@ async function openStartup(
       let callbackId = 0;
       const fixture: StartupFixture = {
         historyTargets: [],
+        runReads: [],
+        sessionReads: [],
+        rebuilding: false,
+        threadCount: 1,
         statusPolls: 0,
         finish() {
           throw new Error("Initialization has not started");
@@ -133,6 +141,25 @@ async function openStartup(
         },
       };
       window.managedStartup = fixture;
+      const head = (index: number) => ({
+        runId: `run-${index}`,
+        sessionId: `thread-${index}`,
+        title:
+          index === 1 ? "Recovered conversation" : `Recovered thread ${index}`,
+        threadTitleRevision: 0,
+        mode: "execute",
+        role: "primary",
+        status: "completed",
+        createdAt: "2026-11-18T00:00:00Z",
+        updatedAt: "2026-11-18T00:00:00Z",
+        startedAt: null,
+        finishedAt: null,
+        lastSequence: 1,
+        pendingInteractionCount: 0,
+        terminal: null,
+        etag: "1",
+        archived: false,
+      });
       Object.assign(window, {
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
         __TAURI_INTERNALS__: {
@@ -157,29 +184,43 @@ async function openStartup(
               fixture.statusPolls++;
               return current;
             }
-            if (command === "list_runs") {
+            if (command === "list_threads") {
               fixture.historyTargets.push(String(args.targetId));
+              if (fixture.rebuilding)
+                throw {
+                  code: "thread_index_rebuilding",
+                  message: "The thread index is updating.",
+                  retryable: true,
+                  outcomeUnknown: false,
+                  violations: [],
+                };
+              const { pageToken } = args.request as { pageToken: string };
+              const offset = Number(pageToken);
+              const end = Math.min(fixture.threadCount, offset + 100);
               return {
-                runs: [
-                  {
-                    runId: "run-1",
-                    sessionId: "thread-1",
-                    title: "Recovered conversation",
-                    mode: "execute",
-                    role: "primary",
-                    status: "completed",
-                    createdAt: "2026-11-18T00:00:00Z",
-                    updatedAt: "2026-11-18T00:00:00Z",
-                    lastSequence: 1,
-                    pendingInteractionCount: 0,
-                    terminal: null,
-                    etag: "1",
-                    archived: false,
-                  },
-                ],
+                runs: Array.from({ length: end - offset }, (_, i) =>
+                  head(offset + i + 1),
+                ),
+                nextPageToken: end < fixture.threadCount ? String(end) : "",
+              };
+            }
+            if (command === "get_run") {
+              const { runId } = args.request as { runId: string };
+              fixture.runReads.push(runId);
+              return {
+                run: head(Number(runId.slice(4))),
+                pendingInteractions: [],
+              };
+            }
+            if (command === "list_runs") {
+              const { sessionId } = args.request as { sessionId?: string };
+              fixture.sessionReads.push(sessionId ?? null);
+              return {
+                runs: sessionId ? [head(Number(sessionId.slice(7)))] : [],
                 nextPageToken: "",
               };
             }
+            if (command === "watch_run") return new Promise(() => {});
             if (command === "desktop_release_metadata")
               return { channel: "development" };
             if (command === "plugin:event|listen") return ++callbackId;
@@ -212,6 +253,78 @@ const historyRow = (page: Page) =>
   page
     .locator(".work-sidebar")
     .getByRole("button", { name: /^Recovered conversation Execute/ });
+
+test("the sidebar lists 100 threads in one read and opens only the selected history", async ({
+  page,
+}) => {
+  await openStartup(page);
+  await page.evaluate(() => {
+    window.managedStartup.threadCount = 1_024;
+    window.managedStartup.finish("ready");
+  });
+  await expect(historyRow(page)).toBeVisible();
+  await page.clock.fastForward(100);
+  await expect(page.locator('[data-history-row="run-1"]')).toHaveAttribute(
+    "aria-setsize",
+    "100",
+  );
+  expect(
+    await page.evaluate(() => ({
+      pages: window.managedStartup.historyTargets,
+      details: window.managedStartup.runReads,
+      sessions: window.managedStartup.sessionReads,
+    })),
+  ).toEqual({ pages: ["local-workspace"], details: [], sessions: [] });
+  await historyRow(page).press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.sessionReads))
+    .toEqual(["thread-1"]);
+  expect(await page.evaluate(() => window.managedStartup.runReads)).toEqual([
+    "run-1",
+  ]);
+});
+
+test("an older journal refreshes after index catch-up without reading run history", async ({
+  page,
+}) => {
+  await openStartup(page);
+  await page.evaluate(() => {
+    window.managedStartup.rebuilding = true;
+    window.managedStartup.finish("ready");
+  });
+  await expect(
+    page.getByText(
+      "Updating the thread index. History will refresh automatically.",
+    ),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    window.managedStartup.rebuilding = false;
+  });
+  await page.clock.fastForward(3_000);
+  await expect(historyRow(page)).toBeVisible();
+  expect(
+    await page.evaluate(() => window.managedStartup.historyTargets),
+  ).toEqual(["local-workspace", "local-workspace"]);
+  await page.evaluate(() => {
+    window.managedStartup.rebuilding = true;
+  });
+  await page.clock.fastForward(3_000);
+  const notice = page.getByText(
+    "Updating the thread index. History will refresh automatically.",
+  );
+  await expect(notice).toBeVisible();
+  await expect(historyRow(page)).toBeVisible();
+  await page.evaluate(() => {
+    window.managedStartup.rebuilding = false;
+  });
+  await page.clock.fastForward(3_000);
+  await expect(notice).toBeHidden();
+  await expect(historyRow(page)).toBeVisible();
+  expect(await page.evaluate(() => window.managedStartup.sessionReads)).toEqual(
+    [],
+  );
+  expect(await page.evaluate(() => window.managedStartup.runReads)).toEqual([]);
+});
 
 test("managed readiness displays history before the first health poll", async ({
   page,

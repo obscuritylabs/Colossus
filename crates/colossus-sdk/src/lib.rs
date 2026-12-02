@@ -59,6 +59,11 @@ mod sidecar;
 #[cfg(all(feature = "sidecar", any(unix, windows)))]
 mod sidecar_agent_runs;
 mod stream;
+mod threads;
+#[cfg(any(feature = "daemon", feature = "embedded"))]
+mod timestamp;
+pub use colossus_api::{THREAD_SUMMARIES_CAPABILITY, thread_summaries_unavailable};
+pub use threads::{ListThreadsRequest, ListThreadsResponse, ThreadSummary};
 mod types;
 pub use sharing::{ListVisibleRunsResponse, VisibleRun};
 mod workflows;

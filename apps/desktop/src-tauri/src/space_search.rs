@@ -35,36 +35,66 @@ pub(crate) fn index_runs(
     space_id: &str,
     runs: &[RunDto],
 ) -> Result<(), CommandErrorDto> {
-    if settings.space(space_id).is_none() {
+    if runs.is_empty() || settings.space(space_id).is_none() {
         return Ok(());
     }
     let database = open_database()?;
-    let write = database.begin_write().map_err(|_| index_error())?;
+    index_changed_runs(&database, settings, space_id, runs).map(|_| ())
+}
+
+fn index_changed_runs(
+    database: &Database,
+    settings: &DesktopSettings,
+    space_id: &str,
+    runs: &[RunDto],
+) -> Result<usize, CommandErrorDto> {
+    let mut changes = BTreeMap::new();
     {
-        let mut table = write
+        let read = database.begin_read().map_err(|_| index_error())?;
+        let table = read
             .open_table(THREAD_SUMMARIES)
             .map_err(|_| index_error())?;
         for run in runs {
-            if settings
+            let value = if settings
                 .asides
                 .iter()
                 .any(|aside| aside.space_id == space_id && aside.session_id == run.session_id)
             {
-                let key = format!("{space_id}:{}", run.run_id);
-                table.remove(key.as_str()).map_err(|_| index_error())?;
-                continue;
-            }
-            let Some(record) = record_from_run(space_id, run) else {
+                None
+            } else if let Some(record) = record_from_run(space_id, run) {
+                Some(serde_json::to_vec(&record).map_err(|_| index_error())?)
+            } else {
                 continue;
             };
-            let key = format!("{}:{}", record.space_id, record.run_id);
-            let bytes = serde_json::to_vec(&record).map_err(|_| index_error())?;
-            table
-                .insert(key.as_str(), bytes.as_slice())
-                .map_err(|_| index_error())?;
+            let key = format!("{space_id}:{}", run.run_id);
+            let previous = table.get(key.as_str()).map_err(|_| index_error())?;
+            if previous.as_ref().map(|entry| entry.value()) == value.as_deref() {
+                changes.remove(&key);
+            } else {
+                changes.insert(key, value);
+            }
         }
     }
-    write.commit().map_err(|_| index_error())
+    let changed = changes.len();
+    if changed > 0 {
+        let write = database.begin_write().map_err(|_| index_error())?;
+        {
+            let mut table = write
+                .open_table(THREAD_SUMMARIES)
+                .map_err(|_| index_error())?;
+            for (key, value) in changes {
+                if let Some(bytes) = value {
+                    table
+                        .insert(key.as_str(), bytes.as_slice())
+                        .map_err(|_| index_error())?;
+                } else {
+                    table.remove(key.as_str()).map_err(|_| index_error())?;
+                }
+            }
+        }
+        write.commit().map_err(|_| index_error())?;
+    }
+    Ok(changed)
 }
 
 pub(crate) fn set_thread_archived(
@@ -161,9 +191,7 @@ pub(crate) fn search(
     }
     let mut results = results_by_thread.into_values().collect::<Vec<_>>();
     results.sort_by(|left, right| {
-        right
-            .updated_at
-            .cmp(&left.updated_at)
+        crate::timestamps::compare(&right.updated_at, &left.updated_at)
             .then_with(|| left.space_name.cmp(&right.space_name))
             .then_with(|| left.run_id.cmp(&right.run_id))
     });
@@ -187,8 +215,9 @@ fn insert_latest_thread_result(
 ) {
     let key = (candidate.space_id.clone(), candidate.session_id.clone());
     let replace = results.get(&key).is_none_or(|current| {
-        (candidate.updated_at.as_str(), candidate.run_id.as_str())
-            > (current.updated_at.as_str(), current.run_id.as_str())
+        crate::timestamps::compare(&candidate.updated_at, &current.updated_at)
+            .then_with(|| candidate.run_id.cmp(&current.run_id))
+            .is_gt()
     });
     if replace {
         results.insert(key, candidate);
@@ -225,7 +254,7 @@ pub(crate) fn workspace_activity(
         if !space.archived && !record.archived && attention_status(&record.status) {
             summary.attention_count = summary.attention_count.saturating_add(1);
         }
-        if record.updated_at > summary.last_activity_at {
+        if crate::timestamps::compare(&record.updated_at, &summary.last_activity_at).is_gt() {
             summary.last_activity_at = record.updated_at;
         }
     }
@@ -238,12 +267,23 @@ fn open_database() -> Result<Database, CommandErrorDto> {
     let database = Database::builder()
         .create_file(file)
         .map_err(|_| index_error())?;
+    ensure_thread_table(&database)?;
+    Ok(database)
+}
+
+fn ensure_thread_table(database: &Database) -> Result<(), CommandErrorDto> {
+    let read = database.begin_read().map_err(|_| index_error())?;
+    match read.open_table(THREAD_SUMMARIES) {
+        Ok(_) => return Ok(()),
+        Err(redb::TableError::TableDoesNotExist(_)) => {}
+        Err(_) => return Err(index_error()),
+    }
+    drop(read);
     let write = database.begin_write().map_err(|_| index_error())?;
     write
         .open_table(THREAD_SUMMARIES)
         .map_err(|_| index_error())?;
-    write.commit().map_err(|_| index_error())?;
-    Ok(database)
+    write.commit().map_err(|_| index_error())
 }
 
 fn record_from_run(space_id: &str, run: &RunDto) -> Option<ThreadSummaryRecord> {
@@ -294,7 +334,10 @@ fn valid_record(record: &ThreadSummaryRecord) -> bool {
         && record.session_id.len() <= 128
         && record.title.len() <= MAX_TITLE_BYTES
         && record.updated_at.len() <= MAX_TIMESTAMP_BYTES
-        && matches!(record.mode.as_str(), "execute" | "plan" | "research")
+        && matches!(
+            record.mode.as_str(),
+            "execute" | "plan" | "research" | "goal"
+        )
         && matches!(
             record.status.as_str(),
             "queued"
@@ -337,6 +380,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn polling_one_hundred_thread_heads_writes_only_changed_cache_rows() {
+        let database = Database::builder()
+            .create_with_backend(redb::backends::InMemoryBackend::new())
+            .unwrap();
+        ensure_thread_table(&database).unwrap();
+        let settings = DesktopSettings::default();
+        let mut runs = (0..100)
+            .map(|index| RunDto {
+                run_id: format!("run-{index}"),
+                session_id: format!("thread-{index}"),
+                title: "Shared thread title".into(),
+                thread_title_revision: Some(0),
+                role: "primary".into(),
+                mode: RunModeDto::Goal,
+                status: RunStatusDto::Running,
+                created_at: "2026-11-18T00:00:00Z".into(),
+                updated_at: "2026-11-18T00:00:00Z".into(),
+                started_at: None,
+                finished_at: None,
+                last_sequence: 2,
+                pending_interaction_count: 0,
+                terminal: None,
+                etag: "etag".into(),
+                archived: false,
+                controllable: true,
+                continuable: true,
+                discovery_proof: None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            index_changed_runs(&database, &settings, "space", &runs).unwrap(),
+            100
+        );
+        ensure_thread_table(&database).unwrap();
+        assert_eq!(
+            index_changed_runs(&database, &settings, "space", &runs).unwrap(),
+            0
+        );
+        runs[40].status = RunStatusDto::Waiting;
+        assert_eq!(
+            index_changed_runs(&database, &settings, "space", &runs).unwrap(),
+            1
+        );
+        assert!(valid_record(&record_from_run("space", &runs[40]).unwrap()));
+    }
+
+    #[test]
     fn attention_never_includes_successful_or_cancelled_runs() {
         assert!(attention_status("waiting"));
         assert!(attention_status("failed"));
@@ -368,8 +458,13 @@ mod tests {
         };
         let mut by_thread = BTreeMap::new();
         for candidate in [
-            result("run-old", "session-a", "2026-08-17T10:00:00Z"),
-            result("run-new", "session-a", "2026-08-17T11:00:00Z"),
+            result("z-old", "session-a", "2026-08-17T10:00:00.001Z"),
+            result("b-new", "session-a", "2026-08-17T10:00:00.001000001Z"),
+            result(
+                "a-same-instant",
+                "session-a",
+                "2026-08-17T11:00:00.001000001+01:00",
+            ),
             result("run-other", "session-b", "2026-08-17T09:00:00Z"),
         ] {
             insert_latest_thread_result(&mut by_thread, candidate);
@@ -381,7 +476,7 @@ mod tests {
                 .get(&("space-a".into(), "session-a".into()))
                 .expect("session result")
                 .run_id,
-            "run-new"
+            "b-new"
         );
     }
 }

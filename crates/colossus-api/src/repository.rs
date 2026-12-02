@@ -22,6 +22,9 @@ use std::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+mod thread_catalog;
+pub use thread_catalog::{THREAD_CATALOG_PROJECTION, ThreadCatalog, ThreadCatalogReader};
+
 const CREATE_OPERATION: &str = "agent_run.create.v1";
 const CANCEL_OPERATION: &str = "agent_run.cancel.v1";
 const RESPOND_OPERATION: &str = "agent_run.interaction.respond.v1";
@@ -223,6 +226,21 @@ pub trait RunRepository: Send + Sync {
         request: &ListRunsRequest,
     ) -> ApiResult<ListRunsResponse>;
 
+    /// Whether indexed discovery is available for this repository.
+    fn supports_thread_summaries(&self) -> bool {
+        false
+    }
+
+    /// Discover distinct threads belonging to the authenticated application.
+    fn list_threads(
+        &self,
+        caller: &CallerContext,
+        _: &crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        caller.require_scope(scopes::RUNS_READ)?;
+        Err(unsupported_thread_summaries(caller))
+    }
+
     /// Durably hide one terminal caller-owned thread.
     fn archive_thread(
         &self,
@@ -291,12 +309,22 @@ pub trait RunRepository: Send + Sync {
 /// Immutable-journal implementation of [`RunRepository`].
 pub struct EventSourcedRunRepository {
     journal: Arc<dyn EventJournal>,
+    thread_catalog: Option<Arc<dyn ThreadCatalogReader>>,
 }
 
 impl EventSourcedRunRepository {
     /// Bind public run resources to the authoritative encrypted journal.
     pub fn new(journal: Arc<dyn EventJournal>) -> Self {
-        Self { journal }
+        Self {
+            journal,
+            thread_catalog: None,
+        }
+    }
+
+    /// Use the catalog maintained over this repository's own journal and outbox.
+    pub fn with_thread_catalog(mut self, reader: Arc<dyn ThreadCatalogReader>) -> Self {
+        self.thread_catalog = Some(reader);
+        self
     }
 
     fn run_stream(run_id: &str) -> String {
@@ -304,16 +332,24 @@ impl EventSourcedRunRepository {
     }
 
     pub(crate) fn run_index_stream(caller: &CallerContext) -> String {
+        Self::owner_run_index_stream(caller.principal().application_id())
+    }
+
+    fn owner_run_index_stream(owner: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(b"colossus-api-run-index-v1\0");
-        hasher.update(caller.principal().application_id().as_bytes());
+        hasher.update(owner.as_bytes());
         format!("api-run-index:{}", hex::encode(hasher.finalize()))
     }
 
     fn thread_stream(caller: &CallerContext, session_id: &str) -> String {
+        Self::owner_thread_stream(caller.principal().application_id(), session_id)
+    }
+
+    fn owner_thread_stream(owner: &str, session_id: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(b"colossus-api-thread-v1\0");
-        hasher.update(caller.principal().application_id().as_bytes());
+        hasher.update(owner.as_bytes());
         hasher.update(b"\0");
         hasher.update(session_id.as_bytes());
         format!("api-thread:{}", hex::encode(hasher.finalize()))
@@ -768,24 +804,7 @@ impl EventSourcedRunRepository {
             .journal
             .decrypt_payload(event)
             .map_err(|error| ApiError::from_store(&error, caller.request_id()))?;
-        let title = payload
-            .get("title")
-            .and_then(serde_json::Value::as_str)
-            .filter(|title| {
-                !title.is_empty()
-                    && title.len() <= 200
-                    && !title.chars().any(|character| {
-                        character.is_control()
-                            || matches!(
-                                character,
-                                '\u{061c}'
-                                    | '\u{200e}'
-                                    | '\u{200f}'
-                                    | '\u{202a}'..='\u{202e}'
-                                    | '\u{2066}'..='\u{2069}'
-                            )
-                    })
-            })
+        let title = canonical_session_title(&payload)
             .ok_or_else(|| invariant(caller, "the durable session title is invalid"))?;
         run.title = title.into();
         run.title_revision = event.stream_version;
@@ -1097,6 +1116,25 @@ impl EventSourcedRunRepository {
 }
 
 impl RunRepository for EventSourcedRunRepository {
+    fn supports_thread_summaries(&self) -> bool {
+        self.thread_catalog.is_some()
+    }
+
+    fn list_threads(
+        &self,
+        caller: &CallerContext,
+        request: &crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        caller.require_scope(scopes::RUNS_READ)?;
+        request
+            .validate()
+            .map_err(|error| error.with_correlation_id(caller.request_id().clone()))?;
+        self.thread_catalog
+            .as_ref()
+            .ok_or_else(|| unsupported_thread_summaries(caller))?
+            .list_threads(caller, request)
+    }
+
     fn resolve_create_run(
         &self,
         caller: &CallerContext,
@@ -1462,22 +1500,56 @@ impl RunRepository for EventSourcedRunRepository {
         let mut index_has_more = false;
         let mut runs = Vec::with_capacity(target_count);
         let mut archived_threads = BTreeMap::<String, bool>::new();
+        let members = match (&self.thread_catalog, &request.session_id) {
+            (Some(catalog), Some(session)) => catalog.run_index_versions(
+                caller,
+                session,
+                before_version,
+                MAX_LIST_INDEX_EVENTS_SCANNED + 1,
+            )?,
+            _ => None,
+        };
+        let mut thread_versions = members.map(Vec::into_iter);
 
         'read_index: loop {
             let remaining = MAX_LIST_INDEX_EVENTS_SCANNED.saturating_sub(scanned);
             if remaining == 0 {
-                index_has_more = !self
-                    .journal
-                    .read_stream_backwards(&index_stream, before_version, 1)
-                    .map_err(|error| ApiError::from_store(&error, caller.request_id()))?
-                    .is_empty();
+                index_has_more = match &mut thread_versions {
+                    Some(versions) => versions.next().is_some(),
+                    None => !self
+                        .journal
+                        .read_stream_backwards(&index_stream, before_version, 1)
+                        .map_err(|error| ApiError::from_store(&error, caller.request_id()))?
+                        .is_empty(),
+                };
                 break;
             }
             let read_limit = LIST_INDEX_READ_BATCH.min(remaining);
-            let index_events = self
-                .journal
-                .read_stream_backwards(&index_stream, before_version, read_limit)
-                .map_err(|error| ApiError::from_store(&error, caller.request_id()))?;
+            let index_events = match &mut thread_versions {
+                Some(versions) => versions
+                    .by_ref()
+                    .take(read_limit)
+                    .map(|version| {
+                        let after = version.checked_sub(1).ok_or_else(|| {
+                            invariant(caller, "invalid indexed membership version")
+                        })?;
+                        let mut events = self
+                            .journal
+                            .read_stream_from(&index_stream, after, 1)
+                            .map_err(|error| ApiError::from_store(&error, caller.request_id()))?;
+                        events
+                            .pop()
+                            .filter(|event| event.stream_version == version)
+                            .ok_or_else(|| {
+                                invariant(caller, "indexed thread membership does not exist")
+                            })
+                    })
+                    .collect::<ApiResult<Vec<_>>>()?,
+                None => self
+                    .journal
+                    .read_stream_backwards(&index_stream, before_version, read_limit)
+                    .map_err(|error| ApiError::from_store(&error, caller.request_id()))?,
+            };
             if index_events.is_empty() {
                 break;
             }
@@ -1488,7 +1560,13 @@ impl RunRepository for EventSourcedRunRepository {
                 if index_event.stream_version > snapshot_version.unwrap_or(u64::MAX)
                     || before_version.map_or_else(
                         || Some(index_event.stream_version) != snapshot_version,
-                        |version| index_event.stream_version.checked_add(1) != Some(version),
+                        |version| {
+                            if thread_versions.is_some() {
+                                index_event.stream_version >= version
+                            } else {
+                                index_event.stream_version.checked_add(1) != Some(version)
+                            }
+                        },
                     )
                 {
                     return Err(invariant(
@@ -1498,6 +1576,24 @@ impl RunRepository for EventSourcedRunRepository {
                 }
                 let indexed =
                     decode_indexed(self.journal.as_ref(), caller, &index_stream, index_event)?;
+                // The authenticated owner entry already names its session. Opening a
+                // thread must never reconstruct the histories of unrelated threads.
+                if request
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|session| index_event.context.session_id.as_ref() != Some(session))
+                {
+                    if thread_versions.is_some() {
+                        return Err(invariant(
+                            caller,
+                            "indexed thread membership belongs to a different session",
+                        ));
+                    }
+                    scanned += 1;
+                    before_version = Some(index_event.stream_version);
+                    last_processed_version = before_version;
+                    continue;
+                }
                 let run_events = self.read_bounded_run_stream(caller, &indexed.run_id)?;
                 if reconstructed_events != 0
                     && reconstructed_events.saturating_add(run_events.len())
@@ -1534,11 +1630,7 @@ impl RunRepository for EventSourcedRunRepository {
                 scanned = scanned.saturating_add(1);
                 before_version = Some(index_event.stream_version);
                 last_processed_version = Some(index_event.stream_version);
-                if request
-                    .session_id
-                    .as_ref()
-                    .is_none_or(|session_id| &run.session_id == session_id)
-                    && (request.statuses.is_empty() || request.statuses.contains(&run.status))
+                if (request.statuses.is_empty() || request.statuses.contains(&run.status))
                     && (request.include_archived || !run.archived)
                 {
                     runs.push((run, index_event.stream_version));
@@ -1941,6 +2033,18 @@ impl RunRepository for EventSourcedRunRepository {
         self.replay_interaction(caller, &idempotency_stream, &fingerprint, interaction_id)
             .map(|replay| replay.map(|replay| replay.value))
     }
+}
+
+fn unsupported_thread_summaries(caller: &CallerContext) -> ApiError {
+    crate::thread_summaries_unavailable().with_correlation_id(caller.request_id().clone())
+}
+
+fn canonical_session_title(payload: &serde_json::Value) -> Option<&str> {
+    payload.get("title")?.as_str().filter(|title| {
+        !title.is_empty() && title.len() <= 200 && !title.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+    })
 }
 
 fn initial_run(envelope: &EventEnvelope, new_run: &NewRun, request: &CreateRunRequest) -> Run {

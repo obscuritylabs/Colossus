@@ -381,6 +381,41 @@ pub(super) fn run_update(
     })
 }
 
+pub(super) fn thread_summary(value: core::ThreadSummary) -> ApiResult<crate::ThreadSummary> {
+    Ok(crate::ThreadSummary {
+        session_id: value.session_id,
+        latest_run_id: value.latest_run_id,
+        title: value.title,
+        title_revision: value.title_revision,
+        role: value.role,
+        mode: run_mode(value.mode),
+        status: run_status(value.status),
+        created_at: thread_timestamp(&value.created_at)?,
+        updated_at: thread_timestamp(&value.updated_at)?,
+        last_sequence: value.last_sequence,
+        pending_interaction_count: value.pending_interaction_count,
+        etag: value.etag,
+        archived: value.archived,
+    })
+}
+
+fn thread_timestamp(value: &str) -> ApiResult<String> {
+    value
+        .parse()
+        .ok()
+        .and_then(crate::timestamp::format)
+        .ok_or_else(projection_error)
+}
+
+fn run_mode(mode: core::RunMode) -> RunMode {
+    match mode {
+        core::RunMode::Execute => RunMode::Execute,
+        core::RunMode::Plan => RunMode::Plan,
+        core::RunMode::Research => RunMode::Research,
+        core::RunMode::Goal => RunMode::Goal,
+    }
+}
+
 fn run(value: core::Run) -> ApiResult<Run> {
     let terminal = match value.status {
         core::RunStatus::Completed => Some(RunTerminal::Result(run_result(
@@ -414,12 +449,7 @@ fn run(value: core::Run) -> ApiResult<Run> {
         title: value.title,
         title_revision: value.title_revision,
         role: value.role,
-        mode: match value.mode {
-            core::RunMode::Execute => RunMode::Execute,
-            core::RunMode::Plan => RunMode::Plan,
-            core::RunMode::Research => RunMode::Research,
-            core::RunMode::Goal => RunMode::Goal,
-        },
+        mode: run_mode(value.mode),
         status: run_status(value.status),
         created_at: value.created_at,
         updated_at: value.updated_at,

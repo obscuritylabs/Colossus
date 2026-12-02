@@ -35,6 +35,9 @@ service AgentRunService {
   // ListRuns returns a stable page of durable runs.
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
 
+  // ListThreads returns one indexed row per caller-owned thread.
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
+
   // ListSessionActivity returns caller-scoped policy-released canonical activity.
   rpc ListSessionActivity(ListSessionActivityRequest) returns (ListSessionActivityResponse);
 
@@ -1232,4 +1235,64 @@ message GetRuntimePolicyPostureRequest {}
 message GetRuntimePolicyPostureResponse {
   // Strict RuntimePolicyPosture JSON, at most64KiB; unknown fields are rejected by SDKs.
   bytes policy_json = 1;
+}
+
+// ThreadSummary contains released discovery metadata for one caller-owned thread.
+message ThreadSummary {
+  // Stable session identifier.
+  string session_id = 1;
+
+  // Caller-owned run to open for detail.
+  string latest_run_id = 2;
+
+  // Released display title.
+  string title = 3;
+
+  // Session-title revision, zero for the opening title.
+  uint64 title_revision = 4;
+
+  // Logical role of the representative run.
+  string role = 5;
+
+  // Execution mode of the representative run.
+  RunMode mode = 6;
+
+  // Current lifecycle state of the representative run.
+  RunStatus status = 7;
+
+  // Allocation time of the representative run.
+  google.protobuf.Timestamp created_at = 8;
+
+  // Time of the latest activity.
+  google.protobuf.Timestamp updated_at = 9;
+
+  // Latest released sequence of the representative run.
+  uint64 last_sequence = 10;
+
+  // Count of unanswered interactions on the representative run.
+  uint32 pending_interaction_count = 11;
+
+  // Opaque concurrency token of the representative run.
+  string etag = 12;
+
+  // Whether this thread is archived.
+  bool archived = 13;
+}
+
+// ListThreadsRequest selects distinct threads in decreasing activity order.
+message ListThreadsRequest {
+  // page selects at most 100 threads and an opaque continuation.
+  PageRequest page = 1;
+
+  // include_archived includes archived threads alongside active threads.
+  bool include_archived = 2;
+}
+
+// ListThreadsResponse contains one page of threads visible to the authenticated owner.
+message ListThreadsResponse {
+  // threads contains compact rows in decreasing activity order.
+  repeated ThreadSummary threads = 1;
+
+  // page identifies the next page.
+  PageResponse page = 2;
 }

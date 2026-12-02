@@ -64,8 +64,53 @@ pub fn verify_payload(
             "event record hash mismatch".into(),
         ));
     }
-    let plaintext = unprotect_payload(protection, keys, &envelope.payload, persisted)?;
-    if sha256_hex(&plaintext) != envelope.payload.plaintext_hash {
+    decode_payload(protection, keys, &envelope.payload, || {
+        persisted.associated_data_bytes()
+    })
+}
+
+/// Protect a disposable projection value with the journal's protection mode and keys.
+/// The projection and its logical record identity are authenticated separately from events.
+pub fn protect_projection_value(
+    keys: &dyn KeyProvider,
+    projection: &str,
+    identity: &str,
+    value: &Value,
+) -> Result<Value, StoreError> {
+    let plaintext =
+        serde_json::to_vec(value).map_err(|error| StoreError::Adapter(error.to_string()))?;
+    let aad = projection_aad(projection, identity)?;
+    let payload = protect_payload(keys.payload_protection(), keys, &plaintext, &aad)?;
+    serde_json::to_value(payload).map_err(|error| StoreError::Adapter(error.to_string()))
+}
+
+/// Read a projection value only under the identity used when protecting it.
+pub fn open_projection_value(
+    keys: &dyn KeyProvider,
+    projection: &str,
+    identity: &str,
+    value: Value,
+) -> Result<Value, StoreError> {
+    let payload = serde_json::from_value(value)
+        .map_err(|_| StoreError::Verification("invalid protected projection record".into()))?;
+    decode_payload(keys.payload_protection(), keys, &payload, || {
+        projection_aad(projection, identity)
+    })
+}
+
+fn projection_aad(projection: &str, identity: &str) -> Result<Vec<u8>, StoreError> {
+    serde_json::to_vec(&("colossus-projection-record-v1", projection, identity))
+        .map_err(|error| StoreError::Adapter(error.to_string()))
+}
+
+fn decode_payload(
+    protection: JournalPayloadProtection,
+    keys: &dyn KeyProvider,
+    payload: &EncryptedPayload,
+    aad: impl FnOnce() -> Result<Vec<u8>, StoreError>,
+) -> Result<Value, StoreError> {
+    let plaintext = unprotect_payload(protection, keys, payload, aad)?;
+    if sha256_hex(&plaintext) != payload.plaintext_hash {
         return Err(StoreError::Verification(
             "event plaintext hash mismatch".into(),
         ));
@@ -78,7 +123,7 @@ fn unprotect_payload(
     protection: JournalPayloadProtection,
     keys: &dyn KeyProvider,
     payload: &EncryptedPayload,
-    persisted: &PersistedEnvelope<'_>,
+    aad: impl FnOnce() -> Result<Vec<u8>, StoreError>,
 ) -> Result<Vec<u8>, StoreError> {
     if protection == JournalPayloadProtection::Plaintext {
         if payload.algorithm != PLAINTEXT_PAYLOAD_ALGORITHM
@@ -104,7 +149,7 @@ fn unprotect_payload(
     })?;
     let ciphertext = hex::decode(&payload.ciphertext)
         .map_err(|_| StoreError::Verification("invalid encrypted payload encoding".into()))?;
-    let aad = persisted.associated_data_bytes()?;
+    let aad = aad()?;
     XChaCha20Poly1305::new((&key).into())
         .decrypt(
             XNonce::from_slice(&nonce),

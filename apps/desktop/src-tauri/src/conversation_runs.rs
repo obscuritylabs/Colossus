@@ -1,5 +1,8 @@
 //! Read-only reconciliation of Desktop and Control Plane runs in one selected runtime.
-use crate::{run_bindings::RunBindings, run_list::RunList};
+use crate::{
+    run_bindings::RunBindings,
+    run_list::{Listing, RunList},
+};
 use colossus_sdk::{
     AgentRunClient, ApiError, ApiErrorCode, ApiErrorReason, Colossus, GetRunRequest,
     GetRunResponse, ListRunsRequest, Run,
@@ -19,7 +22,7 @@ use discovery_proof::{DiscoveryPage, DiscoveryProof};
 
 const PREFIX: &str = "desktop-conversations-v2:";
 // Match the public run discovery ceiling; each owner returns at most three runs.
-const MAX_PAGE_SIZE: u32 = 3;
+const MAX_PAGE_SIZE: u32 = Listing::Runs.page_limit();
 const MAX_CURSORS: usize = 32;
 const MAX_CURSOR_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Clone)]
@@ -68,10 +71,24 @@ pub(crate) struct VerifiedConversation {
     pub(crate) discovery_proof: Option<String>,
 }
 pub(crate) struct ConversationPage {
+    pub(crate) listing: Listing,
     pub(crate) runs: Vec<Run>,
     pub(crate) sources: HashMap<String, ConversationSource>,
     pub(crate) proofs: HashMap<String, String>,
     pub(crate) next_page_token: Option<String>,
+}
+struct DiscoveryQuery {
+    request: ListRunsRequest,
+    listing: Listing,
+}
+
+impl From<ListRunsRequest> for DiscoveryQuery {
+    fn from(request: ListRunsRequest) -> Self {
+        Self {
+            request,
+            listing: Listing::Runs,
+        }
+    }
 }
 #[derive(Clone, Default, PartialEq, Serialize)]
 struct SourcePage {
@@ -203,26 +220,31 @@ impl ConversationRuns {
         self.remember_source(runs, source)
     }
     fn remember_source(&self, runs: &[Run], source: ConversationSource) -> Result<(), ApiError> {
-        // Snapshot the fixed foreground heads before taking the LRU/session
-        // locks. Evicting ordinary metadata must not hide a conflicting owner.
-        let heads = self
-            .head_bindings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let mut sources = self.sources.lock().unwrap_or_else(PoisonError::into_inner);
         let conflicts = |existing: &SourceBinding, run: &Run| {
             existing.session_id != run.session_id
                 || (existing.source != source
                     && existing.source != ConversationSource::PrimarySharedReadOnly)
         };
+        // Check only the returned identities. A thread page can contain 100
+        // heads per owner, and cursor replay may verify one row at a time.
+        {
+            let heads = self
+                .head_bindings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if runs.iter().any(|run| {
+                heads
+                    .get(&run.run_id)
+                    .is_some_and(|old| conflicts(old, run))
+            }) {
+                return Err(source_changed());
+            }
+        }
+        let mut sources = self.sources.lock().unwrap_or_else(PoisonError::into_inner);
         if runs.iter().any(|run| {
             sources
                 .get(&run.run_id)
                 .is_some_and(|existing| conflicts(existing, run))
-                || heads
-                    .get(&run.run_id)
-                    .is_some_and(|existing| conflicts(existing, run))
         }) {
             return Err(source_changed());
         }
@@ -508,21 +530,41 @@ impl ConversationRuns {
         client: &Colossus,
         list: &RunList,
         request: ListRunsRequest,
+        requested: Listing,
         history_replacement: bool,
     ) -> Result<ConversationPage, ApiError> {
-        self.use_instance_scope(client.instance_id().map(|id| id.to_string()));
-        self.list_readers_with_history(
-            client
-                .instance_id()
-                .map(|id| id.to_string())
-                .unwrap_or_default(),
-            client.agent_runs(),
-            client.connector_runs(),
-            list,
-            request,
-            history_replacement,
-        )
-        .await
+        let instance = client.instance_id().map(|id| id.to_string());
+        self.use_instance_scope(instance.clone());
+        let instance = instance.unwrap_or_default();
+        let listing = match requested {
+            Listing::Threads => list.thread_listing(client, true),
+            Listing::Runs => Listing::Runs,
+        };
+        let read = |listing| {
+            self.list_readers_with_history(
+                instance.clone(),
+                client.agent_runs(),
+                client.connector_runs(),
+                list,
+                DiscoveryQuery {
+                    request: request.clone(),
+                    listing,
+                },
+                history_replacement,
+            )
+        };
+        let result = read(listing).await;
+        if let Err(error) = &result
+            && listing == Listing::Threads
+            && list.received_unsupported_thread_rpc(error)
+            && request
+                .page
+                .as_ref()
+                .is_none_or(|p| p.page_token.is_empty())
+        {
+            return read(Listing::Runs).await;
+        }
+        result
     }
 
     #[cfg(test)]
@@ -543,9 +585,12 @@ impl ConversationRuns {
         primary: Arc<dyn AgentRunClient>,
         cloud_reader: Option<Arc<dyn AgentRunClient>>,
         list: &RunList,
-        mut request: ListRunsRequest,
+        query: impl Into<DiscoveryQuery>,
         history_replacement: bool,
     ) -> Result<ConversationPage, ApiError> {
+        let mut query = query.into();
+        let request = &mut query.request;
+        let limit = query.listing.page_limit();
         let history_replacement = history_replacement
             && request.session_id.is_none()
             && request.statuses.is_empty()
@@ -554,11 +599,11 @@ impl ConversationRuns {
                 .as_ref()
                 .is_none_or(|page| page.page_token.is_empty());
         let mut staged_heads = HashMap::new();
-        let page_size = request.page.as_ref().map_or(MAX_PAGE_SIZE, |page| {
+        let page_size = request.page.as_ref().map_or(limit, |page| {
             if page.page_size == 0 {
-                MAX_PAGE_SIZE
+                limit
             } else {
-                page.page_size.min(MAX_PAGE_SIZE)
+                page.page_size.min(limit)
             }
         });
         let token = request
@@ -571,7 +616,7 @@ impl ConversationRuns {
             page_token: String::new(),
         });
         let scope = hex::encode(Sha256::digest(
-            serde_json::to_vec(&(instance, &request, cloud_reader.is_some()))
+            serde_json::to_vec(&(instance, query.listing, &request, cloud_reader.is_some()))
                 .map_err(|_| invalid())?,
         ));
         // Pending rows stay in native custody. A renderer cannot forge a row or
@@ -586,7 +631,7 @@ impl ConversationRuns {
                     &mut cursor.primary,
                     primary.as_ref(),
                     list,
-                    &request,
+                    &query,
                     false,
                     history_replacement.then_some(&mut staged_heads),
                 )
@@ -600,7 +645,7 @@ impl ConversationRuns {
                         &mut cursor.cloud,
                         cloud.as_ref(),
                         list,
-                        &request,
+                        &query,
                         true,
                         history_replacement.then_some(&mut staged_heads),
                     )
@@ -608,11 +653,19 @@ impl ConversationRuns {
             {
                 break;
             }
-            // Upstream cursors preserve run creation/discovery order, not live
-            // update order. Keep that order and prefer Desktop for equal times.
+            // Each owner pages newest-first. Prefer Desktop when both owners
+            // have the same timestamp.
+            let recent = |left: &Run, right: &Run| match query.listing {
+                Listing::Runs => {
+                    crate::timestamps::compare(&left.created_at, &right.created_at).is_ge()
+                }
+                Listing::Threads => {
+                    crate::timestamps::compare(&left.updated_at, &right.updated_at).is_ge()
+                }
+            };
             let (source, identity) =
                 match (cursor.primary.pending.front(), cursor.cloud.pending.front()) {
-                    (Some(left), Some(right)) if left.created_at >= right.created_at => {
+                    (Some(left), Some(right)) if recent(left, right) => {
                         (&mut cursor.primary, ConversationSource::Primary)
                     }
                     (_, Some(_)) => (&mut cursor.cloud, ConversationSource::Cloud),
@@ -631,6 +684,7 @@ impl ConversationRuns {
         }
         self.finish_page(
             cursor,
+            query.listing,
             runs,
             sources,
             proofs,
@@ -670,6 +724,7 @@ impl ConversationRuns {
     fn finish_page(
         &self,
         cursor: Cursor,
+        listing: Listing,
         runs: Vec<Run>,
         sources: HashMap<String, ConversationSource>,
         proofs: HashMap<String, String>,
@@ -696,6 +751,7 @@ impl ConversationRuns {
                 .unwrap_or_else(PoisonError::into_inner) = staged_heads;
         }
         Ok(ConversationPage {
+            listing,
             runs,
             sources,
             proofs,
@@ -708,7 +764,7 @@ impl ConversationRuns {
         source: &mut SourcePage,
         reader: &dyn AgentRunClient,
         list: &RunList,
-        request: &ListRunsRequest,
+        query: &DiscoveryQuery,
         cloud: bool,
         mut staged_heads: Option<&mut HashMap<String, SourceBinding>>,
     ) -> Result<bool, ApiError> {
@@ -718,7 +774,7 @@ impl ConversationRuns {
             if !source.pending.is_empty() || source.done {
                 return Ok(true);
             }
-            let mut request = request.clone();
+            let mut request = query.request.clone();
             set_token(&mut request, source.token.clone());
             let proof = DiscoveryPage {
                 scope: self
@@ -727,10 +783,11 @@ impl ConversationRuns {
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone(),
                 connector: cloud,
+                listing: query.listing,
                 request: request.clone(),
             };
-            let mut page = list.list_client(reader, request).await?;
-            if page.runs.len() > MAX_PAGE_SIZE as usize {
+            let mut page = list.read_page(reader, query.listing, request).await?;
+            if page.runs.len() > query.listing.page_limit() as usize {
                 return Err(source_changed());
             }
             if let Some(head) = staged_heads.as_deref_mut()
@@ -787,7 +844,7 @@ impl ConversationRuns {
     }
 }
 
-fn source_changed() -> ApiError {
+pub(super) fn source_changed() -> ApiError {
     ApiError::failed_precondition(
         ApiErrorReason::InternalInvariant,
         "Conversation source identity changed. Reload the selected workspace.",
@@ -880,6 +937,48 @@ mod tests {
     }
     #[async_trait]
     impl AgentRunClient for Reader {
+        async fn list_threads(
+            &self,
+            request: ListThreadsRequest,
+        ) -> ApiResult<ListThreadsResponse> {
+            let page = request.page.unwrap();
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("{}:threads:{}", self.id, page.page_size));
+            let rows = self.rows.as_ref().unwrap();
+            let start = if page.page_token.is_empty() {
+                0
+            } else {
+                page.page_token.parse().unwrap()
+            };
+            let end = rows.len().min(start + page.page_size as usize);
+            let threads = rows[start..end]
+                .iter()
+                .map(|run| ThreadSummary {
+                    latest_run_id: run.run_id.clone(),
+                    session_id: run.session_id.clone(),
+                    title: format!("Opening {}", run.session_id),
+                    title_revision: 0,
+                    role: run.role.clone(),
+                    mode: run.mode,
+                    status: run.status,
+                    created_at: run.created_at.clone(),
+                    updated_at: run.updated_at.clone(),
+                    last_sequence: run.last_sequence,
+                    pending_interaction_count: run.pending_interaction_count,
+                    etag: run.etag.clone(),
+                    archived: run.archived,
+                })
+                .collect();
+            Ok(ListThreadsResponse {
+                threads,
+                page: (end < rows.len()).then(|| PageResponse {
+                    next_page_token: end.to_string(),
+                }),
+            })
+        }
+
         async fn list_runs(&self, request: ListRunsRequest) -> ApiResult<ListRunsResponse> {
             let token = request
                 .page
@@ -940,6 +1039,152 @@ mod tests {
                 page_token: token.unwrap_or_default(),
             }),
         }
+    }
+
+    #[tokio::test]
+    async fn two_owner_thread_pages_merge_submillisecond_activity_and_prefer_primary_on_ties() {
+        let broker = ConversationRuns::default();
+        let list = RunList::default();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let reader = |id: &'static str, rows: &[(&str, &str)]| -> Arc<dyn AgentRunClient> {
+            Arc::new(Reader {
+                id,
+                calls: calls.clone(),
+                rows: Some(
+                    rows.iter()
+                        .map(|&(id, updated_at)| {
+                            let mut row = run(id, id);
+                            row.updated_at = updated_at.into();
+                            row
+                        })
+                        .collect(),
+                ),
+            })
+        };
+        let desktop = reader(
+            "desktop",
+            &[
+                ("next-second", "2026-10-09T00:00:01Z"),
+                ("nano", "2026-10-09T00:00:00.100000001Z"),
+                ("desktop-tie", "2026-10-09T00:00:00.1Z"),
+                ("whole", "2026-10-09T00:00:00Z"),
+            ],
+        );
+        let cloud = reader(
+            "cloud",
+            &[
+                ("micro", "2026-10-09T01:00:00.100001+01:00"),
+                ("cloud-tie", "2026-10-09T00:00:00.100000000Z"),
+                ("after-milli", "2026-10-09T00:00:00.001001Z"),
+                ("milli", "2026-10-09T00:00:00.001Z"),
+                ("after-whole", "2026-10-09T00:00:00.000000001Z"),
+            ],
+        );
+        let mut token = None;
+        let mut ids = Vec::new();
+        loop {
+            let first_page = token.is_none();
+            let page = broker
+                .list_readers_with_history(
+                    "instance".into(),
+                    desktop.clone(),
+                    Some(cloud.clone()),
+                    &list,
+                    DiscoveryQuery {
+                        request: request(token.take()),
+                        listing: Listing::Threads,
+                    },
+                    first_page,
+                )
+                .await
+                .unwrap();
+            ids.extend(page.runs.into_iter().map(|row| row.run_id));
+            token = page.next_page_token;
+            if token.is_none() {
+                break;
+            }
+            assert!(ids.len() < 10, "a continuation must advance");
+        }
+        assert_eq!(
+            ids,
+            [
+                "next-second",
+                "micro",
+                "nano",
+                "desktop-tie",
+                "cloud-tie",
+                "after-milli",
+                "milli",
+                "after-whole",
+                "whole"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn hundred_thread_heads_use_one_owned_page_and_replay_the_exact_summary_receipt() {
+        let broker = ConversationRuns::default();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let rows = (0..101)
+            .map(|index| run(&format!("run-{index}"), &format!("session-{index}")))
+            .collect();
+        let reader: Arc<dyn AgentRunClient> = Arc::new(Reader {
+            id: "desktop",
+            rows: Some(rows),
+            calls: calls.clone(),
+        });
+        let mut request = request(None);
+        request.page.as_mut().unwrap().page_size = 100;
+        let query = |request| DiscoveryQuery {
+            request,
+            listing: Listing::Threads,
+        };
+        let list = RunList::default();
+        let first = broker
+            .list_readers_with_history(
+                "instance".into(),
+                reader.clone(),
+                None,
+                &list,
+                query(request.clone()),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.runs.len(), 100);
+        assert_eq!(first.runs[0].title, "Opening session-0");
+        assert!(first.runs.iter().all(|run| run.terminal.is_none()));
+        assert_eq!(*calls.lock().unwrap(), ["desktop:threads:100"]);
+        request.page.as_mut().unwrap().page_token = first.next_page_token.unwrap();
+        let last = broker
+            .list_readers_with_history(
+                "instance".into(),
+                reader.clone(),
+                None,
+                &list,
+                query(request),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(last.runs[0].run_id, "run-100");
+        assert!(last.next_page_token.is_none());
+        let scope = broker.proof_scope.lock().unwrap().clone();
+        let proof = DiscoveryProof::decode(&last.proofs["run-100"], &scope).unwrap();
+        let binding = broker
+            .replay_proof(reader, None, &list, &proof)
+            .await
+            .unwrap();
+        assert_eq!(binding.session_id, "session-100");
+        assert!(binding.source.can_control());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                "desktop:threads:100",
+                "desktop:threads:100",
+                "desktop:threads:100"
+            ]
+        );
     }
     #[tokio::test]
     async fn pages_both_owners_without_repeating_a_finished_source_and_fences_queries() {

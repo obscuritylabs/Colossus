@@ -5972,6 +5972,270 @@ func (x *GetRuntimePolicyPostureResponse) GetPolicyJson() []byte {
 	return nil
 }
 
+// ThreadSummary contains released discovery metadata for one caller-owned thread.
+type ThreadSummary struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable session identifier.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Caller-owned run to open for detail.
+	LatestRunId string `protobuf:"bytes,2,opt,name=latest_run_id,json=latestRunId,proto3" json:"latest_run_id,omitempty"`
+	// Released display title.
+	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Session-title revision, zero for the opening title.
+	TitleRevision uint64 `protobuf:"varint,4,opt,name=title_revision,json=titleRevision,proto3" json:"title_revision,omitempty"`
+	// Logical role of the representative run.
+	Role string `protobuf:"bytes,5,opt,name=role,proto3" json:"role,omitempty"`
+	// Execution mode of the representative run.
+	Mode RunMode `protobuf:"varint,6,opt,name=mode,proto3,enum=colossus.api.v1alpha1.RunMode" json:"mode,omitempty"`
+	// Current lifecycle state of the representative run.
+	Status RunStatus `protobuf:"varint,7,opt,name=status,proto3,enum=colossus.api.v1alpha1.RunStatus" json:"status,omitempty"`
+	// Allocation time of the representative run.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Time of the latest activity.
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Latest released sequence of the representative run.
+	LastSequence uint64 `protobuf:"varint,10,opt,name=last_sequence,json=lastSequence,proto3" json:"last_sequence,omitempty"`
+	// Count of unanswered interactions on the representative run.
+	PendingInteractionCount uint32 `protobuf:"varint,11,opt,name=pending_interaction_count,json=pendingInteractionCount,proto3" json:"pending_interaction_count,omitempty"`
+	// Opaque concurrency token of the representative run.
+	Etag string `protobuf:"bytes,12,opt,name=etag,proto3" json:"etag,omitempty"`
+	// Whether this thread is archived.
+	Archived      bool `protobuf:"varint,13,opt,name=archived,proto3" json:"archived,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThreadSummary) Reset() {
+	*x = ThreadSummary{}
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThreadSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThreadSummary) ProtoMessage() {}
+
+func (x *ThreadSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThreadSummary.ProtoReflect.Descriptor instead.
+func (*ThreadSummary) Descriptor() ([]byte, []int) {
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *ThreadSummary) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ThreadSummary) GetLatestRunId() string {
+	if x != nil {
+		return x.LatestRunId
+	}
+	return ""
+}
+
+func (x *ThreadSummary) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ThreadSummary) GetTitleRevision() uint64 {
+	if x != nil {
+		return x.TitleRevision
+	}
+	return 0
+}
+
+func (x *ThreadSummary) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ThreadSummary) GetMode() RunMode {
+	if x != nil {
+		return x.Mode
+	}
+	return RunMode_RUN_MODE_UNSPECIFIED
+}
+
+func (x *ThreadSummary) GetStatus() RunStatus {
+	if x != nil {
+		return x.Status
+	}
+	return RunStatus_RUN_STATUS_UNSPECIFIED
+}
+
+func (x *ThreadSummary) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *ThreadSummary) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *ThreadSummary) GetLastSequence() uint64 {
+	if x != nil {
+		return x.LastSequence
+	}
+	return 0
+}
+
+func (x *ThreadSummary) GetPendingInteractionCount() uint32 {
+	if x != nil {
+		return x.PendingInteractionCount
+	}
+	return 0
+}
+
+func (x *ThreadSummary) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
+}
+
+func (x *ThreadSummary) GetArchived() bool {
+	if x != nil {
+		return x.Archived
+	}
+	return false
+}
+
+// ListThreadsRequest selects distinct threads in decreasing activity order.
+type ListThreadsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// page selects at most 100 threads and an opaque continuation.
+	Page *PageRequest `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
+	// include_archived includes archived threads alongside active threads.
+	IncludeArchived bool `protobuf:"varint,2,opt,name=include_archived,json=includeArchived,proto3" json:"include_archived,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ListThreadsRequest) Reset() {
+	*x = ListThreadsRequest{}
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListThreadsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListThreadsRequest) ProtoMessage() {}
+
+func (x *ListThreadsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListThreadsRequest.ProtoReflect.Descriptor instead.
+func (*ListThreadsRequest) Descriptor() ([]byte, []int) {
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *ListThreadsRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+func (x *ListThreadsRequest) GetIncludeArchived() bool {
+	if x != nil {
+		return x.IncludeArchived
+	}
+	return false
+}
+
+// ListThreadsResponse contains one page of threads visible to the authenticated owner.
+type ListThreadsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// threads contains compact rows in decreasing activity order.
+	Threads []*ThreadSummary `protobuf:"bytes,1,rep,name=threads,proto3" json:"threads,omitempty"`
+	// page identifies the next page.
+	Page          *PageResponse `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListThreadsResponse) Reset() {
+	*x = ListThreadsResponse{}
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListThreadsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListThreadsResponse) ProtoMessage() {}
+
+func (x *ListThreadsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListThreadsResponse.ProtoReflect.Descriptor instead.
+func (*ListThreadsResponse) Descriptor() ([]byte, []int) {
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *ListThreadsResponse) GetThreads() []*ThreadSummary {
+	if x != nil {
+		return x.Threads
+	}
+	return nil
+}
+
+func (x *ListThreadsResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 var File_colossus_api_v1alpha1_agent_run_proto protoreflect.FileDescriptor
 
 const file_colossus_api_v1alpha1_agent_run_proto_rawDesc = "" +
@@ -6386,7 +6650,31 @@ const file_colossus_api_v1alpha1_agent_run_proto_rawDesc = "" +
 	"\x1eGetRuntimePolicyPostureRequest\"B\n" +
 	"\x1fGetRuntimePolicyPostureResponse\x12\x1f\n" +
 	"\vpolicy_json\x18\x01 \x01(\fR\n" +
-	"policyJson*v\n" +
+	"policyJson\"\x98\x04\n" +
+	"\rThreadSummary\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\"\n" +
+	"\rlatest_run_id\x18\x02 \x01(\tR\vlatestRunId\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12%\n" +
+	"\x0etitle_revision\x18\x04 \x01(\x04R\rtitleRevision\x12\x12\n" +
+	"\x04role\x18\x05 \x01(\tR\x04role\x122\n" +
+	"\x04mode\x18\x06 \x01(\x0e2\x1e.colossus.api.v1alpha1.RunModeR\x04mode\x128\n" +
+	"\x06status\x18\a \x01(\x0e2 .colossus.api.v1alpha1.RunStatusR\x06status\x129\n" +
+	"\n" +
+	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12#\n" +
+	"\rlast_sequence\x18\n" +
+	" \x01(\x04R\flastSequence\x12:\n" +
+	"\x19pending_interaction_count\x18\v \x01(\rR\x17pendingInteractionCount\x12\x12\n" +
+	"\x04etag\x18\f \x01(\tR\x04etag\x12\x1a\n" +
+	"\barchived\x18\r \x01(\bR\barchived\"w\n" +
+	"\x12ListThreadsRequest\x126\n" +
+	"\x04page\x18\x01 \x01(\v2\".colossus.api.v1alpha1.PageRequestR\x04page\x12)\n" +
+	"\x10include_archived\x18\x02 \x01(\bR\x0fincludeArchived\"\x8e\x01\n" +
+	"\x13ListThreadsResponse\x12>\n" +
+	"\athreads\x18\x01 \x03(\v2$.colossus.api.v1alpha1.ThreadSummaryR\athreads\x127\n" +
+	"\x04page\x18\x02 \x01(\v2#.colossus.api.v1alpha1.PageResponseR\x04page*v\n" +
 	"\aRunMode\x12\x18\n" +
 	"\x14RUN_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10RUN_MODE_EXECUTE\x10\x01\x12\x11\n" +
@@ -6478,7 +6766,7 @@ const file_colossus_api_v1alpha1_agent_run_proto_rawDesc = "" +
 	" PROVIDER_RETRY_STATE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cPROVIDER_RETRY_STATE_BACKOFF\x10\x01\x12!\n" +
 	"\x1dPROVIDER_RETRY_STATE_RETRYING\x10\x02\x12\"\n" +
-	"\x1ePROVIDER_RETRY_STATE_RECOVERED\x10\x032\x8d\x10\n" +
+	"\x1ePROVIDER_RETRY_STATE_RECOVERED\x10\x032\xf3\x10\n" +
 	"\x0fAgentRunService\x12v\n" +
 	"\x11PredictNextPrompt\x12/.colossus.api.v1alpha1.PredictNextPromptRequest\x1a0.colossus.api.v1alpha1.PredictNextPromptResponse\x12j\n" +
 	"\rHumanTerminal\x12+.colossus.api.v1alpha1.HumanTerminalRequest\x1a,.colossus.api.v1alpha1.HumanTerminalResponse\x12|\n" +
@@ -6487,7 +6775,8 @@ const file_colossus_api_v1alpha1_agent_run_proto_rawDesc = "" +
 	"\x12StopProcessSession\x120.colossus.api.v1alpha1.StopProcessSessionRequest\x1a1.colossus.api.v1alpha1.StopProcessSessionResponse\x12^\n" +
 	"\tCreateRun\x12'.colossus.api.v1alpha1.CreateRunRequest\x1a(.colossus.api.v1alpha1.CreateRunResponse\x12U\n" +
 	"\x06GetRun\x12$.colossus.api.v1alpha1.GetRunRequest\x1a%.colossus.api.v1alpha1.GetRunResponse\x12[\n" +
-	"\bListRuns\x12&.colossus.api.v1alpha1.ListRunsRequest\x1a'.colossus.api.v1alpha1.ListRunsResponse\x12|\n" +
+	"\bListRuns\x12&.colossus.api.v1alpha1.ListRunsRequest\x1a'.colossus.api.v1alpha1.ListRunsResponse\x12d\n" +
+	"\vListThreads\x12).colossus.api.v1alpha1.ListThreadsRequest\x1a*.colossus.api.v1alpha1.ListThreadsResponse\x12|\n" +
 	"\x13ListSessionActivity\x121.colossus.api.v1alpha1.ListSessionActivityRequest\x1a2.colossus.api.v1alpha1.ListSessionActivityResponse\x12\x82\x01\n" +
 	"\x15ReadSessionTranscript\x123.colossus.api.v1alpha1.ReadSessionTranscriptRequest\x1a4.colossus.api.v1alpha1.ReadSessionTranscriptResponse\x12]\n" +
 	"\bWatchRun\x12&.colossus.api.v1alpha1.WatchRunRequest\x1a'.colossus.api.v1alpha1.WatchRunResponse0\x01\x12^\n" +
@@ -6513,7 +6802,7 @@ func file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP() []byte {
 }
 
 var file_colossus_api_v1alpha1_agent_run_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
-var file_colossus_api_v1alpha1_agent_run_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
+var file_colossus_api_v1alpha1_agent_run_proto_msgTypes = make([]protoimpl.MessageInfo, 71)
 var file_colossus_api_v1alpha1_agent_run_proto_goTypes = []any{
 	(RunMode)(0),                            // 0: colossus.api.v1alpha1.RunMode
 	(ResearchDepth)(0),                      // 1: colossus.api.v1alpha1.ResearchDepth
@@ -6597,30 +6886,33 @@ var file_colossus_api_v1alpha1_agent_run_proto_goTypes = []any{
 	(*ListVisibleRunsResponse)(nil),         // 79: colossus.api.v1alpha1.ListVisibleRunsResponse
 	(*GetRuntimePolicyPostureRequest)(nil),  // 80: colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
 	(*GetRuntimePolicyPostureResponse)(nil), // 81: colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
-	nil,                                     // 82: colossus.api.v1alpha1.SessionActivity.AttributesEntry
-	(OutcomeCertainty)(0),                   // 83: colossus.api.v1alpha1.OutcomeCertainty
-	(*timestamppb.Timestamp)(nil),           // 84: google.protobuf.Timestamp
-	(*ContentPart)(nil),                     // 85: colossus.api.v1alpha1.ContentPart
-	(*PageRequest)(nil),                     // 86: colossus.api.v1alpha1.PageRequest
-	(*PageResponse)(nil),                    // 87: colossus.api.v1alpha1.PageResponse
-	(*SessionMessage)(nil),                  // 88: colossus.api.v1alpha1.SessionMessage
-	(*ReadSessionTranscriptRequest)(nil),    // 89: colossus.api.v1alpha1.ReadSessionTranscriptRequest
-	(*ReadSessionTranscriptResponse)(nil),   // 90: colossus.api.v1alpha1.ReadSessionTranscriptResponse
+	(*ThreadSummary)(nil),                   // 82: colossus.api.v1alpha1.ThreadSummary
+	(*ListThreadsRequest)(nil),              // 83: colossus.api.v1alpha1.ListThreadsRequest
+	(*ListThreadsResponse)(nil),             // 84: colossus.api.v1alpha1.ListThreadsResponse
+	nil,                                     // 85: colossus.api.v1alpha1.SessionActivity.AttributesEntry
+	(OutcomeCertainty)(0),                   // 86: colossus.api.v1alpha1.OutcomeCertainty
+	(*timestamppb.Timestamp)(nil),           // 87: google.protobuf.Timestamp
+	(*ContentPart)(nil),                     // 88: colossus.api.v1alpha1.ContentPart
+	(*PageRequest)(nil),                     // 89: colossus.api.v1alpha1.PageRequest
+	(*PageResponse)(nil),                    // 90: colossus.api.v1alpha1.PageResponse
+	(*SessionMessage)(nil),                  // 91: colossus.api.v1alpha1.SessionMessage
+	(*ReadSessionTranscriptRequest)(nil),    // 92: colossus.api.v1alpha1.ReadSessionTranscriptRequest
+	(*ReadSessionTranscriptResponse)(nil),   // 93: colossus.api.v1alpha1.ReadSessionTranscriptResponse
 }
 var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	3,   // 0: colossus.api.v1alpha1.RunResult.plan_status:type_name -> colossus.api.v1alpha1.PlanStatus
-	83,  // 1: colossus.api.v1alpha1.RunFailure.outcome_certainty:type_name -> colossus.api.v1alpha1.OutcomeCertainty
+	86,  // 1: colossus.api.v1alpha1.RunFailure.outcome_certainty:type_name -> colossus.api.v1alpha1.OutcomeCertainty
 	3,   // 2: colossus.api.v1alpha1.RunCancellation.plan_status:type_name -> colossus.api.v1alpha1.PlanStatus
 	0,   // 3: colossus.api.v1alpha1.Run.mode:type_name -> colossus.api.v1alpha1.RunMode
 	5,   // 4: colossus.api.v1alpha1.Run.status:type_name -> colossus.api.v1alpha1.RunStatus
-	84,  // 5: colossus.api.v1alpha1.Run.created_at:type_name -> google.protobuf.Timestamp
-	84,  // 6: colossus.api.v1alpha1.Run.updated_at:type_name -> google.protobuf.Timestamp
-	84,  // 7: colossus.api.v1alpha1.Run.started_at:type_name -> google.protobuf.Timestamp
-	84,  // 8: colossus.api.v1alpha1.Run.finished_at:type_name -> google.protobuf.Timestamp
+	87,  // 5: colossus.api.v1alpha1.Run.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 6: colossus.api.v1alpha1.Run.updated_at:type_name -> google.protobuf.Timestamp
+	87,  // 7: colossus.api.v1alpha1.Run.started_at:type_name -> google.protobuf.Timestamp
+	87,  // 8: colossus.api.v1alpha1.Run.finished_at:type_name -> google.protobuf.Timestamp
 	19,  // 9: colossus.api.v1alpha1.Run.result:type_name -> colossus.api.v1alpha1.RunResult
 	20,  // 10: colossus.api.v1alpha1.Run.failure:type_name -> colossus.api.v1alpha1.RunFailure
 	21,  // 11: colossus.api.v1alpha1.Run.cancellation:type_name -> colossus.api.v1alpha1.RunCancellation
-	85,  // 12: colossus.api.v1alpha1.CreateRunRequest.input:type_name -> colossus.api.v1alpha1.ContentPart
+	88,  // 12: colossus.api.v1alpha1.CreateRunRequest.input:type_name -> colossus.api.v1alpha1.ContentPart
 	0,   // 13: colossus.api.v1alpha1.CreateRunRequest.mode:type_name -> colossus.api.v1alpha1.RunMode
 	25,  // 14: colossus.api.v1alpha1.CreateRunRequest.plan_action:type_name -> colossus.api.v1alpha1.PlanRunAction
 	24,  // 15: colossus.api.v1alpha1.CreateRunRequest.branch:type_name -> colossus.api.v1alpha1.RunBranch
@@ -6634,23 +6926,23 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	22,  // 23: colossus.api.v1alpha1.GetRunResponse.run:type_name -> colossus.api.v1alpha1.Run
 	51,  // 24: colossus.api.v1alpha1.GetRunResponse.pending_interactions:type_name -> colossus.api.v1alpha1.Interaction
 	5,   // 25: colossus.api.v1alpha1.ListRunsRequest.statuses:type_name -> colossus.api.v1alpha1.RunStatus
-	86,  // 26: colossus.api.v1alpha1.ListRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	89,  // 26: colossus.api.v1alpha1.ListRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
 	22,  // 27: colossus.api.v1alpha1.ListRunsResponse.runs:type_name -> colossus.api.v1alpha1.Run
-	87,  // 28: colossus.api.v1alpha1.ListRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	90,  // 28: colossus.api.v1alpha1.ListRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
 	7,   // 29: colossus.api.v1alpha1.SessionActivity.lane:type_name -> colossus.api.v1alpha1.SessionActivityLane
 	8,   // 30: colossus.api.v1alpha1.SessionActivity.kind:type_name -> colossus.api.v1alpha1.SessionActivityKind
 	9,   // 31: colossus.api.v1alpha1.SessionActivity.status:type_name -> colossus.api.v1alpha1.SessionActivityStatus
-	84,  // 32: colossus.api.v1alpha1.SessionActivity.started_at:type_name -> google.protobuf.Timestamp
-	84,  // 33: colossus.api.v1alpha1.SessionActivity.completed_at:type_name -> google.protobuf.Timestamp
+	87,  // 32: colossus.api.v1alpha1.SessionActivity.started_at:type_name -> google.protobuf.Timestamp
+	87,  // 33: colossus.api.v1alpha1.SessionActivity.completed_at:type_name -> google.protobuf.Timestamp
 	33,  // 34: colossus.api.v1alpha1.SessionActivity.input:type_name -> colossus.api.v1alpha1.SessionActivityContent
 	33,  // 35: colossus.api.v1alpha1.SessionActivity.result:type_name -> colossus.api.v1alpha1.SessionActivityContent
-	82,  // 36: colossus.api.v1alpha1.SessionActivity.attributes:type_name -> colossus.api.v1alpha1.SessionActivity.AttributesEntry
+	85,  // 36: colossus.api.v1alpha1.SessionActivity.attributes:type_name -> colossus.api.v1alpha1.SessionActivity.AttributesEntry
 	7,   // 37: colossus.api.v1alpha1.ListSessionActivityRequest.lanes:type_name -> colossus.api.v1alpha1.SessionActivityLane
 	8,   // 38: colossus.api.v1alpha1.ListSessionActivityRequest.kinds:type_name -> colossus.api.v1alpha1.SessionActivityKind
 	9,   // 39: colossus.api.v1alpha1.ListSessionActivityRequest.statuses:type_name -> colossus.api.v1alpha1.SessionActivityStatus
-	86,  // 40: colossus.api.v1alpha1.ListSessionActivityRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	89,  // 40: colossus.api.v1alpha1.ListSessionActivityRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
 	34,  // 41: colossus.api.v1alpha1.ListSessionActivityResponse.activities:type_name -> colossus.api.v1alpha1.SessionActivity
-	87,  // 42: colossus.api.v1alpha1.ListSessionActivityResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	90,  // 42: colossus.api.v1alpha1.ListSessionActivityResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
 	65,  // 43: colossus.api.v1alpha1.WatchRunResponse.update:type_name -> colossus.api.v1alpha1.RunUpdate
 	22,  // 44: colossus.api.v1alpha1.CancelRunResponse.run:type_name -> colossus.api.v1alpha1.Run
 	41,  // 45: colossus.api.v1alpha1.ArchiveThreadResponse.thread:type_name -> colossus.api.v1alpha1.ThreadLifecycle
@@ -6660,8 +6952,8 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	50,  // 49: colossus.api.v1alpha1.ApprovalInteraction.command_context:type_name -> colossus.api.v1alpha1.CommandApprovalContext
 	10,  // 50: colossus.api.v1alpha1.Interaction.kind:type_name -> colossus.api.v1alpha1.InteractionKind
 	11,  // 51: colossus.api.v1alpha1.Interaction.status:type_name -> colossus.api.v1alpha1.InteractionStatus
-	84,  // 52: colossus.api.v1alpha1.Interaction.created_at:type_name -> google.protobuf.Timestamp
-	84,  // 53: colossus.api.v1alpha1.Interaction.expires_at:type_name -> google.protobuf.Timestamp
+	87,  // 52: colossus.api.v1alpha1.Interaction.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 53: colossus.api.v1alpha1.Interaction.expires_at:type_name -> google.protobuf.Timestamp
 	47,  // 54: colossus.api.v1alpha1.Interaction.user_prompt:type_name -> colossus.api.v1alpha1.UserPromptInteraction
 	49,  // 55: colossus.api.v1alpha1.Interaction.approval:type_name -> colossus.api.v1alpha1.ApprovalInteraction
 	52,  // 56: colossus.api.v1alpha1.PromptAnswer.choice:type_name -> colossus.api.v1alpha1.PromptChoiceAnswer
@@ -6673,14 +6965,14 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	5,   // 62: colossus.api.v1alpha1.RunStateChanged.status:type_name -> colossus.api.v1alpha1.RunStatus
 	5,   // 63: colossus.api.v1alpha1.RunFailed.status:type_name -> colossus.api.v1alpha1.RunStatus
 	20,  // 64: colossus.api.v1alpha1.RunFailed.failure:type_name -> colossus.api.v1alpha1.RunFailure
-	84,  // 65: colossus.api.v1alpha1.RunUpdate.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 65: colossus.api.v1alpha1.RunUpdate.created_at:type_name -> google.protobuf.Timestamp
 	63,  // 66: colossus.api.v1alpha1.RunUpdate.state:type_name -> colossus.api.v1alpha1.RunStateChanged
 	57,  // 67: colossus.api.v1alpha1.RunUpdate.output_delta:type_name -> colossus.api.v1alpha1.VisibleOutputDelta
 	58,  // 68: colossus.api.v1alpha1.RunUpdate.reasoning_summary:type_name -> colossus.api.v1alpha1.ReasoningSummary
 	59,  // 69: colossus.api.v1alpha1.RunUpdate.tool_activity:type_name -> colossus.api.v1alpha1.ToolActivity
 	60,  // 70: colossus.api.v1alpha1.RunUpdate.usage:type_name -> colossus.api.v1alpha1.TokenUsage
 	51,  // 71: colossus.api.v1alpha1.RunUpdate.interaction:type_name -> colossus.api.v1alpha1.Interaction
-	88,  // 72: colossus.api.v1alpha1.RunUpdate.message:type_name -> colossus.api.v1alpha1.SessionMessage
+	91,  // 72: colossus.api.v1alpha1.RunUpdate.message:type_name -> colossus.api.v1alpha1.SessionMessage
 	62,  // 73: colossus.api.v1alpha1.RunUpdate.notice:type_name -> colossus.api.v1alpha1.RunNotice
 	19,  // 74: colossus.api.v1alpha1.RunUpdate.result:type_name -> colossus.api.v1alpha1.RunResult
 	64,  // 75: colossus.api.v1alpha1.RunUpdate.failure:type_name -> colossus.api.v1alpha1.RunFailed
@@ -6692,51 +6984,60 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	68,  // 81: colossus.api.v1alpha1.ReadProcessSessionResponse.snapshot:type_name -> colossus.api.v1alpha1.ProcessSessionSnapshot
 	68,  // 82: colossus.api.v1alpha1.StopProcessSessionResponse.snapshot:type_name -> colossus.api.v1alpha1.ProcessSessionSnapshot
 	5,   // 83: colossus.api.v1alpha1.ListVisibleRunsRequest.statuses:type_name -> colossus.api.v1alpha1.RunStatus
-	86,  // 84: colossus.api.v1alpha1.ListVisibleRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	89,  // 84: colossus.api.v1alpha1.ListVisibleRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
 	22,  // 85: colossus.api.v1alpha1.VisibleRun.run:type_name -> colossus.api.v1alpha1.Run
 	78,  // 86: colossus.api.v1alpha1.ListVisibleRunsResponse.runs:type_name -> colossus.api.v1alpha1.VisibleRun
-	87,  // 87: colossus.api.v1alpha1.ListVisibleRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
-	15,  // 88: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:input_type -> colossus.api.v1alpha1.PredictNextPromptRequest
-	17,  // 89: colossus.api.v1alpha1.AgentRunService.HumanTerminal:input_type -> colossus.api.v1alpha1.HumanTerminalRequest
-	69,  // 90: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:input_type -> colossus.api.v1alpha1.ListProcessSessionsRequest
-	71,  // 91: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:input_type -> colossus.api.v1alpha1.ReadProcessSessionRequest
-	73,  // 92: colossus.api.v1alpha1.AgentRunService.StopProcessSession:input_type -> colossus.api.v1alpha1.StopProcessSessionRequest
-	23,  // 93: colossus.api.v1alpha1.AgentRunService.CreateRun:input_type -> colossus.api.v1alpha1.CreateRunRequest
-	29,  // 94: colossus.api.v1alpha1.AgentRunService.GetRun:input_type -> colossus.api.v1alpha1.GetRunRequest
-	31,  // 95: colossus.api.v1alpha1.AgentRunService.ListRuns:input_type -> colossus.api.v1alpha1.ListRunsRequest
-	35,  // 96: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:input_type -> colossus.api.v1alpha1.ListSessionActivityRequest
-	89,  // 97: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:input_type -> colossus.api.v1alpha1.ReadSessionTranscriptRequest
-	37,  // 98: colossus.api.v1alpha1.AgentRunService.WatchRun:input_type -> colossus.api.v1alpha1.WatchRunRequest
-	39,  // 99: colossus.api.v1alpha1.AgentRunService.CancelRun:input_type -> colossus.api.v1alpha1.CancelRunRequest
-	42,  // 100: colossus.api.v1alpha1.AgentRunService.ArchiveThread:input_type -> colossus.api.v1alpha1.ArchiveThreadRequest
-	44,  // 101: colossus.api.v1alpha1.AgentRunService.RestoreThread:input_type -> colossus.api.v1alpha1.RestoreThreadRequest
-	55,  // 102: colossus.api.v1alpha1.AgentRunService.RespondInteraction:input_type -> colossus.api.v1alpha1.RespondInteractionRequest
-	75,  // 103: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:input_type -> colossus.api.v1alpha1.SetWorkspaceSharingRequest
-	77,  // 104: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:input_type -> colossus.api.v1alpha1.ListVisibleRunsRequest
-	80,  // 105: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:input_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
-	16,  // 106: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:output_type -> colossus.api.v1alpha1.PredictNextPromptResponse
-	18,  // 107: colossus.api.v1alpha1.AgentRunService.HumanTerminal:output_type -> colossus.api.v1alpha1.HumanTerminalResponse
-	70,  // 108: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:output_type -> colossus.api.v1alpha1.ListProcessSessionsResponse
-	72,  // 109: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:output_type -> colossus.api.v1alpha1.ReadProcessSessionResponse
-	74,  // 110: colossus.api.v1alpha1.AgentRunService.StopProcessSession:output_type -> colossus.api.v1alpha1.StopProcessSessionResponse
-	28,  // 111: colossus.api.v1alpha1.AgentRunService.CreateRun:output_type -> colossus.api.v1alpha1.CreateRunResponse
-	30,  // 112: colossus.api.v1alpha1.AgentRunService.GetRun:output_type -> colossus.api.v1alpha1.GetRunResponse
-	32,  // 113: colossus.api.v1alpha1.AgentRunService.ListRuns:output_type -> colossus.api.v1alpha1.ListRunsResponse
-	36,  // 114: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:output_type -> colossus.api.v1alpha1.ListSessionActivityResponse
-	90,  // 115: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:output_type -> colossus.api.v1alpha1.ReadSessionTranscriptResponse
-	38,  // 116: colossus.api.v1alpha1.AgentRunService.WatchRun:output_type -> colossus.api.v1alpha1.WatchRunResponse
-	40,  // 117: colossus.api.v1alpha1.AgentRunService.CancelRun:output_type -> colossus.api.v1alpha1.CancelRunResponse
-	43,  // 118: colossus.api.v1alpha1.AgentRunService.ArchiveThread:output_type -> colossus.api.v1alpha1.ArchiveThreadResponse
-	45,  // 119: colossus.api.v1alpha1.AgentRunService.RestoreThread:output_type -> colossus.api.v1alpha1.RestoreThreadResponse
-	56,  // 120: colossus.api.v1alpha1.AgentRunService.RespondInteraction:output_type -> colossus.api.v1alpha1.RespondInteractionResponse
-	76,  // 121: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:output_type -> colossus.api.v1alpha1.SetWorkspaceSharingResponse
-	79,  // 122: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:output_type -> colossus.api.v1alpha1.ListVisibleRunsResponse
-	81,  // 123: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:output_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
-	106, // [106:124] is the sub-list for method output_type
-	88,  // [88:106] is the sub-list for method input_type
-	88,  // [88:88] is the sub-list for extension type_name
-	88,  // [88:88] is the sub-list for extension extendee
-	0,   // [0:88] is the sub-list for field type_name
+	90,  // 87: colossus.api.v1alpha1.ListVisibleRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	0,   // 88: colossus.api.v1alpha1.ThreadSummary.mode:type_name -> colossus.api.v1alpha1.RunMode
+	5,   // 89: colossus.api.v1alpha1.ThreadSummary.status:type_name -> colossus.api.v1alpha1.RunStatus
+	87,  // 90: colossus.api.v1alpha1.ThreadSummary.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 91: colossus.api.v1alpha1.ThreadSummary.updated_at:type_name -> google.protobuf.Timestamp
+	89,  // 92: colossus.api.v1alpha1.ListThreadsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	82,  // 93: colossus.api.v1alpha1.ListThreadsResponse.threads:type_name -> colossus.api.v1alpha1.ThreadSummary
+	90,  // 94: colossus.api.v1alpha1.ListThreadsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	15,  // 95: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:input_type -> colossus.api.v1alpha1.PredictNextPromptRequest
+	17,  // 96: colossus.api.v1alpha1.AgentRunService.HumanTerminal:input_type -> colossus.api.v1alpha1.HumanTerminalRequest
+	69,  // 97: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:input_type -> colossus.api.v1alpha1.ListProcessSessionsRequest
+	71,  // 98: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:input_type -> colossus.api.v1alpha1.ReadProcessSessionRequest
+	73,  // 99: colossus.api.v1alpha1.AgentRunService.StopProcessSession:input_type -> colossus.api.v1alpha1.StopProcessSessionRequest
+	23,  // 100: colossus.api.v1alpha1.AgentRunService.CreateRun:input_type -> colossus.api.v1alpha1.CreateRunRequest
+	29,  // 101: colossus.api.v1alpha1.AgentRunService.GetRun:input_type -> colossus.api.v1alpha1.GetRunRequest
+	31,  // 102: colossus.api.v1alpha1.AgentRunService.ListRuns:input_type -> colossus.api.v1alpha1.ListRunsRequest
+	83,  // 103: colossus.api.v1alpha1.AgentRunService.ListThreads:input_type -> colossus.api.v1alpha1.ListThreadsRequest
+	35,  // 104: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:input_type -> colossus.api.v1alpha1.ListSessionActivityRequest
+	92,  // 105: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:input_type -> colossus.api.v1alpha1.ReadSessionTranscriptRequest
+	37,  // 106: colossus.api.v1alpha1.AgentRunService.WatchRun:input_type -> colossus.api.v1alpha1.WatchRunRequest
+	39,  // 107: colossus.api.v1alpha1.AgentRunService.CancelRun:input_type -> colossus.api.v1alpha1.CancelRunRequest
+	42,  // 108: colossus.api.v1alpha1.AgentRunService.ArchiveThread:input_type -> colossus.api.v1alpha1.ArchiveThreadRequest
+	44,  // 109: colossus.api.v1alpha1.AgentRunService.RestoreThread:input_type -> colossus.api.v1alpha1.RestoreThreadRequest
+	55,  // 110: colossus.api.v1alpha1.AgentRunService.RespondInteraction:input_type -> colossus.api.v1alpha1.RespondInteractionRequest
+	75,  // 111: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:input_type -> colossus.api.v1alpha1.SetWorkspaceSharingRequest
+	77,  // 112: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:input_type -> colossus.api.v1alpha1.ListVisibleRunsRequest
+	80,  // 113: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:input_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
+	16,  // 114: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:output_type -> colossus.api.v1alpha1.PredictNextPromptResponse
+	18,  // 115: colossus.api.v1alpha1.AgentRunService.HumanTerminal:output_type -> colossus.api.v1alpha1.HumanTerminalResponse
+	70,  // 116: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:output_type -> colossus.api.v1alpha1.ListProcessSessionsResponse
+	72,  // 117: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:output_type -> colossus.api.v1alpha1.ReadProcessSessionResponse
+	74,  // 118: colossus.api.v1alpha1.AgentRunService.StopProcessSession:output_type -> colossus.api.v1alpha1.StopProcessSessionResponse
+	28,  // 119: colossus.api.v1alpha1.AgentRunService.CreateRun:output_type -> colossus.api.v1alpha1.CreateRunResponse
+	30,  // 120: colossus.api.v1alpha1.AgentRunService.GetRun:output_type -> colossus.api.v1alpha1.GetRunResponse
+	32,  // 121: colossus.api.v1alpha1.AgentRunService.ListRuns:output_type -> colossus.api.v1alpha1.ListRunsResponse
+	84,  // 122: colossus.api.v1alpha1.AgentRunService.ListThreads:output_type -> colossus.api.v1alpha1.ListThreadsResponse
+	36,  // 123: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:output_type -> colossus.api.v1alpha1.ListSessionActivityResponse
+	93,  // 124: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:output_type -> colossus.api.v1alpha1.ReadSessionTranscriptResponse
+	38,  // 125: colossus.api.v1alpha1.AgentRunService.WatchRun:output_type -> colossus.api.v1alpha1.WatchRunResponse
+	40,  // 126: colossus.api.v1alpha1.AgentRunService.CancelRun:output_type -> colossus.api.v1alpha1.CancelRunResponse
+	43,  // 127: colossus.api.v1alpha1.AgentRunService.ArchiveThread:output_type -> colossus.api.v1alpha1.ArchiveThreadResponse
+	45,  // 128: colossus.api.v1alpha1.AgentRunService.RestoreThread:output_type -> colossus.api.v1alpha1.RestoreThreadResponse
+	56,  // 129: colossus.api.v1alpha1.AgentRunService.RespondInteraction:output_type -> colossus.api.v1alpha1.RespondInteractionResponse
+	76,  // 130: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:output_type -> colossus.api.v1alpha1.SetWorkspaceSharingResponse
+	79,  // 131: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:output_type -> colossus.api.v1alpha1.ListVisibleRunsResponse
+	81,  // 132: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:output_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
+	114, // [114:133] is the sub-list for method output_type
+	95,  // [95:114] is the sub-list for method input_type
+	95,  // [95:95] is the sub-list for extension type_name
+	95,  // [95:95] is the sub-list for extension extendee
+	0,   // [0:95] is the sub-list for field type_name
 }
 
 func init() { file_colossus_api_v1alpha1_agent_run_proto_init() }
@@ -6801,7 +7102,7 @@ func file_colossus_api_v1alpha1_agent_run_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_colossus_api_v1alpha1_agent_run_proto_rawDesc), len(file_colossus_api_v1alpha1_agent_run_proto_rawDesc)),
 			NumEnums:      15,
-			NumMessages:   68,
+			NumMessages:   71,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
