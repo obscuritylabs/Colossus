@@ -37,14 +37,14 @@ fn exercise_interrupt(worker_host: bool) {
     let (_worker, mut terminal) = start_tui(&binary, &workspace, &home, worker_host);
     terminal.resize(40, 140);
 
-    submit(&terminal, "STALL_PROVIDER");
+    submit_prompt(&terminal, "STALL_PROVIDER");
     let (mut generation, request) = accept_request(&listener);
     assert!(request["messages"].to_string().contains("STALL_PROVIDER"));
     let _remaining = start_stream(&mut generation, "PARTIAL_GENERATION", "UNREAD_FINISH");
     terminal.wait("PARTIAL_GENERATION");
     interrupt(&terminal, &mut generation);
 
-    submit(&terminal, "STALL_TOOL");
+    submit_prompt(&terminal, "STALL_TOOL");
     let (mut generation, request) = accept_request(&listener);
     assert!(request["tools"].to_string().contains("web_fetch"));
     let arguments = json!({"url": format!("{origin}/stall-tool")}).to_string();
@@ -84,7 +84,7 @@ fn exercise_interrupt(worker_host: bool) {
     drop(headers);
     interrupt(&terminal, &mut tool);
 
-    submit(&terminal, "CONTINUE_IN_PLACE");
+    submit_prompt(&terminal, "CONTINUE_IN_PLACE");
     complete(&listener, "CONTINUE_IN_PLACE", "CONTINUED_IN_PLACE");
     terminal.wait_until("same conversation settles", |screen| {
         screen.contains("CONTINUED_IN_PLACE") && screen.contains("Enter sends")
@@ -96,13 +96,34 @@ fn exercise_interrupt(worker_host: bool) {
     let mut reopened = open_terminal(&binary, &workspace, &home, worker_host, true);
     reopened.resize(40, 140);
     reopened.wait("CONTINUED_IN_PLACE");
-    submit(&reopened, "CONTINUE_AFTER_REOPEN");
+    submit_prompt(&reopened, "CONTINUE_AFTER_REOPEN");
     complete(&listener, "CONTINUE_AFTER_REOPEN", "CONTINUED_AFTER_REOPEN");
     reopened.wait_until("reopened conversation settles", |screen| {
         screen.contains("CONTINUED_AFTER_REOPEN") && screen.contains("Enter sends")
     });
     reopened.send(&[3]);
     assert!(reopened.wait_for_exit().success());
+    println!(
+        "Windows Ctrl+C verified with {}",
+        if worker_host {
+            "the worker"
+        } else {
+            "the embedded runtime"
+        }
+    );
+}
+
+fn submit_prompt(terminal: &Terminal, prompt: &str) {
+    assert!(prompt.is_ascii());
+    // Windows projects native input as individual console key records. Observe
+    // each key before sending another so this fixture tests interruption even
+    // when ConPTY is busy producing startup or resize output.
+    for (offset, byte) in prompt.bytes().enumerate() {
+        terminal.send(&[byte]);
+        let prefix = &prompt[..=offset];
+        terminal.wait_for_composer(prefix, |draft| draft == prefix);
+    }
+    terminal.send(b"\r");
 }
 
 fn interrupt(terminal: &Terminal, connection: &mut TcpStream) {
