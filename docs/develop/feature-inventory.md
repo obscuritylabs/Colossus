@@ -52,6 +52,12 @@ registry publication remains a hosted release operation.
 
 ## Interface coverage
 
+Desktop owns the device-local [LimeWire dark palette](../desktop/settings.md#global-and-workspace).
+The shared UI owns its color tokens and preview. Desktop's
+[appearance tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/appearance-palettes.spec.ts)
+cover selection and persistence. Web and VS Code retain their own preset choices,
+the TUI has its own theme catalog, and CLI and API/SDK commands use no Desktop palette setting.
+
 CLI and TUI users can select redb or SQLite in their runtime configuration and attach
 to the same authenticated worker. The journal is a host-level choice for public
 API/SDK clients, including Desktop and VS Code clients connecting to that worker.

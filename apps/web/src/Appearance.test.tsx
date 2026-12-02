@@ -116,3 +116,30 @@ it("restores Black without overwriting saved custom colors", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it.each([{}, { darkPalette: "limewire" }])(
+  "uses the Web default for a missing or Desktop-only dark palette (%j)",
+  async (preference) => {
+    const key = "colossus.web.appearance.v1";
+    localStorage.setItem(
+      key,
+      JSON.stringify({ colorTheme: "dark", ...preference }),
+    );
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    function Preferences() {
+      const { appearance, setAppearance } = useAppearance();
+      return (
+        <AppearanceSettings appearance={appearance} onChange={setAppearance} />
+      );
+    }
+    try {
+      await act(() => root.render(<Preferences />));
+      expect(document.documentElement.dataset.palette).toBe("colossus");
+      expect(container.textContent).toContain("Colossus blue");
+    } finally {
+      await act(() => root.unmount());
+      localStorage.removeItem(key);
+    }
+  },
+);

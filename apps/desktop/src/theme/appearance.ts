@@ -1,21 +1,24 @@
-import { DARK_PALETTE_OPTIONS } from "@colossus/ui/lib/palette";
 import {
+  DARK_PALETTE_OPTIONS as sharedDarkPalettes,
   DEFAULT_THEME_PALETTES,
   PALETTE_CSS_VARIABLES,
   isDefaultPalette,
   paletteCssVariables,
   parseThemePalettes,
 } from "./palette";
-import type { ThemePalettes } from "./palette";
+import type { DarkPalettePreference, ThemePalettes } from "./palette";
 
 export const COLOR_THEME_OPTIONS = ["system", "dark", "light"] as const;
 export const TEXT_SIZE_OPTIONS = ["compact", "comfortable", "large"] as const;
-export { DARK_PALETTE_OPTIONS } from "@colossus/ui/lib/palette";
+export const DARK_PALETTE_OPTIONS: readonly DarkPalettePreference[] = [
+  ...sharedDarkPalettes,
+  "limewire",
+];
 
 export type ColorThemePreference = (typeof COLOR_THEME_OPTIONS)[number];
 export type ResolvedColorTheme = Exclude<ColorThemePreference, "system">;
 export type TextSizePreference = (typeof TEXT_SIZE_OPTIONS)[number];
-export type DarkPalettePreference = (typeof DARK_PALETTE_OPTIONS)[number];
+export type { DarkPalettePreference } from "./palette";
 
 export interface AppearancePreference {
   colorTheme: ColorThemePreference;

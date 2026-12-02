@@ -200,7 +200,8 @@ const DESKTOP_PAGES = [
     id: "appearance",
     label: "Appearance",
     description: "Choose how Colossus looks on this device.",
-    keywords: "color theme light dark system text size security warnings",
+    keywords:
+      "color theme palette LimeWire light dark system text size security warnings",
   },
   {
     id: "connections",
