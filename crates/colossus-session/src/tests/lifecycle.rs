@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn archive_restore_survives_restart_without_changing_conversation() {
+fn archive_restore_preserves_an_unsettled_tool_turn_and_its_conversation() {
     let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::rejecting_global_reads());
     let repository = EventSourcedSessionRepository::new(Arc::clone(&journal));
     repository
@@ -14,6 +14,14 @@ fn archive_restore_survives_restart_without_changing_conversation() {
             message(ModelMessageRole::User, "preserved"),
             actor(),
         )
+        .unwrap();
+    let pending = PendingSessionToolTurn {
+        run_id: "run-one".into(),
+        turn: 1,
+        call_ids: vec!["call".into()],
+    };
+    repository
+        .begin_tool_turn("history", pending.clone(), actor())
         .unwrap();
     let original = repository.get_session("history").unwrap().unwrap();
     let messages = repository.list_messages("history").unwrap();
@@ -47,6 +55,10 @@ fn archive_restore_survives_restart_without_changing_conversation() {
         vec![original.clone()]
     );
     assert_eq!(reopened.list_messages("history").unwrap(), messages);
+    assert_eq!(
+        reopened.pending_tool_turn("history").unwrap(),
+        Some(pending.clone())
+    );
     let restored = reopened
         .set_session_archived("history", false, 1, actor())
         .unwrap();
@@ -55,6 +67,10 @@ fn archive_restore_survives_restart_without_changing_conversation() {
     assert!(reopened.list_archived_sessions(100).unwrap().is_empty());
     assert_eq!(reopened.list_sessions(100).unwrap(), vec![original]);
     assert_eq!(reopened.list_messages("history").unwrap(), messages);
+    assert_eq!(
+        reopened.pending_tool_turn("history").unwrap(),
+        Some(pending)
+    );
     assert_eq!(
         journal
             .read_stream("session-lifecycle:history")
@@ -97,51 +113,31 @@ fn archive_filter_precedes_recent_session_limit_and_cas_rejects_stale_state() {
 }
 
 #[test]
-fn unsettled_tool_turn_and_malformed_lifecycle_fail_closed() {
+fn malformed_lifecycle_fails_closed() {
     let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
     let repository = EventSourcedSessionRepository::new(Arc::clone(&journal));
-    repository.create_session("pending", None, actor()).unwrap();
-    repository
-        .begin_tool_turn(
-            "pending",
-            PendingSessionToolTurn {
-                run_id: "unfinished".into(),
-                turn: 1,
-                call_ids: vec!["call".into()],
-            },
-            actor(),
-        )
-        .unwrap();
-    assert!(
-        repository
-            .set_session_archived("pending", true, 0, actor())
-            .is_err()
-    );
-    assert_eq!(
-        repository
-            .session_lifecycle("pending")
-            .unwrap()
-            .unwrap()
-            .revision,
-        0
-    );
+    repository.create_session("history", None, actor()).unwrap();
     journal
         .append(NewEvent {
             event_version: 1,
-            stream_id: "session-lifecycle:pending".into(),
+            stream_id: "session-lifecycle:history".into(),
             expected_stream_version: 0,
             classification: EventClassification::Domain,
             event_type: ARCHIVED_EVENT.into(),
             actor: actor(),
             context: ExecutionContext {
-                session_id: Some("pending".into()),
+                session_id: Some("history".into()),
                 ..Default::default()
             },
             payload: json!({"session_id": "another-session", "archived": true, "revision": 1}),
         })
         .unwrap();
     assert!(matches!(
-        repository.session_lifecycle("pending"),
+        repository.session_lifecycle("history"),
+        Err(StoreError::Verification(_))
+    ));
+    assert!(matches!(
+        repository.set_session_archived("history", true, 1, actor()),
         Err(StoreError::Verification(_))
     ));
     assert!(repository.list_sessions(100).is_err());
