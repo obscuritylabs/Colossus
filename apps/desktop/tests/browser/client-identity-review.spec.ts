@@ -3,7 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 const firstFingerprint = "a1".repeat(32);
 const secondFingerprint = "b2".repeat(32);
-const palettes = ["light", "colossus", "neutral", "black", "hacker"] as const;
+const palettes = [
+  "light",
+  "colossus",
+  "neutral",
+  "black",
+  "hacker",
+  "limewire",
+] as const;
 
 async function installNativeReview(
   page: Page,

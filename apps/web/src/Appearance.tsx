@@ -64,11 +64,9 @@ function readAppearance(): Appearance {
       colorTheme: ["system", "dark", "light"].includes(value.colorTheme ?? "")
         ? value.colorTheme!
         : defaults.colorTheme,
-      darkPalette: DARK_PALETTE_OPTIONS.includes(
-        value.darkPalette ?? defaults.darkPalette,
-      )
-        ? value.darkPalette!
-        : defaults.darkPalette,
+      darkPalette:
+        DARK_PALETTE_OPTIONS.find((preset) => preset === value.darkPalette) ??
+        defaults.darkPalette,
       textSize: ["compact", "comfortable", "large"].includes(
         value.textSize ?? "",
       )
