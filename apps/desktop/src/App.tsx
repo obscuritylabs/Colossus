@@ -2162,13 +2162,25 @@ export default function App() {
       .catch(() => {
         // initialize_desktop returns the same native channel when setup succeeds.
       });
-    void initializeDesktop()
-      .then(async (status) => {
-        if (!cancelled) {
-          await acceptDesktopStatus(status, true);
-          if (!cancelled) setStartup("ready");
+    const initialize = async () => {
+      const { initial, completed } = initializeDesktop();
+      const status = await initial;
+      if (cancelled) return;
+      await acceptDesktopStatus(status, true);
+      if (cancelled) return;
+      setStartup("ready");
+      if (
+        status.selectedTargetId !== null &&
+        status.selectedTargetId === status.selectedSpaceId &&
+        status.connection.state !== "connected"
+      ) {
+        const result = await completed;
+        if (!cancelled && result !== status) {
+          await acceptDesktopStatus(result, false);
         }
-      })
+      }
+    };
+    void initialize()
       .catch((error: unknown) => {
         if (!cancelled) {
           const failure = commandError(error);

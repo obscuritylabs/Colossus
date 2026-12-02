@@ -195,54 +195,38 @@ fn insert_latest_thread_result(
     }
 }
 
-pub(crate) fn attention_counts(
-    settings: &DesktopSettings,
-) -> Result<BTreeMap<String, u32>, CommandErrorDto> {
-    let database = open_database()?;
-    let read = database.begin_read().map_err(|_| index_error())?;
-    let table = read
-        .open_table(THREAD_SUMMARIES)
-        .map_err(|_| index_error())?;
-    let mut counts = BTreeMap::<String, u32>::new();
-    for entry in table.iter().map_err(|_| index_error())? {
-        let (_, value) = entry.map_err(|_| index_error())?;
-        let Ok(record) = serde_json::from_slice::<ThreadSummaryRecord>(value.value()) else {
-            continue;
-        };
-        if valid_record(&record)
-            && settings
-                .space(&record.space_id)
-                .is_some_and(|space| !space.archived)
-            && !record.archived
-            && attention_status(&record.status)
-        {
-            let count = counts.entry(record.space_id).or_default();
-            *count = count.saturating_add(1);
-        }
-    }
-    Ok(counts)
+#[derive(Default)]
+pub(crate) struct WorkspaceActivity {
+    pub(crate) attention_count: u32,
+    pub(crate) last_activity_at: String,
 }
 
-pub(crate) fn last_activity(
+pub(crate) fn workspace_activity(
     settings: &DesktopSettings,
-) -> Result<BTreeMap<String, String>, CommandErrorDto> {
+) -> Result<BTreeMap<String, WorkspaceActivity>, CommandErrorDto> {
     let database = open_database()?;
     let read = database.begin_read().map_err(|_| index_error())?;
     let table = read
         .open_table(THREAD_SUMMARIES)
         .map_err(|_| index_error())?;
-    let mut activity = BTreeMap::<String, String>::new();
+    let mut activity = BTreeMap::<String, WorkspaceActivity>::new();
     for entry in table.iter().map_err(|_| index_error())? {
         let (_, value) = entry.map_err(|_| index_error())?;
         let Ok(record) = serde_json::from_slice::<ThreadSummaryRecord>(value.value()) else {
             continue;
         };
-        if !valid_record(&record) || settings.space(&record.space_id).is_none() {
+        let Some(space) = settings.space(&record.space_id) else {
+            continue;
+        };
+        if !valid_record(&record) {
             continue;
         }
-        let latest = activity.entry(record.space_id).or_default();
-        if record.updated_at > *latest {
-            *latest = record.updated_at;
+        let summary = activity.entry(record.space_id).or_default();
+        if !space.archived && !record.archived && attention_status(&record.status) {
+            summary.attention_count = summary.attention_count.saturating_add(1);
+        }
+        if record.updated_at > summary.last_activity_at {
+            summary.last_activity_at = record.updated_at;
         }
     }
     Ok(activity)

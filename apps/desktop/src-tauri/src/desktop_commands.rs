@@ -82,9 +82,12 @@ pub(crate) fn desktop_release_channel() -> DesktopReleaseChannelDto {
 
 #[tauri::command]
 pub(crate) async fn initialize_desktop(
-    app: AppHandle,
+    caller: tauri::Webview,
     state: State<'_, AppState>,
+    on_starting: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<DesktopStatusDto, CommandErrorDto> {
+    let app = caller.app_handle().clone();
+    let on_starting = on_starting.map(|id| id.channel_on(caller));
     let _guard = connect_guard(&state)?;
     let store = settings_store()?;
     let had_settings = store.has_persisted_settings();
@@ -126,15 +129,13 @@ pub(crate) async fn initialize_desktop(
     }
     state.select_target(selected.clone()).await;
 
-    if should_start_managed_on_initialize(
+    let start_managed = should_start_managed_on_initialize(
         has_managed_configuration(&settings),
         match settings.selected_space_id.as_deref() {
             Some(space_id) => state.connected(space_id).await,
             None => false,
         },
-    ) {
-        spawn_managed_start_on_initialize(app.clone());
-    }
+    );
     if let Some(target) = selected
         .as_deref()
         .and_then(|target_id| external_target(&settings, target_id))
@@ -142,9 +143,36 @@ pub(crate) async fn initialize_desktop(
     {
         let _ = connect_external(&state, target).await;
     }
-    let status = desktop_status_from(&state, &settings).await?;
+    let metadata = DesktopStatusMetadata::read(&settings);
+    let status = desktop_status_with_metadata(&state, &settings, &metadata).await?;
     emit_space_events(&app, &status);
-    spawn_external_health_probes(&app, settings.external_targets).await;
+    spawn_external_health_probes(&app, settings.external_targets.clone()).await;
+    if !start_managed {
+        return Ok(status);
+    }
+
+    // Present the saved workspace while the sidecar starts under this command's connection guard.
+    if let Some(channel) = on_starting {
+        let _ = channel.send(status);
+    }
+    let started = managed_runtime::start(&state, &store, &settings, false).await;
+    if let Err(error) = started
+        && let Some(space_id) = settings.selected_space_id.as_deref()
+        && state.managed_health_for(space_id).await.state != ManagedRuntimeStateDto::Failed
+    {
+        state
+            .set_managed_health_for(
+                space_id,
+                ManagedHealth {
+                    state: ManagedRuntimeStateDto::Failed,
+                    message: error.message,
+                    failure_code: None,
+                },
+            )
+            .await;
+    }
+    let status = desktop_status_with_metadata(&state, &settings, &metadata).await?;
+    emit_space_events(&app, &status);
     Ok(status)
 }
 
@@ -879,7 +907,8 @@ pub(crate) async fn list_spaces(
     state: State<'_, AppState>,
 ) -> Result<Vec<SpaceSummaryDto>, CommandErrorDto> {
     let settings = settings_store()?.load()?;
-    Ok(space_summaries(&state, &settings).await)
+    let activity = space_search::workspace_activity(&settings).unwrap_or_default();
+    Ok(space_summaries(&state, &settings, &activity).await)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -2659,15 +2688,19 @@ async fn set_unstarted_health(state: &AppState, settings: &DesktopSettings) {
     state.set_managed_health_for(space_id, health).await;
 }
 
-async fn space_summaries(state: &AppState, settings: &DesktopSettings) -> Vec<SpaceSummaryDto> {
+async fn space_summaries(
+    state: &AppState,
+    settings: &DesktopSettings,
+    activity: &BTreeMap<String, space_search::WorkspaceActivity>,
+) -> Vec<SpaceSummaryDto> {
     let selected = settings.selected_space_id.as_deref();
-    let attention = space_search::attention_counts(settings).unwrap_or_default();
-    let last_activity = space_search::last_activity(settings).unwrap_or_default();
     let mut summaries = Vec::with_capacity(settings.spaces.len());
     for profile in &settings.spaces {
         let mut summary = SpaceSummaryDto::sleeping(profile, selected == Some(&profile.id));
-        summary.attention_count = attention.get(&profile.id).copied().unwrap_or(0);
-        summary.last_activity_at = last_activity.get(&profile.id).cloned();
+        if let Some(activity) = activity.get(&profile.id) {
+            summary.attention_count = activity.attention_count;
+            summary.last_activity_at = Some(activity.last_activity_at.clone());
+        }
         if selected == Some(profile.id.as_str()) {
             summary.provider_configured = settings.managed_configured();
         }
@@ -2678,6 +2711,15 @@ async fn space_summaries(state: &AppState, settings: &DesktopSettings) -> Vec<Sp
             summary.message = health.message;
         } else if !profile.archived && !summary.provider_configured {
             summary.state = "needs_provider".into();
+        } else if !profile.archived && summary.selected {
+            let health = state.managed_health_for(&profile.id).await;
+            if matches!(
+                health.state,
+                ManagedRuntimeStateDto::Starting | ManagedRuntimeStateDto::Failed
+            ) {
+                summary.state = managed_state_name(health.state).into();
+                summary.message = health.message;
+            }
         }
         summaries.push(summary);
     }
@@ -2754,11 +2796,18 @@ async fn selected_managed_health(
             message: "Configure a provider to start this Workspace.".into(),
             failure_code: None,
         },
-        Some(_) => ManagedHealth {
-            state: ManagedRuntimeStateDto::Starting,
-            message: "This Workspace starts when selected.".into(),
-            failure_code: None,
-        },
+        Some(space_id) => {
+            let health = state.managed_health_for(space_id).await;
+            if health.state == ManagedRuntimeStateDto::Failed {
+                health
+            } else {
+                ManagedHealth {
+                    state: ManagedRuntimeStateDto::Starting,
+                    message: "This Workspace starts when selected.".into(),
+                    failure_code: None,
+                }
+            }
+        }
         None => ManagedHealth::default(),
     };
     let health_was_ready = managed_health.state == ManagedRuntimeStateDto::Ready;
@@ -2811,9 +2860,32 @@ fn desktop_connection_status(
     }
 }
 
+struct DesktopStatusMetadata {
+    activity: BTreeMap<String, space_search::WorkspaceActivity>,
+    codex_auth: crate::codex_auth::CodexAuthStatusDto,
+}
+
+impl DesktopStatusMetadata {
+    fn read(settings: &DesktopSettings) -> Self {
+        Self {
+            activity: space_search::workspace_activity(settings).unwrap_or_default(),
+            codex_auth: crate::codex_auth::current_status(),
+        }
+    }
+}
+
 async fn desktop_status_from(
     state: &AppState,
     settings: &DesktopSettings,
+) -> Result<DesktopStatusDto, CommandErrorDto> {
+    let metadata = DesktopStatusMetadata::read(settings);
+    desktop_status_with_metadata(state, settings, &metadata).await
+}
+
+async fn desktop_status_with_metadata(
+    state: &AppState,
+    settings: &DesktopSettings,
+    metadata: &DesktopStatusMetadata,
 ) -> Result<DesktopStatusDto, CommandErrorDto> {
     let selected = state.selected_target_id().await;
     state
@@ -2825,7 +2897,7 @@ async fn desktop_status_from(
     let workspace = settings.workspace.as_ref().map(WorkspaceSummaryDto::from);
     let managed_state = managed_health.state;
     let managed_ready = managed_connected && managed_state == ManagedRuntimeStateDto::Ready;
-    let spaces = space_summaries(state, settings).await;
+    let spaces = space_summaries(state, settings, &metadata.activity).await;
     let mut targets = spaces
         .iter()
         .filter(|space| !space.archived)
@@ -2897,7 +2969,7 @@ async fn desktop_status_from(
         managed_state,
         workspace,
         provider: ProviderSummaryDto::from_settings(settings),
-        codex_auth: crate::codex_auth::current_status(),
+        codex_auth: metadata.codex_auth.clone(),
         managed_model_configuration: ManagedModelConfigurationDto::from_settings(settings),
         access_profile: settings.access_profile,
         execution_boundary: settings.execution_boundary,
@@ -3084,34 +3156,6 @@ const fn should_start_managed_on_initialize(managed_configured: bool, connected:
 fn managed_workspace_is_selected(settings: &DesktopSettings) -> bool {
     settings.selected_target_id == settings.selected_space_id
         && settings.selected_space_id.is_some()
-}
-
-fn spawn_managed_start_on_initialize(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let state = app.state::<AppState>();
-        let Ok(_guard) = connect_guard(&state) else {
-            return;
-        };
-        let Ok(store) = settings_store() else {
-            return;
-        };
-        let Ok(settings) = store.load() else {
-            return;
-        };
-        if should_start_managed_on_initialize(
-            has_managed_configuration(&settings),
-            match settings.selected_space_id.as_deref() {
-                Some(space_id) => state.connected(space_id).await,
-                None => false,
-            },
-        ) && managed_runtime::start(&state, &store, &settings, false)
-            .await
-            .is_ok()
-            && let Some(space_id) = settings.selected_space_id.as_deref()
-        {
-            state.activate_managed_terminal_for(space_id).await;
-        }
-    });
 }
 
 #[cfg(test)]
@@ -3428,6 +3472,49 @@ mod tests {
             has_managed_configuration(&settings),
             true
         ));
+    }
+
+    #[tokio::test]
+    async fn failed_managed_start_is_visible_without_a_connected_target() {
+        let workspace = tempfile::tempdir().expect("temporary workspace");
+        let mut settings = settings_with_provider(&Uuid::now_v7().to_string());
+        let space_id = settings
+            .add_space(WorkspaceSetting {
+                id: Uuid::now_v7().to_string(),
+                path: workspace.path().to_path_buf(),
+                identity: Some(test_workspace_identity()),
+                display_name: "selected-workspace".into(),
+                display_path: "/tmp/selected-workspace".into(),
+            })
+            .expect("selected workspace");
+        let state = AppState::default();
+        state.select_target(Some(space_id.clone())).await;
+        state
+            .set_managed_health_for(
+                &space_id,
+                ManagedHealth {
+                    state: ManagedRuntimeStateDto::Failed,
+                    message: "Managed Local could not start.".into(),
+                    failure_code: Some(crate::desktop_dto::RuntimeFailureCodeDto::Transport),
+                },
+            )
+            .await;
+        let metadata = DesktopStatusMetadata {
+            activity: BTreeMap::new(),
+            codex_auth: crate::codex_auth::CodexAuthStatusDto {
+                state: crate::codex_auth::CodexAuthStateDto::Unavailable,
+                message: String::new(),
+            },
+        };
+        let status = desktop_status_with_metadata(&state, &settings, &metadata)
+            .await
+            .expect("managed startup status");
+        assert_eq!(status.connection.state, ConnectionStateDto::Failed);
+        assert_eq!(status.connection.message, "Managed Local could not start.");
+        assert_eq!(status.managed_state, ManagedRuntimeStateDto::Failed);
+        assert_eq!(status.targets[0].state, "failed");
+        assert_eq!(status.spaces[0].state, "failed");
+        assert_eq!(status.spaces[0].message, status.connection.message);
     }
 
     #[test]
