@@ -239,6 +239,10 @@ fn document_receives_no_native_key_scope_or_generation_and_appearance_is_closed(
         .collect();
     assert_eq!(keys, ["appearance", "candidates", "origin", "uiToken"]);
     assert!(!json.to_string().contains("workspace-native-only"));
+    let prefs =
+        serde_json::json!({"colorTheme":"system","darkPalette":"limewire","textSize":"large"});
+    let appearance: ReviewAppearance = serde_json::from_value(prefs.clone()).unwrap();
+    assert_eq!(serde_json::to_value(appearance).unwrap(), prefs);
     for value in [
         serde_json::json!({"colorTheme":"dark","darkPalette":"hacker","textSize":"large","uiToken":"forged"}),
         serde_json::json!({"colorTheme":"dark","darkPalette":"#ff0000","textSize":"large"}),

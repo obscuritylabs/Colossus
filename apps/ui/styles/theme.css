@@ -315,8 +315,61 @@
   --code-delete-text: #ffabab;
 }
 
+/* Graphite surfaces and silver text keep the citrus accent on actions and selections. */
+:root[data-theme="dark"][data-palette="limewire"],
+[data-colossus-theme="dark"][data-palette="limewire"] {
+  --canvas: #151718;
+  --rail: #141617;
+  --sidebar: #202224;
+  --main: #191b1c;
+  --surface: #242729;
+  --surface-raised: #2b2e30;
+  --surface-muted: #202224;
+  --surface-hover: #303434;
+  --surface-inset: #17191a;
+  --surface-panel: #222426;
+  --surface-header: #292c2e;
+  --surface-control: #1a1c1d;
+  --surface-editor: #1c1e20;
+  --surface-selected: #303b23;
+  --surface-selected-hover: #3a442c;
+  --surface-overlay: rgb(11 13 14 / 76%);
+  --text: #e4e8e4;
+  --text-strong: #f5f7f1;
+  --muted: #bbc1bc;
+  --faint: #aab2ac;
+  --border: #373c3e;
+  --border-strong: #555c5c;
+  --blue: #b3ed3c;
+  --blue-strong: #c4f568;
+  --blue-hover: #c8fa69;
+  --blue-soft: #303b23;
+  --text-on-accent: #182009;
+  --accent-text: #d2f69a;
+  --accent-border: #708c3c;
+  --focus-ring: rgb(179 237 60 / 62%);
+  --scroll-thumb: #646c68;
+  --cyan: #82d4e3;
+  --green: #65d5a6;
+  --green-soft: #19372b;
+  --green-text: #9ae5c0;
+  --green-border: #3c7055;
+  --amber: #f1c570;
+  --red: #ff939c;
+  --icon-surface: #303b23;
+  --icon-border: #576d35;
+  --icon-text: #c4ed87;
+  --code-surface: #141617;
+  --code-header: #252829;
+  --code-text: #e0e5dd;
+  --code-muted: #aab2ac;
+  --code-line-number: #a0a9a3;
+}
+
 @media (prefers-contrast: more) {
-  :root {
+  :root,
+  :root[data-theme][data-palette],
+  [data-colossus-theme][data-palette] {
     --border: var(--border-strong);
     --faint: var(--muted);
   }
