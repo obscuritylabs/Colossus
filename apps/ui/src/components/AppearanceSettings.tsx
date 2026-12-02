@@ -1,7 +1,12 @@
 import { IconPalette, IconRefresh, IconTypography } from "@tabler/icons-react";
 import { useState, type CSSProperties } from "react";
 
-import { isDefaultPalette, palettePreviewVariables } from "../lib/palette";
+import {
+  DARK_PALETTE_OPTIONS,
+  DARK_PALETTES,
+  isDefaultPalette,
+  palettePreviewVariables,
+} from "../lib/palette";
 import type {
   DarkPalettePreference,
   PaletteColor,
@@ -66,10 +71,12 @@ const PALETTE_COLORS: ReadonlyArray<{
 
 export function AppearanceSettings({
   controls,
+  darkPaletteOptions = DARK_PALETTE_OPTIONS,
   description,
   children,
 }: {
   controls: AppearanceControls;
+  darkPaletteOptions?: readonly DarkPalettePreference[];
   description: string;
   children?: import("react").ReactNode;
 }) {
@@ -143,8 +150,8 @@ export function AppearanceSettings({
             <span className="appearance-control-copy">
               <strong>Dark palette</strong>
               <small id="appearance-dark-palette-help">
-                Choose Colossus blue, neutral dark, Black, or the TUI’s Hacker
-                palette. Your custom Colossus colors are kept.
+                Choose the colors used in dark mode. Your custom Colossus colors
+                are kept.
               </small>
             </span>
             <DropdownSelect
@@ -155,10 +162,14 @@ export function AppearanceSettings({
                 setDarkPalette(event.target.value as DarkPalettePreference)
               }
             >
-              <option value="colossus">Colossus blue</option>
-              <option value="neutral">Neutral dark (Dark+)</option>
-              <option value="black">Black (shadcn)</option>
-              <option value="hacker">Hacker (TUI)</option>
+              {darkPaletteOptions.map((value) => {
+                const preset = DARK_PALETTES[value];
+                return (
+                  <option key={value} value={value}>
+                    {"label" in preset ? preset.label : preset.name}
+                  </option>
+                );
+              })}
             </DropdownSelect>
           </label>
           <label htmlFor="appearance-text-size">
@@ -187,13 +198,8 @@ export function AppearanceSettings({
         </div>
         {presetPreview ? (
           <p className="appearance-palette-notice">
-            {darkPalette === "hacker"
-              ? "Hacker"
-              : darkPalette === "black"
-                ? "Black"
-                : "Neutral dark"}{" "}
-            uses preset colors. Choose Colossus blue to edit your saved custom
-            palette.
+            {DARK_PALETTES[darkPalette].name} uses preset colors. Choose
+            Colossus blue to edit your saved custom palette.
           </p>
         ) : null}
         <div className="appearance-palette-editor">

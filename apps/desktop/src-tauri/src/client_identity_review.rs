@@ -75,6 +75,7 @@ enum DarkPalette {
     Neutral,
     Black,
     Hacker,
+    Limewire,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]

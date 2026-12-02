@@ -170,7 +170,7 @@ p {
   padding: 9px 12px;
   border-radius: var(--radius-sm);
   background: var(--blue);
-  color: white;
+  color: var(--text-on-accent);
   transform: translateY(-160%);
 }
 
@@ -10330,7 +10330,7 @@ textarea {
 .import-stage-list li.is-active span {
   border-color: var(--blue);
   background: var(--blue);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 
 .repository-import-content {

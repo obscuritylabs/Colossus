@@ -176,6 +176,12 @@ for (const preset of [
     main: "#080d0a",
     accent: "#00ff66",
   },
+  {
+    value: "limewire",
+    label: "LimeWire",
+    main: "#191b1c",
+    accent: "#b3ed3c",
+  },
 ])
   test(`${preset.value} is opt-in and preserves custom Colossus colors across reloads`, async ({
     page,
@@ -204,8 +210,13 @@ for (const preset of [
     await page
       .getByLabel("Dark background color", { exact: true })
       .fill("#121827");
-    await page.getByRole("combobox", { name: /Dark palette/u }).click();
-    await page.getByRole("option", { name: preset.label, exact: true }).click();
+    const palettePicker = page.getByRole("combobox", { name: /Dark palette/u });
+    await palettePicker.press(preset.label[0]!.toLowerCase());
+    await expect(
+      page.getByRole("option", { name: preset.label, exact: true }),
+    ).toBeVisible();
+    await palettePicker.press("Enter");
+    await expect(palettePicker).toBeFocused();
     await expect(page.locator("html")).toHaveAttribute(
       "data-palette",
       preset.value,
@@ -231,6 +242,13 @@ for (const preset of [
           ),
       )
       .toBe(preset.accent);
+    const preview = page.getByLabel("dark theme preview");
+    await expect(preview).toHaveAttribute("data-palette", preset.value);
+    expect(
+      await preview.evaluate((node) =>
+        getComputedStyle(node).getPropertyValue("--blue").trim(),
+      ),
+    ).toBe(preset.accent);
     expect(
       (
         await new AxeBuilder({ page })
@@ -241,6 +259,18 @@ for (const preset of [
     await page.screenshot({
       path: `output/playwright/shared-ui-desktop-${preset.value}-settings.png`,
     });
+    await page.emulateMedia({ contrast: "more" });
+    for (const surface of [page.locator("html"), preview]) {
+      const colors = await surface.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return ["--border", "--border-strong", "--faint", "--muted"].map(
+          (name) => style.getPropertyValue(name).trim(),
+        );
+      });
+      expect(colors[0]).toBe(colors[1]);
+      expect(colors[2]).toBe(colors[3]);
+    }
+    await page.emulateMedia({ contrast: "no-preference" });
     await expect(
       page.getByLabel("Dark background color", { exact: true }),
     ).toBeDisabled();

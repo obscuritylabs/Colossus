@@ -1,10 +1,17 @@
+export const DARK_PALETTES = {
+  colossus: { name: "Colossus blue" },
+  neutral: { name: "Neutral dark", label: "Neutral dark (Dark+)" },
+  black: { name: "Black", label: "Black (shadcn)" },
+  hacker: { name: "Hacker", label: "Hacker (TUI)" },
+  limewire: { name: "LimeWire" },
+} as const;
+export type DarkPalettePreference = keyof typeof DARK_PALETTES;
 export const DARK_PALETTE_OPTIONS = [
   "colossus",
   "neutral",
   "black",
   "hacker",
-] as const;
-export type DarkPalettePreference = (typeof DARK_PALETTE_OPTIONS)[number];
+] as const satisfies readonly DarkPalettePreference[];
 
 export type PaletteTheme = "dark" | "light";
 export type PaletteColor = "accent" | "background" | "surface" | "icon";
