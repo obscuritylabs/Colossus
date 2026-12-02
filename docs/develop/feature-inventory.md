@@ -270,7 +270,10 @@ Evidence and owned follow-ups:
 - **Anthropic replay recovery:** Runtime tests in
   `crates/colossus-runtime/src/anthropic_recovery_tests.rs` cover keyless replay
   recovery, protected restart, an oversized signed replay, and a saved exchange
-  whose canonical content also exceeds the budget. The requests preserve current
+  whose canonical content also exceeds the budget. The HTTP tests in
+  `crates/colossus-runtime/src/provider_observation_tests.rs` cover cumulative
+  tool results that exceed the replay limit during a run and on session resume.
+  The requests preserve current
   guidance, offer no tools during recovery, and allow ordinary tool access on a
   later turn. Plan, Goal, workflow, and delegated runs keep their exact replay
   requirements. Client owners and `test_owner` own rendered and connected client
