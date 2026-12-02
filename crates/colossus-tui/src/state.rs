@@ -1242,6 +1242,15 @@ impl TuiState {
             return;
         }
         if self.is_busy()
+            && let Some(control) = &self.control
+            && control.allows_interrupt()
+            && control.is_cancelled()
+        {
+            control.interrupt();
+            self.activity = Some("interrupting active turn".into());
+            return;
+        }
+        if self.is_busy()
             && [&self.control, &self.model_catalog_control]
                 .into_iter()
                 .any(|control| {
@@ -1250,14 +1259,14 @@ impl TuiState {
                         .is_some_and(|control| !control.is_cancelled())
                 })
         {
-            self.cancel_overlay();
-            self.cancel_pending_prompts();
             if let Some(control) = &self.control {
                 control.cancel();
             }
             if let Some(control) = &self.model_catalog_control {
                 control.cancel();
             }
+            self.cancel_overlay();
+            self.cancel_pending_prompts();
             self.provider_retry = None;
             self.activity = Some("cancelling after the current effect settles".into());
             return;

@@ -87,6 +87,10 @@ impl HttpExecutor {
 
 #[async_trait]
 impl EffectExecutor for HttpExecutor {
+    fn supports_interruption(&self, _request: &EffectRequest) -> bool {
+        true
+    }
+
     async fn execute(
         &self,
         request: &EffectRequest,

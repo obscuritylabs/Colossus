@@ -66,11 +66,11 @@ pub(super) fn supervise_native_inner_process(
         .take()
         .ok_or_else(|| SandboxHelperError::Execution("native inner stdin is absent".into()))?;
     stdin.write_all(encoded_job)?;
-    if job.streaming {
+    if job.has_control_pipe() {
         stdin.write_all(b"\n")?;
     }
     let mut input = Some(stdin);
-    if !job.streaming {
+    if !job.has_control_pipe() {
         drop(input.take());
     }
     let stdout = child
@@ -99,8 +99,13 @@ pub(super) fn supervise_native_inner_process(
     let mut terminal = None;
     let mut stream_error = None;
     let mut stop_started = None;
+    let mut stopped = false;
     let (status, timed_out, resource_limit_exceeded) = loop {
-        if let Some(control) = control {
+        if let Some(status) = child.try_wait()? {
+            let _ = child.kill();
+            break (status, false, None);
+        }
+        if let Some(control) = control.filter(|_| job.streaming) {
             let captured = state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -109,19 +114,16 @@ pub(super) fn supervise_native_inner_process(
             {
                 stream_error = Some(error);
             }
-            if control.is_cancelled() || stream_error.is_some() {
-                drop(input.take());
-                let stopped_at = stop_started.get_or_insert_with(Instant::now);
-                if stopped_at.elapsed() >= Duration::from_millis(100) {
-                    terminate_process_tree(&mut system, root_pid);
-                    let _ = child.kill();
-                    break (child.wait()?, false, None);
-                }
-            }
         }
-        if let Some(status) = child.try_wait()? {
-            let _ = child.kill();
-            break (status, false, None);
+        if control.is_some_and(HelperControl::is_cancelled) || stream_error.is_some() {
+            drop(input.take());
+            let stopped_at = stop_started.get_or_insert_with(Instant::now);
+            if stopped_at.elapsed() >= Duration::from_millis(100) {
+                stopped = true;
+                terminate_process_tree(&mut system, root_pid);
+                let _ = child.kill();
+                break (child.wait()?, false, None);
+            }
         }
         if started.elapsed() >= timeout {
             terminate_process_tree(&mut system, root_pid);
@@ -170,7 +172,6 @@ pub(super) fn supervise_native_inner_process(
     if let Some(error) = stream_error {
         return Err(error);
     }
-    let stopped = control.is_some_and(HelperControl::is_cancelled);
     if timed_out || stopped || resource_limit_exceeded.is_some() {
         return Ok(SandboxJobResult {
             backend,
@@ -201,7 +202,7 @@ pub(super) fn supervise_native_inner_process(
             "native inner helper emitted unexpected diagnostics".into(),
         ));
     }
-    if let Some(control) = control {
+    if let Some(control) = control.filter(|_| job.streaming) {
         relay_native_frames(&state.stdout, &mut frame_offset, &mut terminal, control)?;
         if frame_offset != state.stdout.len() {
             return Err(SandboxHelperError::Execution(
@@ -275,7 +276,7 @@ pub(super) fn supervise(
     let mut system = System::new();
     let root_pid = SystemPid::from_u32(child.id());
     let mut output_cursor = OutputCursor::default();
-    let mut stream_error = control.and_then(|control| {
+    let mut stream_error = control.filter(|_| job.streaming).and_then(|control| {
         control
             .emit(ProcessFrame::Started {
                 deadline_ms: u64::try_from(job.deadline_unix_ms.unwrap_or_default())
@@ -285,8 +286,15 @@ pub(super) fn supervise(
             })
             .err()
     });
+    let mut stopped = false;
     let (status, timed_out, resource_limit_exceeded) = loop {
-        if let Some(control) = control {
+        if let Some(status) = child.try_wait()? {
+            // The group/job can outlive its leader when an executable backgrounds work.
+            // Always terminate remaining descendants before returning a terminal result.
+            let _ = child.kill();
+            break (status, false, None);
+        }
+        if let Some(control) = control.filter(|_| job.streaming) {
             let captured = state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -295,16 +303,11 @@ pub(super) fn supervise(
                     .emit(&captured, control, job.proxy_credential.as_deref(), false)
                     .err();
             }
-            if control.is_cancelled() || stream_error.is_some() {
-                let _ = child.kill();
-                break (child.wait()?, false, None);
-            }
         }
-        if let Some(status) = child.try_wait()? {
-            // The group/job can outlive its leader when an executable backgrounds work.
-            // Always terminate remaining descendants before returning a terminal result.
+        if control.is_some_and(HelperControl::is_cancelled) || stream_error.is_some() {
+            stopped = true;
             let _ = child.kill();
-            break (status, false, None);
+            break (child.wait()?, false, None);
         }
         if let Some(completion) = completion.as_mut() {
             let action = {
@@ -355,7 +358,7 @@ pub(super) fn supervise(
     if let Some(error) = stream_error {
         return Err(error);
     }
-    if let Some(control) = control {
+    if let Some(control) = control.filter(|_| job.streaming) {
         while !output_cursor.exhausted(&state) {
             output_cursor.emit(&state, control, job.proxy_credential.as_deref(), true)?;
         }
@@ -365,11 +368,9 @@ pub(super) fn supervise(
     Ok(SandboxJobResult {
         backend,
         exit_code: status.code(),
-        success: status.success()
-            && !timed_out
-            && !control.is_some_and(HelperControl::is_cancelled),
+        success: status.success() && !timed_out && !stopped,
         timed_out,
-        stopped: control.is_some_and(HelperControl::is_cancelled),
+        stopped,
         resource_limit_exceeded,
         output_truncated: state.truncated,
         stdout_base64: BASE64.encode(stdout),

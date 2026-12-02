@@ -229,11 +229,11 @@ fn proxy_environment_overrides_both_unix_spellings() {
     );
 }
 
-#[test]
-fn authenticated_helper_job_rejects_tampering_and_expiry() {
-    let job = SandboxJob {
+fn helper_job_fixture() -> SandboxJob {
+    SandboxJob {
         schema_version: 2,
         streaming: false,
+        cancel_only: false,
         deadline_unix_ms: None,
         job_id: "018f0f9b-7b6e-7cc0-8000-000000000001".into(),
         request_id: "request".into(),
@@ -261,11 +261,50 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
         oci_image: None,
         oci_proxy_image: None,
         temporary_root: None,
-    };
+    }
+}
+
+#[test]
+fn authenticated_helper_job_rejects_tampering_and_expiry() {
+    let job = helper_job_fixture();
     let key = [7_u8; 32];
     let signed = SignedSandboxJob::sign(job.clone(), &key).expect("sign");
     assert!(signed.clone().verify(&key).is_ok());
     assert!(signed.verify(&[8_u8; 32]).is_err());
+    let cancel_only = SandboxJob {
+        schema_version: 4,
+        cancel_only: true,
+        deadline_unix_ms: Some(i128::MAX),
+        ..job.clone()
+    };
+    let mut signed =
+        SignedSandboxJob::sign(cancel_only.clone(), &key).expect("sign cancel-only job");
+    assert!(
+        signed
+            .clone()
+            .verify(&key)
+            .expect("verify job")
+            .has_control_pipe()
+    );
+    signed.job.cancel_only = false;
+    assert!(signed.verify(&key).is_err());
+    for invalid in [
+        SandboxJob {
+            streaming: true,
+            ..cancel_only.clone()
+        },
+        SandboxJob {
+            deadline_unix_ms: None,
+            ..cancel_only
+        },
+    ] {
+        assert!(
+            SignedSandboxJob::sign(invalid, &key)
+                .unwrap()
+                .verify(&key)
+                .is_err()
+        );
+    }
 
     let mut legacy = job.clone();
     legacy.schema_version = 1;
@@ -294,6 +333,55 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
             .verify(&key)
             .is_err()
     );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_job_drains_descendants_and_preserves_the_leader_exit() {
+    let system = colossus_windows_native::system_windows_directory().expect("Windows directory");
+    let root = tempdir().expect("owned scratch workspace");
+    let script = r#"@echo off
+start "" /B "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText([IO.Path]::Combine($env:TEMP,'descendant.ready'),'ready'); [Threading.Thread]::Sleep(8000); [Console]::WriteLine('DESCENDANT_OUTLIVED_LEADER')"
+if errorlevel 1 exit /B 90
+for /L %%I in (1,1,2147483647) do if exist "%TEMP%\descendant.ready" goto alive
+exit /B 91
+:alive
+echo OWNED_JOB_LEADER
+exit /B 17
+"#;
+    std::fs::write(root.path().join("leader.cmd"), script.replace('\n', "\r\n"))
+        .expect("write workspace fixture");
+    let mut job = helper_job_fixture();
+    job.schema_version = 4;
+    job.cancel_only = true;
+    job.deadline_unix_ms = Some(i128::MAX);
+    job.job_id = uuid::Uuid::now_v7().to_string();
+    job.executable = system.join("System32/cmd.exe");
+    job.process.cwd = root.path().into();
+    job.process.args = ["/D", "/S", "/C", "leader.cmd"].map(str::to_owned).into();
+    job.obligations.sandbox_backend = "windows_job".into();
+    job.obligations.filesystem = vec![colossus_contracts::FilesystemGrant {
+        root: root.path().display().to_string(),
+        mode: "read".into(),
+    }];
+    job.obligations.timeout_ms = 20_000;
+    job.obligations.max_output_bytes = 4096;
+    job.obligations.max_processes = 8;
+    job.obligations.max_memory_bytes = 256 * 1024 * 1024;
+    job.timeout_ms = 13_000;
+    job.temporary_root = Some(root.path().into());
+    let (input, _stop) = std::io::pipe().expect("control pipe");
+    let control = super::HelperControl::new(input, &job.obligations, job.streaming);
+    let result = super::execute_sandbox_job(job, &[7_u8; 32], Some(&control))
+        .expect("controlled Job and capture cleanup");
+    let stdout = BASE64
+        .decode(result.stdout_base64)
+        .expect("captured stdout");
+    let stdout = String::from_utf8_lossy(&stdout);
+    assert_eq!(result.exit_code, Some(17), "leader result, stdout={stdout}");
+    assert!(!result.stopped && !result.timed_out);
+    assert!(stdout.lines().any(|line| line == "OWNED_JOB_LEADER"));
+    assert!(!stdout.contains("DESCENDANT_OUTLIVED_LEADER"), "{stdout}");
 }
 
 #[test]
@@ -509,6 +597,7 @@ fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
         let job = SandboxJob {
             schema_version: 2,
             streaming: false,
+            cancel_only: false,
             deadline_unix_ms: None,
             job_id: format!("direct-{backend}"),
             request_id: "request".into(),
@@ -547,12 +636,40 @@ fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
             oci_proxy_image: None,
             temporary_root: None,
         };
-        let result = execute_sandbox_job(job, &[7_u8; 32], None).expect("direct execution");
+        let result = execute_sandbox_job(job.clone(), &[7_u8; 32], None).expect("direct execution");
         assert_eq!(result.backend, backend);
         assert!(result.success);
         assert_eq!(
             BASE64.decode(result.stdout_base64).expect("stdout"),
             b"direct\n"
+        );
+
+        let mut controlled = SandboxJob {
+            schema_version: 4,
+            cancel_only: true,
+            deadline_unix_ms: Some(i128::MAX),
+            executable: PathBuf::from("/bin/sh"),
+            ..job
+        };
+        controlled.process.args = vec![
+            "-c".into(),
+            "printf '%050000d' 0; printf '%025000d' 0 >&2".into(),
+        ];
+        controlled.obligations.max_output_bytes = 128 * 1024;
+        let (input, _stop) = std::io::pipe().expect("control pipe");
+        let control =
+            super::HelperControl::new(input, &controlled.obligations, controlled.streaming);
+        let result = execute_sandbox_job(controlled, &[7_u8; 32], Some(&control))
+            .expect("controlled direct execution");
+        assert!(result.success);
+        assert!(!result.stopped && !result.output_truncated);
+        assert_eq!(
+            BASE64.decode(result.stdout_base64).unwrap(),
+            vec![b'0'; 50_000]
+        );
+        assert_eq!(
+            BASE64.decode(result.stderr_base64).unwrap(),
+            vec![b'0'; 25_000]
         );
     }
 }
@@ -803,6 +920,7 @@ fn oci_profile_applies_resource_and_privilege_limits_without_argv_secrets() {
     obligations.allowed_environment.push("TOKEN".into());
     let job = SandboxJob {
         streaming: false,
+        cancel_only: false,
         deadline_unix_ms: None,
         schema_version: 1,
         job_id: "018f0f9b-7b6e-7cc0-8000-000000000002".into(),

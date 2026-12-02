@@ -210,6 +210,14 @@ impl ExecutionPermit {
 /// Effectful adapter boundary. A caller cannot invoke it without an opaque permit.
 #[async_trait]
 pub trait EffectExecutor: Send + Sync {
+    /// Whether the gateway may drop this adapter's local wait after dispatch.
+    ///
+    /// Opt in only for an adapter without nested gateway effects or resources that
+    /// must first acknowledge cleanup. Interruption of a dispatched effect is unknown.
+    fn supports_interruption(&self, _request: &EffectRequest) -> bool {
+        false
+    }
+
     /// Execute into quarantine. The permit is non-cloneable and already authenticated.
     async fn execute(
         &self,

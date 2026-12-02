@@ -196,7 +196,13 @@ impl SandboxProcessExecutor {
         observer: Option<&mut dyn QuarantinedEffectObserver>,
     ) -> Result<QuarantinedEffectResult, ExecutionError> {
         let started = Instant::now();
-        if self.control.is_cancelled() {
+        let interruption = colossus_policy::run_effect_interruption();
+        let interrupted = || {
+            interruption
+                .as_ref()
+                .is_some_and(colossus_ports::RunControl::is_interrupted)
+        };
+        if self.control.is_cancelled() || interrupted() {
             return Err(adapter_failure("process was stopped before launch"));
         }
         if !is_sandbox_process_action(&request.action) {
@@ -293,18 +299,27 @@ impl SandboxProcessExecutor {
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let helper_budget = sandbox_helper_budget(permit.obligations(), effective_timeout_ms)
             .saturating_sub(elapsed);
-        if helper_budget == 0 || self.control.is_cancelled() {
+        if helper_budget == 0 || self.control.is_cancelled() || interrupted() {
             return Err(adapter_failure(
                 "process launch deadline expired or stop requested",
             ));
         }
         let streaming = observer.is_some();
+        let cancel_only = !streaming && interruption.is_some();
+        let control_pipe = streaming || cancel_only;
         job_obligations.timeout_ms = effective_timeout_ms;
         job_obligations.max_output_bytes = effective_output_bytes;
         let temporary_root = sandbox_temporary_root(&job_obligations.sandbox_backend)?;
         let job = SandboxJob {
-            schema_version: if streaming { 3 } else { 2 },
+            schema_version: if cancel_only {
+                4
+            } else if streaming {
+                3
+            } else {
+                2
+            },
             streaming,
+            cancel_only,
             job_id: Uuid::now_v7().to_string(),
             request_id: request.request_id.clone(),
             request_hash: permit.request_hash().into(),
@@ -315,7 +330,7 @@ impl SandboxProcessExecutor {
             process: spec,
             obligations: job_obligations,
             timeout_ms: helper_budget,
-            deadline_unix_ms: streaming.then(|| {
+            deadline_unix_ms: control_pipe.then(|| {
                 OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
                     + i128::from(helper_budget)
             }),
@@ -332,7 +347,7 @@ impl SandboxProcessExecutor {
             OciCancellationGuard::new(self.config.oci_runtime.clone(), resources.clone(), is_oci);
         let signed = SignedSandboxJob::sign(job, &self.job_key)?;
         let encoded = serde_json::to_vec(&signed).map_err(adapter_failure)?;
-        if encoded.len() > MAX_JOB_BYTES {
+        if encoded.len().saturating_add(usize::from(control_pipe)) > MAX_JOB_BYTES {
             return Err(adapter_failure("sandbox helper job exceeds IPC bound"));
         }
         let mut command = TokioCommand::new(&self.config.helper_executable);
@@ -343,7 +358,7 @@ impl SandboxProcessExecutor {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(!streaming);
+            .kill_on_drop(!control_pipe);
         #[cfg(target_os = "windows")]
         for name in ["SystemRoot", "WINDIR", "USERPROFILE", "LOCALAPPDATA"] {
             if let Some(value) = std::env::var_os(name) {
@@ -356,8 +371,10 @@ impl SandboxProcessExecutor {
             .take()
             .ok_or_else(|| adapter_failure("sandbox helper stdin is absent"))?;
         stdin.write_all(&encoded).await.map_err(adapter_failure)?;
-        if let Some(observer) = observer {
+        if control_pipe {
             stdin.write_all(b"\n").await.map_err(adapter_failure)?;
+        }
+        if let Some(observer) = observer {
             let result = self
                 .read_stream(
                     child,
@@ -381,7 +398,14 @@ impl SandboxProcessExecutor {
             cleanup_guard.disarm();
             return result;
         }
-        drop(stdin);
+        let _input = if let Some(control) = interruption {
+            Some(crate::process_stream::interrupt_process_input(
+                stdin, control,
+            ))
+        } else {
+            drop(stdin);
+            None
+        };
         let output = match child.wait_with_output().await {
             Ok(output) => output,
             Err(error) => {
@@ -397,7 +421,11 @@ impl SandboxProcessExecutor {
                     )));
                 }
                 cleanup_guard.disarm();
-                return Err(adapter_failure(error));
+                return Err(if cancel_only {
+                    ExecutionError::OutcomeUnknown(format!("sandbox helper wait failed: {error}"))
+                } else {
+                    adapter_failure(error)
+                });
             }
         };
         if !output.status.success() {
@@ -413,6 +441,11 @@ impl SandboxProcessExecutor {
                 ));
             }
             cleanup_guard.disarm();
+            if cancel_only {
+                return Err(ExecutionError::OutcomeUnknown(
+                    "sandbox helper failed before process cleanup was confirmed".into(),
+                ));
+            }
             return Err(adapter_failure(format!(
                 "sandbox helper failed: {}",
                 String::from_utf8_lossy(&output.stderr)
@@ -433,6 +466,11 @@ impl SandboxProcessExecutor {
                     )));
                 }
                 cleanup_guard.disarm();
+                if cancel_only {
+                    return Err(ExecutionError::OutcomeUnknown(
+                        "sandbox helper result could not confirm process cleanup".into(),
+                    ));
+                }
                 return Err(adapter_failure(error));
             }
         };
@@ -441,6 +479,11 @@ impl SandboxProcessExecutor {
         }
         drop(proxy);
         cleanup_guard.disarm();
+        if result.stopped {
+            return Err(ExecutionError::OutcomeUnknown(
+                "tool interrupted and process cleanup confirmed; effects may already exist".into(),
+            ));
+        }
         if result.timed_out {
             return Err(adapter_failure("sandboxed process exceeded its timeout"));
         }
@@ -732,6 +775,8 @@ pub(super) struct SandboxJob {
     pub(super) schema_version: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) streaming: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) cancel_only: bool,
     pub(super) job_id: String,
     pub(super) request_id: String,
     pub(super) request_hash: String,
@@ -798,8 +843,14 @@ impl SignedSandboxJob {
             .map_err(|error| SandboxHelperError::InvalidJob(error.to_string()))?;
         mac.verify_slice(&tag)
             .map_err(|_| SandboxHelperError::InvalidJob("job authentication failed".into()))?;
-        if self.job.schema_version != if self.job.streaming { 3 } else { 2 }
-            || self.job.streaming != self.job.deadline_unix_ms.is_some()
+        if !matches!(
+            (
+                self.job.schema_version,
+                self.job.streaming,
+                self.job.cancel_only
+            ),
+            (2, false, false) | (3, true, false) | (4, false, true)
+        ) || self.job.has_control_pipe() != self.job.deadline_unix_ms.is_some()
             || Uuid::parse_str(&self.job.job_id).is_err()
             || self.job.request_id.is_empty()
             || self.job.request_hash.is_empty()
@@ -832,6 +883,10 @@ impl SignedSandboxJob {
 }
 
 impl SandboxJob {
+    pub(super) fn has_control_pipe(&self) -> bool {
+        self.streaming || self.cancel_only
+    }
+
     pub(super) fn remaining_timeout_ms(&self) -> u64 {
         self.deadline_unix_ms.map_or(self.timeout_ms, |deadline| {
             u64::try_from(

@@ -1065,11 +1065,22 @@ pub(super) fn render_activity(frame: &mut Frame<'_>, state: &TuiState, area: Rec
             retry.attempt, retry.max_retries
         )
     });
-    let activity = retry_copy
-        .as_deref()
-        .or(state.activity.as_deref())
-        .unwrap_or("working");
-    let style = if state.provider_retry.is_some() {
+    let cancelling = state.control.as_ref().is_some_and(RunControl::is_cancelled);
+    let activity = if state
+        .control
+        .as_ref()
+        .is_some_and(RunControl::is_interrupted)
+    {
+        "interrupt requested · waiting for the active effect to settle"
+    } else if cancelling {
+        "cancelling after the current effect settles"
+    } else {
+        retry_copy
+            .as_deref()
+            .or(state.activity.as_deref())
+            .unwrap_or("working")
+    };
+    let style = if cancelling || state.provider_retry.is_some() {
         palette.warning_style()
     } else {
         palette.activity_style()

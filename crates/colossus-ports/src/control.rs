@@ -1,20 +1,70 @@
 use super::*;
 
-/// Cloneable cooperative cancellation signal shared by interfaces and the agent loop.
+use std::sync::atomic::AtomicU8;
+
+const CANCEL: u8 = 1;
+const INTERRUPT: u8 = 2;
+
+/// Cloneable, monotonic stop signal for a single run.
 #[derive(Clone, Default)]
 pub struct RunControl {
-    cancelled: Arc<AtomicBool>,
+    shared: Arc<RunStopState>,
+    allows_interrupt: bool,
+}
+
+#[derive(Default)]
+struct RunStopState {
+    stage: AtomicU8,
+    interrupted: tokio::sync::Notify,
 }
 
 impl RunControl {
-    /// Request cancellation at the next safe application boundary.
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
+    /// Create a control for an attached native run that can interrupt active effects.
+    pub fn interruptible() -> Self {
+        Self {
+            allows_interrupt: true,
+            ..Self::default()
+        }
     }
 
-    /// Return whether cancellation has been requested.
+    /// Whether this operation supports interruption in addition to cooperative stop.
+    pub const fn allows_interrupt(&self) -> bool {
+        self.allows_interrupt
+    }
+
+    /// Request cancellation at the next safe application boundary.
+    pub fn cancel(&self) {
+        self.shared.stage.fetch_max(CANCEL, Ordering::AcqRel);
+    }
+
+    /// Request interruption while preserving the runtime's settlement obligations.
+    /// Controls without escalation support keep cooperative cancellation.
+    pub fn interrupt(&self) {
+        if self.allows_interrupt {
+            if self.shared.stage.fetch_max(INTERRUPT, Ordering::AcqRel) < INTERRUPT {
+                self.shared.interrupted.notify_waiters();
+            }
+        } else {
+            self.cancel();
+        }
+    }
+
+    /// Return whether cancellation or interruption has been requested.
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.shared.stage.load(Ordering::Acquire) >= CANCEL
+    }
+
+    /// Return whether interruption of an active effect has been requested.
+    pub fn is_interrupted(&self) -> bool {
+        self.shared.stage.load(Ordering::Acquire) == INTERRUPT
+    }
+
+    /// Wait for an escalation. Existing signals also wake a newly registered waiter.
+    pub async fn interrupted(&self) {
+        let notification = self.shared.interrupted.notified();
+        if !self.is_interrupted() {
+            notification.await;
+        }
     }
 }
 
