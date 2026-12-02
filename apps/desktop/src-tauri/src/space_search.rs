@@ -68,15 +68,15 @@ fn index_changed_runs(
             };
             let key = format!("{space_id}:{}", run.run_id);
             let previous = table.get(key.as_str()).map_err(|_| index_error())?;
-            if previous.as_ref().map(|entry| entry.value()) == value.as_deref() {
+            if previous.as_ref().map(redb::AccessGuard::value) == value.as_deref() {
                 changes.remove(&key);
             } else {
                 changes.insert(key, value);
             }
         }
     }
-    let changed = changes.len();
-    if changed > 0 {
+    let write_count = changes.len();
+    if write_count > 0 {
         let write = database.begin_write().map_err(|_| index_error())?;
         {
             let mut table = write
@@ -94,7 +94,7 @@ fn index_changed_runs(
         }
         write.commit().map_err(|_| index_error())?;
     }
-    Ok(changed)
+    Ok(write_count)
 }
 
 pub(crate) fn set_thread_archived(

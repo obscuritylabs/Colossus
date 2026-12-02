@@ -1156,7 +1156,7 @@ mod tests {
         assert!(first.runs.iter().all(|run| run.terminal.is_none()));
         assert_eq!(*calls.lock().unwrap(), ["desktop:threads:100"]);
         request.page.as_mut().unwrap().page_token = first.next_page_token.unwrap();
-        let last = broker
+        let final_page = broker
             .list_readers_with_history(
                 "instance".into(),
                 reader.clone(),
@@ -1167,10 +1167,10 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(last.runs[0].run_id, "run-100");
-        assert!(last.next_page_token.is_none());
+        assert_eq!(final_page.runs[0].run_id, "run-100");
+        assert!(final_page.next_page_token.is_none());
         let scope = broker.proof_scope.lock().unwrap().clone();
-        let proof = DiscoveryProof::decode(&last.proofs["run-100"], &scope).unwrap();
+        let proof = DiscoveryProof::decode(&final_page.proofs["run-100"], &scope).unwrap();
         let binding = broker
             .replay_proof(reader, None, &list, &proof)
             .await
