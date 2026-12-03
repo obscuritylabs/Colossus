@@ -159,9 +159,18 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
     use colossus_contracts::{Actor, EventClassification, ExecutionContext, NewEvent};
     use colossus_journal_redb::{DisabledCheckpointSigner, PlaintextKeyProvider, RedbEventJournal};
     use colossus_ports::EventJournal;
+    use colossus_presentation::TerminalDocumentRenderer;
     use colossus_runtime::StorageAdapter;
 
     let source = "test-incomplete-conversation";
+    let renderer = TerminalDocumentRenderer::new(TerminalPreferences::default(), 100);
+    let rendered = |result: &HostCommandResult| {
+        renderer
+            .render(&result.document)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     for worker in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let mut config = fixture_config(directory.path());
@@ -217,21 +226,26 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
                 .unwrap();
         }
         drop(journal);
-        let fixture;
-        let host = if worker {
-            fixture = Some(WorkerFixture::open_with_config(directory.path(), &config).await);
-            fixture.as_ref().unwrap().host.clone()
+        let fixture = if worker {
+            Some(WorkerFixture::open_with_config(directory.path(), &config).await)
         } else {
-            fixture = None;
-            embedded_host_with_config(directory.path(), &config).0
+            None
+        };
+        let host = match &fixture {
+            Some(fixture) => fixture.host.clone(),
+            None => embedded_host_with_config(directory.path(), &config).0,
         };
         let inspect = command(host.as_ref(), source, "session", "recover").await;
         assert!(!inspect.continue_queue);
-        let rendered = serde_json::to_string(&inspect.document).unwrap();
-        assert!(rendered.contains("missing-outcome"));
-        let offset =
-            rendered.find("/session recover apply ").unwrap() + "/session recover apply ".len();
-        let token = &rendered[offset..offset + 16];
+        let text = rendered(&inspect);
+        assert!(text.contains("missing-outcome"));
+        let token = text
+            .split_once("/session recover apply ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
         let applied = command(
             host.as_ref(),
             source,
@@ -239,8 +253,7 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
             &format!("recover apply {token}"),
         )
         .await;
-        let rendered = serde_json::to_string(&applied.document).unwrap();
-        assert!(rendered.contains("/session recover open"));
+        assert!(rendered(&applied).contains("/session recover open"));
         assert!(!applied.continue_queue);
         let opened = command(host.as_ref(), source, "session", "recover open").await;
         let (linked, page, _) = opened.session.unwrap();
@@ -250,16 +263,12 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
             "Question before interruption"
         );
         let review = command(host.as_ref(), &linked, "session", "recover").await;
-        let rendered = serde_json::to_string(&review.document).unwrap();
-        assert!(rendered.contains("agent tools paused"));
-        assert!(rendered.contains(source));
-        assert!(rendered.contains("missing-outcome"));
+        let text = rendered(&review);
+        assert!(text.contains("agent tools paused"));
+        assert!(text.contains(source));
+        assert!(text.contains("missing-outcome"));
         let reviewed = command(host.as_ref(), &linked, "session", "recover review-effects").await;
-        assert!(
-            serde_json::to_string(&reviewed.document)
-                .unwrap()
-                .contains("Effect review recorded")
-        );
+        assert!(rendered(&reviewed).contains("Effect review recorded"));
         drop(host);
         if let Some(fixture) = fixture {
             fixture.stop().await;
