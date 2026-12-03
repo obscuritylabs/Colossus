@@ -1145,33 +1145,14 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
     wait_for_screen(&output, 24, 80, "fixture@local");
     assert!(!scrollback_contains(&output, 24, 80, "durable-row-01"));
     std::fs::write(&release_file, []).expect("release older history");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut restored = loop {
-        let bytes = output.lock().expect("output").clone();
-        let mut parser = vt100::Parser::new(24, 80, 512);
-        parser.process(&bytes);
-        let visible = parser.screen().contents();
-        // ConPTY can expose the restored transcript while it is still
-        // repainting the composer. Capture history from the complete viewport.
-        if [
-            live_marker,
-            "durable-row-01",
-            "durable-row-05",
-            "fixture@local",
-        ]
-        .into_iter()
-        .all(|marker| visible.contains(marker))
-        {
-            break parser;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "restored transcript and composer never appeared together:\n{visible}"
-        );
-        thread::sleep(Duration::from_millis(25));
-    };
+    let (history, rows) = native_history_frame(
+        &output,
+        24,
+        80,
+        live_marker,
+        &["durable-row-01", "durable-row-05", "fixture@local"],
+    );
     std::fs::remove_file(release_file).expect("remove release signal");
-    let history = native_history_rows_from_frame(&mut restored, 80, live_marker);
     let restored_rows = history
         .iter()
         .filter_map(|row| {
@@ -1181,14 +1162,13 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
         .collect::<Vec<_>>();
     assert_eq!(restored_rows, ["01", "02", "03", "04", "05"], "{history:?}");
     assert!(
-        !restored.screen().contents().contains("prior-shell-row"),
+        rows.iter().all(|row| !row.contains("prior-shell-row")),
         "inline startup should begin on a clean visible viewport"
     );
     assert!(
         scrollback_contains(&output, 24, 80, "prior-shell-row"),
         "inline startup should preserve the prior view in native scrollback"
     );
-    let rows = restored.screen().rows(0, 80).collect::<Vec<_>>();
     let latest_row = rows
         .iter()
         .position(|row| row.contains("durable-row-05"))
@@ -2835,34 +2815,22 @@ fn native_history_rows(
     cols: u16,
     live_marker: &str,
 ) -> Vec<String> {
-    // Scrollback and the main screen must come from the same captured PTY frame.
-    let bytes = output.lock().expect("output").clone();
-    let mut parser = vt100::Parser::new(rows, cols, 512);
-    parser.process(&bytes);
-    native_history_rows_from_frame(&mut parser, cols, live_marker)
+    native_history_frame(output, rows, cols, live_marker, &[]).0
 }
 
-fn native_history_rows_from_frame(
-    parser: &mut vt100::Parser,
+fn native_history_frame(
+    output: &Arc<Mutex<Vec<u8>>>,
+    rows: u16,
     cols: u16,
     live_marker: &str,
-) -> Vec<String> {
-    parser.screen_mut().set_scrollback(usize::MAX);
-    let scrollback_len = parser.screen().scrollback();
-    let mut history = (1..=scrollback_len)
-        .rev()
-        .filter_map(|offset| {
-            parser.screen_mut().set_scrollback(offset);
-            parser.screen().rows(0, cols).next()
-        })
-        .collect::<Vec<_>>();
-    parser.screen_mut().set_scrollback(0);
-    let visible = parser.screen().rows(0, cols).collect::<Vec<_>>();
-    let live_viewport = visible
-        .iter()
-        .rposition(|row| row.contains(live_marker))
-        .expect("live viewport marker");
-    history.extend_from_slice(&visible[..live_viewport]);
+    ready_markers: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let (mut history, visible) =
+        wait_for_native_history_frame(output, cols, live_marker, ready_markers, |bytes| {
+            let mut parser = vt100::Parser::new(rows, cols, 512);
+            parser.process(bytes);
+            parser
+        });
     // ConPTY may restore an explicitly space-painted blank row with Erase Line.
     // vt100 distinguishes those encodings; preserve every row and all nonblank
     // bytes, including leading/trailing spaces and non-ASCII whitespace.
@@ -2871,7 +2839,26 @@ fn native_history_rows_from_frame(
             row.clear();
         }
     }
-    history
+    (history, visible)
+}
+
+#[test]
+fn native_history_waits_for_the_marker_in_its_captured_frame() {
+    let partial = b"\x1b[1;1Hdraft\x1b[2;1HMes";
+    let output = Arc::new(Mutex::new(partial.to_vec()));
+    let (history, _) = wait_for_native_history_frame(&output, 16, "Message", &[], |bytes| {
+        let mut parser = vt100::Parser::new(4, 16, 512);
+        parser.process(bytes);
+        if bytes == partial {
+            // The next PTY read finishes the marker and repaints the transcript row.
+            output
+                .lock()
+                .expect("output")
+                .extend_from_slice(b"sage\x1b[1;1Hfinal");
+        }
+        parser
+    });
+    assert_eq!(history, ["final"]);
 }
 
 #[test]
@@ -2917,14 +2904,30 @@ fn resized_native_history_rows(
     live_marker: &str,
     ready_marker: &str,
 ) -> Vec<String> {
+    wait_for_native_history_frame(output, resized.1, live_marker, &[ready_marker], |bytes| {
+        resized_parser(bytes, initial, resize_output_offset, resized)
+    })
+    .0
+}
+
+fn wait_for_native_history_frame(
+    output: &Arc<Mutex<Vec<u8>>>,
+    cols: u16,
+    live_marker: &str,
+    ready_markers: &[&str],
+    parse: impl Fn(&[u8]) -> vt100::Parser,
+) -> (Vec<String>, Vec<String>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let (mut parser, visible, live_viewport) = loop {
         let bytes = output.lock().expect("output").clone();
-        let mut parser = resized_parser(&bytes, initial, resize_output_offset, resized);
+        let mut parser = parse(&bytes);
         parser.screen_mut().set_scrollback(0);
-        let visible = parser.screen().rows(0, resized.1).collect::<Vec<_>>();
+        let visible = parser.screen().rows(0, cols).collect::<Vec<_>>();
         if let Some(live_viewport) = visible.iter().rposition(|row| row.contains(live_marker))
-            && visible.iter().any(|row| row.contains(ready_marker))
+            && ready_markers
+                .iter()
+                .copied()
+                .all(|marker| visible.iter().any(|row| row.contains(marker)))
         {
             // The preceding waits can observe different repaint stages. Bind
             // viewport readiness and the asserted history to this one snapshot.
@@ -2935,8 +2938,8 @@ fn resized_native_history_rows(
                 .escape_debug()
                 .to_string();
             panic!(
-                "resized live viewport never contained {live_marker:?} and {ready_marker:?} \
-                 together:\n{}\nraw tail: {tail}",
+                "live viewport never contained {live_marker:?} and required markers \
+                 {ready_markers:?} together:\n{}\nraw tail: {tail}",
                 visible.join("\n")
             );
         }
@@ -2948,11 +2951,11 @@ fn resized_native_history_rows(
         .rev()
         .filter_map(|offset| {
             parser.screen_mut().set_scrollback(offset);
-            parser.screen().rows(0, resized.1).next()
+            parser.screen().rows(0, cols).next()
         })
         .collect::<Vec<_>>();
     history.extend_from_slice(&visible[..live_viewport]);
-    history
+    (history, visible)
 }
 
 fn resized_parser(

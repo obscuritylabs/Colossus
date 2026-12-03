@@ -1,5 +1,5 @@
 use super::*;
-use colossus_contracts::{PendingSessionToolTurn, WorkflowAgentOptions};
+use colossus_contracts::{ModelToolCall, PendingSessionToolTurn, WorkflowAgentOptions};
 use colossus_journal_redb::StaticKeyProvider;
 use colossus_ports::{ProviderContinuationRepository as _, RuntimeExecutionFence};
 use colossus_testkit::InMemoryProjectionStore;
@@ -233,6 +233,50 @@ impl ProviderEventObserver for RecoveryProviderEvents {
 
 #[tokio::test]
 async fn session_recovery_settles_exact_protected_results_after_restart() {
+    protected_session_recovery_after_restart(false).await;
+}
+
+#[tokio::test]
+async fn session_recovery_settles_oversized_protected_results_and_resumes_without_tools() {
+    protected_session_recovery_after_restart(true).await;
+}
+
+fn fill_protected_observation_budget(messages: &mut Vec<ModelMessage>) {
+    use colossus_tools::{MAX_MODEL_TOOL_MESSAGE_BYTES, MAX_MODEL_TOOL_TURN_BYTES};
+
+    let calls = (0..MAX_MODEL_TOOL_TURN_BYTES / MAX_MODEL_TOOL_MESSAGE_BYTES)
+        .map(|index| ModelToolCall {
+            call_id: format!("prior-title-{index}"),
+            name: "session.set_title".into(),
+            arguments: json!({"title":format!("Earlier title {index}")}),
+        })
+        .collect::<Vec<_>>();
+    let results = calls
+        .iter()
+        .map(|call| {
+            let mut result = ModelMessage {
+                role: ModelMessageRole::Tool,
+                content: "".into(),
+                tool_calls: Vec::new(),
+                tool_call_id: Some(call.call_id.clone()),
+                agent_message_origin: None,
+            };
+            let overhead = serde_json::to_vec(&result).unwrap().len();
+            result.content = "x".repeat(MAX_MODEL_TOOL_MESSAGE_BYTES - overhead).into();
+            result
+        })
+        .collect::<Vec<_>>();
+    messages.push(ModelMessage {
+        role: ModelMessageRole::Assistant,
+        content: "".into(),
+        tool_calls: calls,
+        tool_call_id: None,
+        agent_message_origin: None,
+    });
+    messages.extend(results);
+}
+
+async fn protected_session_recovery_after_restart(oversized: bool) {
     let (base, server) = scripted_messages_server(3, |step| {
         if step == 0 {
             return (
@@ -273,10 +317,26 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         tool_call_id: None,
         agent_message_origin: None,
     };
-    runtime
-        .sessions
-        .append_message(&session, run_id, user.clone(), terminal_actor())
-        .unwrap();
+    let mut source = vec![user];
+    if oversized {
+        // The final released result crosses the aggregate cap. The prefix the
+        // Messages provider actually signed still fits within it.
+        fill_protected_observation_budget(&mut source);
+    }
+    assert!(colossus_tools::model_tool_observations_within_bounds(
+        &source
+    ));
+    for message in &source {
+        let message_actor = if message.role == ModelMessageRole::User {
+            terminal_actor()
+        } else {
+            actor.clone()
+        };
+        runtime
+            .sessions
+            .append_message(&session, run_id, message.clone(), message_actor)
+            .unwrap();
+    }
     let stream_id = format!("run:{run_id}");
     runtime.journal.append(NewEvent {
         event_version: 1,
@@ -295,7 +355,7 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
     assert_eq!(requests_tools.len(), 1);
     let request = ModelRequest {
         instructions: "fixture instructions".into(),
-        messages: vec![user],
+        messages: colossus_tools::project_model_tool_observations_preserving_current_turn(&source),
         tools: requests_tools,
         max_output_tokens: None,
     };
@@ -325,7 +385,7 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
     let events = provider.tool_turn_admission_events(&context).unwrap();
     let pending = PendingSessionToolTurn {
         run_id: run_id.into(),
-        turn: 1,
+        turn: if oversized { 2 } else { 1 },
         call_ids: vec!["title-0".into()],
     };
     runtime
@@ -355,7 +415,10 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
             }),
         })
         .unwrap();
-    assert_eq!(runtime.session_messages(&session).unwrap().len(), 1);
+    assert_eq!(
+        runtime.session_messages(&session).unwrap().len(),
+        source.len()
+    );
     drop(runtime);
 
     let runtime = open_runtime(&config, workspace.path(), Some(&keys));
@@ -380,21 +443,40 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
     );
     let evidence = runtime.journal.read_stream(&stream_id).unwrap();
     assert_eq!(evidence.len(), 2);
-    assert_private_blocks_absent(&runtime, &session, 1);
-    let mut narrowed = request;
-    narrowed.tools.clear();
-    narrowed.messages = runtime
+    let settled = runtime
         .session_messages(&session)
         .unwrap()
         .into_iter()
         .map(|record| record.message)
-        .collect();
+        .collect::<Vec<_>>();
+    assert!(settled.starts_with(&source));
+    assert_eq!(settled.len(), source.len() + 2);
+    assert_eq!(
+        settled.last().unwrap().tool_call_id.as_deref(),
+        Some("title-0")
+    );
+    assert_eq!(
+        colossus_tools::model_tool_observations_within_bounds(&settled),
+        !oversized
+    );
+    let visible = serde_json::to_string(&settled).unwrap();
+    assert!(!visible.contains("PRIVATE_RECOVERY_THOUGHT"));
+    assert!(!visible.contains("EXACT_RECOVERY_SIGNATURE"));
+    let mut replay = request;
+    replay.messages.clone_from(&settled);
     let resumed = ExecutionContext {
         session_id: Some(session.clone()),
         ..ExecutionContext::default()
     };
+    if oversized {
+        assert!(matches!(
+            runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, false),
+            Err(ModelProviderError::Configuration(message)) if message.contains("observation or image bounds prevent continuation")
+        ));
+    }
+    replay.tools.clear();
     assert!(matches!(
-        runtime.recovery_provider.continuation_request("primary", &narrowed, &resumed, &options, false),
+        runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, true),
         Err(ModelProviderError::Configuration(message)) if message.contains("authorized tool schemas")
     ));
     let SessionRecoveryStatus::Link {
@@ -428,6 +510,16 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         .await
         .unwrap();
     assert_eq!(result.output, "continued");
+    assert_eq!(result.session_id.as_deref(), Some(session.as_str()));
+    assert!(
+        runtime
+            .session_messages(&session)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.message)
+            .collect::<Vec<_>>()
+            .starts_with(&settled)
+    );
     let result = runtime
         .run_model_in_session(
             "primary",
@@ -441,10 +533,30 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
     assert_eq!(result.output, "continued");
     let sent = server.await.unwrap();
     assert_eq!(sent.len(), 3);
-    assert!(sent[1].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
-    assert!(sent[1].to_string().contains("Recovery title 0"));
+    let resumed_wire = sent[1].to_string();
+    if oversized {
+        assert!(sent[1]["tools"].as_array().is_none_or(Vec::is_empty));
+        assert!(resumed_wire.contains("Colossus saved tool evidence"));
+        assert!(resumed_wire.contains("Continue now"));
+        assert!(!resumed_wire.contains("PRIVATE_RECOVERY_THOUGHT"));
+        assert!(!resumed_wire.contains("EXACT_RECOVERY_SIGNATURE"));
+    } else {
+        assert!(resumed_wire.contains("EXACT_RECOVERY_SIGNATURE_0"));
+    }
+    assert!(resumed_wire.contains("Recovery title 0"));
     assert!(sent[2]["tools"].as_array().is_none_or(Vec::is_empty));
     assert!(!sent[2].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
+    let title_changes = runtime
+        .journal
+        .read_stream(&format!("session:{session}"))
+        .unwrap();
+    assert_eq!(
+        title_changes
+            .iter()
+            .filter(|event| event.event_type == "session.title.set.v1")
+            .count(),
+        1
+    );
     assert_eq!(
         runtime
             .get_session(&session)

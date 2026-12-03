@@ -51,7 +51,7 @@ pub enum ProviderContinuationRequest {
         /// Bound reference to the retained private state.
         plan: Box<colossus_contracts::ProviderContinuationPlan>,
     },
-    /// A keyless runtime lost its checkpoint for a settled tool exchange.
+    /// A settled exchange lost its keyless checkpoint or its verified replay exceeds observation limits.
     ///
     /// The agent must use a fresh, tool-free request containing only released evidence.
     ToolEvidence,
