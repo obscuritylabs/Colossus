@@ -116,9 +116,18 @@ fn exercise_interrupt(worker_host: bool) {
 fn submit_prompt(terminal: &Terminal, prompt: &str) {
     assert!(prompt.is_ascii());
     terminal.wait("Enter sends");
+    let visible_draft_len = |text: &str| {
+        // The PTY exposes rendered cells. The welcome hint is not editable
+        // draft content and disappears when we type the first input.
+        if text == "Implement {feature}" {
+            0
+        } else {
+            text.chars().count()
+        }
+    };
     let draft_len = std::cell::Cell::new(0);
-    terminal.wait_for_composer("inspect the idle composer", |draft| {
-        draft_len.set(draft.chars().count());
+    terminal.wait_for_composer("inspect the idle composer", |text| {
+        draft_len.set(visible_draft_len(text));
         true
     });
     if draft_len.get() > 0 {
@@ -127,12 +136,14 @@ fn submit_prompt(terminal: &Terminal, prompt: &str) {
         terminal.send(&[1]); // Ctrl+A moves to the start of the draft.
         for expected in (0..draft_len.get()).rev() {
             terminal.send(b"\x1b[3~");
-            terminal.wait_for_composer("remove retained draft text", |draft| {
-                draft.chars().count() == expected
+            terminal.wait_for_composer("remove retained draft text", |text| {
+                visible_draft_len(text) == expected
             });
         }
     }
-    terminal.wait_for_composer("empty composer before typing", str::is_empty);
+    terminal.wait_for_composer("empty composer before typing", |text| {
+        visible_draft_len(text) == 0
+    });
     // Windows projects native input as individual console key records. Observe
     // each key before sending another so this fixture tests interruption even
     // when ConPTY is busy producing startup or resize output.
