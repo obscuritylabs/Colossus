@@ -1,7 +1,10 @@
 //! Explicit operator recovery of an incomplete conversation from durable evidence.
 
 use super::*;
-use colossus_contracts::{PendingSessionToolTurn, SessionRecoveryLink};
+use colossus_contracts::{
+    EventEnvelope, MAX_MODEL_TOOL_CALL_ID_BYTES, MAX_MODEL_TOOL_CALLS_PER_TURN, ModelToolCall,
+    PendingSessionToolTurn, SessionRecoveryEvidence, SessionRecoveryLink, SessionRecoveryToolCall,
+};
 
 mod evidence;
 
@@ -44,8 +47,8 @@ pub enum SessionRecoveryStatus {
         through_sequence: u64,
         /// Number of conversational messages that will be copied.
         copied_messages: usize,
-        /// Tool call IDs in the incomplete exchange, for operator review.
-        call_ids: Vec<String>,
+        /// Tool call metadata for operator review.
+        evidence: SessionRecoveryEvidence,
         /// Confirmation for this recovery plan.
         confirmation: String,
     },
@@ -74,7 +77,7 @@ enum Recovery {
     Link {
         through_sequence: u64,
         messages: Vec<SessionMessageAppend>,
-        call_ids: Vec<String>,
+        evidence: SessionRecoveryEvidence,
     },
 }
 
@@ -108,27 +111,41 @@ impl Runtime {
                 .review_recovery_effects(session_id, terminal_actor())?;
             return Ok(SessionRecoveryStatus::Reviewed);
         }
-        if let Some(link) = self.sessions.recovery_continuation(session_id)? {
+        let tail = self.recovery_source_tail(session_id)?;
+        if let Some(link) = self
+            .sessions
+            .recovery_continuation(session_id, tail.stream_version)?
+        {
             return Ok(SessionRecoveryStatus::Linked { link });
         }
         if let Some(link) = self.sessions.pending_recovery_review(session_id)? {
             return Ok(SessionRecoveryStatus::ReviewRequired { link });
         }
 
+        let epoch = self
+            .recovery_provider
+            .snapshots
+            .activation_epoch(session_id)?;
         let Some(plan) = self.assess_session_recovery(session_id)? else {
             return Ok(SessionRecoveryStatus::Healthy);
         };
-        let tail = self
-            .journal
-            .read_stream_backwards(&format!("session:{session_id}"), None, 1)?;
-        let Some(tail) = tail.first() else {
-            return Err(StoreError::NotFound("recovery source session".into()).into());
-        };
+        if self.recovery_source_tail(session_id)?.record_hash != tail.record_hash
+            || self
+                .recovery_provider
+                .snapshots
+                .activation_epoch(session_id)?
+                != epoch
+        {
+            return Err(recovery_revision_changed());
+        }
         let mode = match &plan {
             Recovery::Settle { .. } => "settle",
             Recovery::Link { .. } => "link",
         };
-        let confirmation = hex::encode(Sha256::digest(format!("{}:{mode}", tail.record_hash)));
+        let confirmation = hex::encode(Sha256::digest(format!(
+            "{}:{epoch}:{mode}",
+            tail.record_hash
+        )));
         let confirmation = &confirmation[..16];
         match action {
             SessionRecoveryAction::Inspect => Ok(match plan {
@@ -140,11 +157,11 @@ impl Runtime {
                 Recovery::Link {
                     through_sequence,
                     messages,
-                    call_ids,
+                    evidence,
                 } => SessionRecoveryStatus::Link {
                     through_sequence,
                     copied_messages: messages.len(),
-                    call_ids,
+                    evidence,
                     confirmation: confirmation.into(),
                 },
             }),
@@ -168,10 +185,11 @@ impl Runtime {
                 Recovery::Link {
                     through_sequence,
                     messages,
-                    call_ids,
+                    evidence,
                 } => {
                     let link = SessionRecoveryLink {
                         source_session_id: session_id.into(),
+                        source_revision: tail.stream_version,
                         session_id: format!(
                             "{}{}",
                             SessionRecoveryLink::SESSION_PREFIX,
@@ -179,7 +197,7 @@ impl Runtime {
                         ),
                         through_sequence,
                         copied_messages: messages.len(),
-                        call_ids,
+                        evidence,
                     };
                     self.sessions.create_recovery_continuation(
                         &link,
@@ -189,14 +207,18 @@ impl Runtime {
                     Ok(SessionRecoveryStatus::Linked { link })
                 }
             },
-            SessionRecoveryAction::Apply { .. } => Err(StoreError::Adapter(
-                "recovery confirmation changed or expired; inspect the session again".into(),
-            )
-            .into()),
+            SessionRecoveryAction::Apply { .. } => Err(recovery_revision_changed()),
             SessionRecoveryAction::ReviewEffects => {
                 unreachable!("handled before recovery assessment")
             }
         }
+    }
+
+    fn recovery_source_tail(&self, session_id: &str) -> Result<EventEnvelope, StoreError> {
+        self.journal
+            .read_stream_backwards(&format!("session:{session_id}"), None, 1)?
+            .pop()
+            .ok_or_else(|| StoreError::NotFound("recovery source session".into()))
     }
 
     fn assess_session_recovery(&self, session_id: &str) -> Result<Option<Recovery>, RuntimeError> {
@@ -209,14 +231,17 @@ impl Runtime {
         match validate_model_transcript(&canonical) {
             Ok(()) => {
                 let Some(pending) = pending else {
-                    return Ok(None);
+                    return self.link_unfinished_replay(session_id, &records);
                 };
                 if let Some(recovered) =
                     self.verified_settlement(session_id, &pending, &mut canonical)?
                 {
                     return Ok(Some(recovered));
                 }
-                Ok(Some(link_plan(&records, pending.call_ids)))
+                Ok(Some(link_plan(
+                    &records,
+                    self.unsettled_tool_evidence(session_id, &pending)?,
+                )))
             }
             Err(error) => {
                 let end = error.message_index.min(canonical.len());
@@ -235,30 +260,98 @@ impl Runtime {
                 validate_model_transcript(&canonical[..boundary]).map_err(|_| {
                     StoreError::Verification("unable to verify the recovery prefix".into())
                 })?;
-                let mut call_ids = canonical[boundary..]
+                let calls = canonical[boundary..]
                     .iter()
                     .flat_map(|message| &message.tool_calls)
-                    .take(colossus_contracts::MAX_MODEL_TOOL_CALLS_PER_TURN)
-                    .map(|call| call.call_id.clone())
+                    .take(MAX_MODEL_TOOL_CALLS_PER_TURN)
+                    .filter_map(recovery_tool_call)
                     .collect::<Vec<_>>();
-                if let Some(pending) = pending {
-                    call_ids.extend(pending.call_ids);
-                    call_ids.truncate(colossus_contracts::MAX_MODEL_TOOL_CALLS_PER_TURN);
-                }
-                Ok(Some(link_plan(&records[..boundary], call_ids)))
+                let evidence = if let Some(pending) = pending {
+                    self.unsettled_tool_evidence(session_id, &pending)?
+                } else {
+                    SessionRecoveryEvidence {
+                        run_id: records
+                            .get(boundary)
+                            .and_then(|record| printable_id(&record.run_id)),
+                        turn: None,
+                        calls,
+                    }
+                };
+                Ok(Some(link_plan(&records[..boundary], evidence)))
             }
         }
     }
+
+    fn link_unfinished_replay(
+        &self,
+        session_id: &str,
+        records: &[SessionMessage],
+    ) -> Result<Option<Recovery>, RuntimeError> {
+        let Some(assistant) = records
+            .iter()
+            .rev()
+            .find(|record| record.message.role == ModelMessageRole::Assistant)
+            .filter(|record| !record.message.tool_calls.is_empty())
+        else {
+            return Ok(None);
+        };
+        let continuations = &self.recovery_provider.continuations;
+        let replay = match continuations.load(session_id)? {
+            Some(state) => Some(state),
+            None => continuations.retired_replay(session_id)?,
+        };
+        if !replay.is_some_and(|state| state.view.replay && state.assistant == assistant.message) {
+            return Ok(None);
+        }
+        // Exact replay can still depend on the next prompt's route and tool scope.
+        // Retain a deliberate local fallback until the unfinished exchange completes.
+        Ok(Some(link_plan(
+            records,
+            SessionRecoveryEvidence {
+                run_id: printable_id(&assistant.run_id),
+                turn: None,
+                calls: assistant
+                    .message
+                    .tool_calls
+                    .iter()
+                    .filter_map(recovery_tool_call)
+                    .collect(),
+            },
+        )))
+    }
 }
 
-fn link_plan(records: &[SessionMessage], mut call_ids: Vec<String>) -> Recovery {
-    // Older pending markers could retain IDs that do not meet today's wire limits.
-    // Keep those markers in the source journal without displaying their raw IDs.
-    call_ids.retain(|id| {
-        !id.is_empty()
-            && id.len() <= colossus_contracts::MAX_MODEL_TOOL_CALL_ID_BYTES
-            && id.bytes().all(|byte| byte.is_ascii_graphic())
-    });
+fn recovery_revision_changed() -> RuntimeError {
+    StoreError::Adapter(
+        "recovery confirmation changed or expired; inspect the session again".into(),
+    )
+    .into()
+}
+
+fn printable_id(id: &str) -> Option<String> {
+    (!id.is_empty()
+        && id.len() <= MAX_MODEL_TOOL_CALL_ID_BYTES
+        && id.bytes().all(|byte| byte.is_ascii_graphic()))
+    .then(|| id.into())
+}
+
+fn recovery_tool_name(name: &str) -> Option<String> {
+    (!name.is_empty()
+        && name.len() <= MAX_MODEL_TOOL_CALL_ID_BYTES
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
+    .then(|| name.into())
+}
+
+fn recovery_tool_call(call: &ModelToolCall) -> Option<SessionRecoveryToolCall> {
+    Some(SessionRecoveryToolCall {
+        id: printable_id(&call.call_id)?,
+        name: recovery_tool_name(&call.name),
+    })
+}
+
+fn link_plan(records: &[SessionMessage], evidence: SessionRecoveryEvidence) -> Recovery {
     let mut bytes = 0_usize;
     let mut messages = Vec::new();
     for record in records.iter().rev() {
@@ -286,14 +379,14 @@ fn link_plan(records: &[SessionMessage], mut call_ids: Vec<String>) -> Recovery 
                 tool_call_id: None,
                 agent_message_origin: None,
             },
-            actor: terminal_actor(),
+            actor: system_actor("session-recovery"),
         });
     }
     messages.reverse();
     Recovery::Link {
         through_sequence: records.last().map_or(0, |record| record.sequence),
         messages,
-        call_ids,
+        evidence,
     }
 }
 

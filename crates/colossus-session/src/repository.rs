@@ -52,8 +52,9 @@ impl SessionRepository for EventSourcedSessionRepository {
     fn recovery_continuation(
         &self,
         source_id: &str,
+        source_revision: u64,
     ) -> Result<Option<colossus_contracts::SessionRecoveryLink>, StoreError> {
-        self.read_recovery_continuation(source_id)
+        self.read_recovery_continuation(source_id, source_revision)
     }
 
     fn create_recovery_continuation(

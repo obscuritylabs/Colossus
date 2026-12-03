@@ -117,6 +117,8 @@ local journal and shows a confirmation for the available action.
 1. Use the displayed `/session recover apply CONFIRMATION` command. Colossus
    settles the original turn when the saved provider exchange and every outcome
    can be verified. Continue with a new prompt once settlement finishes.
+   If the saved exchange requires an older provider route or tool scope, run
+   `/session recover` again for a linked continuation.
 2. When the original turn cannot be settled, the command creates a linked
    conversation with bounded user and assistant text from the last validated
    history. Run `/session recover open` to switch to it. The source retains its

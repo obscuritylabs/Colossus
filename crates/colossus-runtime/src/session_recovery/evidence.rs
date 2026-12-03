@@ -1,13 +1,76 @@
 //! Bind a protected provider candidate to the exact released outcomes of its run.
 
 use super::*;
-use colossus_contracts::{EventEnvelope, WorkflowAgentOptions};
+use colossus_contracts::WorkflowAgentOptions;
 
 const RUN_EVENT_PAGE: usize = 128;
 const MAX_RECOVERY_RUN_EVENTS: usize = 8192;
 const MAX_RECOVERY_RESULT_BYTES: usize = 16 * 1024 * 1024;
 
 impl Runtime {
+    pub(super) fn unsettled_tool_evidence(
+        &self,
+        session_id: &str,
+        pending: &PendingSessionToolTurn,
+    ) -> Result<SessionRecoveryEvidence, StoreError> {
+        let run_id = printable_id(&pending.run_id);
+        let mut calls = pending
+            .call_ids
+            .iter()
+            .filter_map(|id| {
+                Some(SessionRecoveryToolCall {
+                    id: printable_id(id)?,
+                    name: None,
+                })
+            })
+            .collect::<Vec<_>>();
+        if let Some(run_id) = &run_id {
+            self.read_started_tool_names(session_id, run_id, pending, &mut calls)?;
+        }
+        Ok(SessionRecoveryEvidence {
+            run_id,
+            turn: Some(pending.turn),
+            calls,
+        })
+    }
+
+    fn read_started_tool_names(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        pending: &PendingSessionToolTurn,
+        calls: &mut [SessionRecoveryToolCall],
+    ) -> Result<(), StoreError> {
+        let stream_id = format!("run:{run_id}");
+        let mut after = 0_u64;
+        let mut inspected = 0_usize;
+        while calls.iter().any(|call| call.name.is_none()) && inspected < MAX_RECOVERY_RUN_EVENTS {
+            let page = self
+                .journal
+                .read_stream_from(&stream_id, after, RUN_EVENT_PAGE)?;
+            if page.is_empty() {
+                break;
+            }
+            inspected = inspected.saturating_add(page.len());
+            for event in page {
+                after = event.stream_version;
+                if event.event_type != "tool.call.started.v1"
+                    || !belongs_to_pending(&event, session_id, pending)
+                {
+                    continue;
+                }
+                let payload = self.journal.decrypt_payload(&event)?;
+                if payload["turn"].as_u64() != Some(u64::from(pending.turn)) {
+                    continue;
+                }
+                if let Some(call) = calls.iter_mut().find(|call| payload["call_id"] == call.id) {
+                    call.name = payload["name"].as_str().and_then(recovery_tool_name);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn verified_settlement(
         &self,
         session_id: &str,

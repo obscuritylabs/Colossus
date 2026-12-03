@@ -11,11 +11,12 @@ impl EventSourcedSessionRepository {
     pub(super) fn read_recovery_continuation(
         &self,
         source_id: &str,
+        source_revision: u64,
     ) -> Result<Option<SessionRecoveryLink>, StoreError> {
         validate_session_id(source_id)?;
         let tail =
             self.journal
-                .read_stream_from(&format!("session-recovery-source:{source_id}"), 0, 1)?;
+                .read_stream_from(&source_link_stream(source_id, source_revision), 0, 1)?;
         let Some(event) = tail.first() else {
             return Ok(None);
         };
@@ -25,6 +26,7 @@ impl EventSourcedSessionRepository {
         if event.event_type != LINKED
             || event.context.session_id.as_deref() != Some(source_id)
             || link.source_session_id != source_id
+            || link.source_revision != source_revision
             || !link
                 .session_id
                 .starts_with(SessionRecoveryLink::SESSION_PREFIX)
@@ -49,12 +51,13 @@ impl EventSourcedSessionRepository {
                 .session_id
                 .starts_with(SessionRecoveryLink::SESSION_PREFIX)
             || link.session_id == link.source_session_id
+            || link.source_revision == 0
             || link.copied_messages != messages.len()
-            || link.call_ids.len() > colossus_contracts::MAX_MODEL_TOOL_CALLS_PER_TURN
-            || link.call_ids.iter().any(|id| {
-                id.is_empty()
-                    || id.len() > colossus_contracts::MAX_MODEL_TOOL_CALL_ID_BYTES
-                    || !id.bytes().all(|byte| byte.is_ascii_graphic())
+            || link.evidence.calls.len() > colossus_contracts::MAX_MODEL_TOOL_CALLS_PER_TURN
+            || link.evidence.calls.iter().any(|call| {
+                call.id.is_empty()
+                    || call.id.len() > colossus_contracts::MAX_MODEL_TOOL_CALL_ID_BYTES
+                    || !call.id.bytes().all(|byte| byte.is_ascii_graphic())
             })
         {
             return Err(StoreError::Adapter(
@@ -64,7 +67,14 @@ impl EventSourcedSessionRepository {
         let source = self
             .get_session(&link.source_session_id)?
             .ok_or_else(|| StoreError::NotFound("recovery source session".into()))?;
-        if link.through_sequence > source.message_count {
+        let current =
+            self.journal
+                .read_stream_backwards(&Self::stream(&link.source_session_id), None, 1)?;
+        if link.through_sequence > source.message_count
+            || current
+                .first()
+                .is_none_or(|event| event.stream_version != link.source_revision)
+        {
             return Err(StoreError::Verification(
                 "invalid recovery message boundary".into(),
             ));
@@ -120,7 +130,7 @@ impl EventSourcedSessionRepository {
         }
         events.push(NewEvent {
             event_version: 1,
-            stream_id: format!("session-recovery-source:{}", link.source_session_id),
+            stream_id: source_link_stream(&link.source_session_id, link.source_revision),
             expected_stream_version: 0,
             classification: EventClassification::Domain,
             event_type: LINKED.into(),
@@ -212,4 +222,8 @@ impl EventSourcedSessionRepository {
         })?;
         Ok(())
     }
+}
+
+fn source_link_stream(source_id: &str, source_revision: u64) -> String {
+    format!("session-recovery-source:{source_id}:{source_revision}")
 }

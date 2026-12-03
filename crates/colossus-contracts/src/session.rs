@@ -330,19 +330,43 @@ pub struct PendingSessionToolTurn {
 pub struct SessionRecoveryLink {
     /// Incomplete conversation retained for inspection.
     pub source_session_id: String,
+    /// Assessed source stream revision. A later interruption can create its own link.
+    pub source_revision: u64,
     /// New conversation created from the validated prefix.
     pub session_id: String,
     /// Last validated message sequence eligible for copying.
     pub through_sequence: u64,
     /// Number of bounded conversational messages copied.
     pub copied_messages: usize,
-    /// Calls from the incomplete exchange that the operator may need to reconcile.
-    pub call_ids: Vec<String>,
+    /// Safe lineage and action names for effects that may need operator reconciliation.
+    pub evidence: SessionRecoveryEvidence,
 }
 
 impl SessionRecoveryLink {
     /// Identifier prefix for recovery branches. Keeps ordinary turn admission reads unchanged.
     pub const SESSION_PREFIX: &str = "recovered-";
+}
+
+/// Bounded display-oriented evidence without executable arguments or results.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRecoveryEvidence {
+    /// Run that was interrupted, when the evidence supplies an identity.
+    pub run_id: Option<String>,
+    /// One-based position within that run, when known.
+    pub turn: Option<u16>,
+    /// Calls from the incomplete exchange that the operator may need to reconcile.
+    pub calls: Vec<SessionRecoveryToolCall>,
+}
+
+/// One verified call identity with an optional trusted tool name.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRecoveryToolCall {
+    /// Provider call identity.
+    pub id: String,
+    /// Tool name from bounded canonical evidence, when available.
+    pub name: Option<String>,
 }
 
 /// A provider-visible conversation violates tool call/result ordering.

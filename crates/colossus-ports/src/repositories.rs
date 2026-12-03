@@ -81,6 +81,7 @@ pub trait SessionRepository: Send + Sync {
     fn recovery_continuation(
         &self,
         _source_id: &str,
+        _source_revision: u64,
     ) -> Result<Option<colossus_contracts::SessionRecoveryLink>, StoreError> {
         Ok(None)
     }

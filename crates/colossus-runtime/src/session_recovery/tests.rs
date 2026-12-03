@@ -56,7 +56,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         let before_inspect = runtime.journal.head().unwrap();
         let SessionRecoveryStatus::Link {
             confirmation,
-            call_ids,
+            evidence,
             through_sequence,
             copied_messages,
         } = runtime
@@ -68,7 +68,14 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         assert_eq!(before_inspect, runtime.journal.head().unwrap());
         assert_eq!(through_sequence, 3);
         assert_eq!(copied_messages, 3);
-        assert_eq!(call_ids, [call_id]);
+        assert_eq!(evidence.run_id.as_deref(), Some("legacy-run"));
+        assert_eq!(
+            evidence.calls,
+            [SessionRecoveryToolCall {
+                id: call_id.into(),
+                name: Some("test.write".into())
+            }]
+        );
         assert!(
             runtime
                 .recover_session(
@@ -140,6 +147,51 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
                 .unwrap()
                 .is_none()
         );
+        let mut resolved_call = message(ModelMessageRole::Tool, "restored by operator fixture");
+        resolved_call.tool_call_id = Some(call_id.into());
+        runtime
+            .sessions
+            .append_message(&source, "legacy-run", resolved_call, terminal_actor())
+            .unwrap();
+        runtime
+            .sessions
+            .append_message(
+                &source,
+                "legacy-run",
+                message(ModelMessageRole::Assistant, "finished"),
+                terminal_actor(),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .recover_session(&source, SessionRecoveryAction::Inspect)
+                .unwrap(),
+            SessionRecoveryStatus::Healthy,
+        );
+        let mut next = message(ModelMessageRole::Assistant, "another unfinished turn");
+        next.tool_calls.push(ModelToolCall {
+            call_id: "later-call".into(),
+            name: "test.write".into(),
+            arguments: json!({}),
+        });
+        runtime
+            .sessions
+            .append_message(&source, "later-run", next, terminal_actor())
+            .unwrap();
+        let SessionRecoveryStatus::Link { confirmation, .. } = runtime
+            .recover_session(&source, SessionRecoveryAction::Inspect)
+            .unwrap()
+        else {
+            panic!("a later interrupted revision must get its own recovery plan");
+        };
+        let SessionRecoveryStatus::Linked { link: later } = runtime
+            .recover_session(&source, SessionRecoveryAction::Apply { confirmation })
+            .unwrap()
+        else {
+            panic!("applying new recovery should return its own link");
+        };
+        assert_ne!(link.session_id, later.session_id);
+        assert!(later.source_revision > link.source_revision);
         runtime.journal.verify().unwrap();
     }
 }
@@ -171,6 +223,19 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
         session_id: Some(source.clone()),
         ..ExecutionContext::default()
     };
+    runtime
+        .journal
+        .append(NewEvent {
+            event_version: 1,
+            stream_id: format!("run:{}", pending.run_id),
+            expected_stream_version: 0,
+            classification: EventClassification::Domain,
+            event_type: "tool.call.started.v1".into(),
+            actor: system_actor("agent"),
+            context: run.clone(),
+            payload: json!({"turn":1,"call_id":"possibly-executed","name":"test.write"}),
+        })
+        .unwrap();
     runtime.native_session_lifecycle.begin_run(&run).unwrap();
     assert!(
         runtime
@@ -180,7 +245,7 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
     runtime.native_session_lifecycle.finish_run(&pending.run_id);
     let SessionRecoveryStatus::Link {
         confirmation,
-        call_ids,
+        evidence,
         ..
     } = runtime
         .recover_session(&source, SessionRecoveryAction::Inspect)
@@ -188,7 +253,15 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
     else {
         panic!("missing evidence requires a linked continuation");
     };
-    assert_eq!(call_ids, ["possibly-executed"]);
+    assert_eq!(evidence.run_id.as_deref(), Some("lost-run"));
+    assert_eq!(evidence.turn, Some(1));
+    assert_eq!(
+        evidence.calls,
+        [SessionRecoveryToolCall {
+            id: "possibly-executed".into(),
+            name: Some("test.write".into())
+        }]
+    );
     assert!(matches!(
         runtime
             .recover_session(&source, SessionRecoveryAction::Apply { confirmation })

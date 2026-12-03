@@ -1,6 +1,7 @@
 //! Parse explicit terminal recovery actions and render the owning runtime's response.
 
 use super::*;
+use colossus_contracts::SessionRecoveryEvidence;
 use colossus_runtime::{SessionRecoveryAction, SessionRecoveryStatus};
 
 pub(super) struct Command {
@@ -50,8 +51,8 @@ pub(super) fn present(result: &mut HostCommandResult, status: SessionRecoverySta
         SessionRecoveryStatus::Settle { run_id, turn, confirmation } => format!(
             "Run {run_id}, turn {turn}, has complete recorded outcomes and a valid recovery candidate. Run /session recover apply {confirmation} to settle this conversation from the saved evidence."
         ),
-        SessionRecoveryStatus::Link { through_sequence, copied_messages, call_ids, confirmation } => {
-            let calls = review_call_guidance(&call_ids);
+        SessionRecoveryStatus::Link { through_sequence, copied_messages, evidence, confirmation } => {
+            let calls = review_call_guidance(&evidence);
             format!(
                 "Continue in a linked conversation with {copied_messages} text messages through validated message {through_sequence}. {calls} The source history remains available. Run /session recover apply {confirmation} to create the continuation."
             )
@@ -64,7 +65,7 @@ pub(super) fn present(result: &mut HostCommandResult, status: SessionRecoverySta
             link.session_id, link.copied_messages, link.through_sequence
         ),
         SessionRecoveryStatus::ReviewRequired { link } => {
-            let calls = review_call_guidance(&link.call_ids);
+            let calls = review_call_guidance(&link.evidence);
             let source = link.source_session_id;
             format!(
                 "You can ask a new question with agent tools paused. Open the source with /resume {source}. {calls} Return here and run /session recover review-effects when you are ready to resume normal tool policy."
@@ -76,13 +77,26 @@ pub(super) fn present(result: &mut HostCommandResult, status: SessionRecoverySta
     result.continue_queue = false;
 }
 
-fn review_call_guidance(call_ids: &[String]) -> String {
-    if call_ids.is_empty() {
-        "Review the source conversation for effects that may have occurred.".into()
-    } else {
-        format!(
-            "Review the possible effects of tool calls {}.",
-            call_ids.join(", ")
-        )
+fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
+    let origin = match (&evidence.run_id, evidence.turn) {
+        (Some(run), Some(turn)) => format!("Run {run}, turn {turn}. "),
+        (Some(run), None) => format!("Run {run}. "),
+        (None, Some(turn)) => format!("Tool turn {turn}. "),
+        (None, None) => String::new(),
+    };
+    if evidence.calls.is_empty() {
+        return format!(
+            "{origin}Review the source conversation and audit records for effects that may have occurred."
+        );
     }
+    let calls = evidence
+        .calls
+        .iter()
+        .map(|call| match &call.name {
+            Some(name) => format!("{name} ({})", call.id),
+            None => format!("{} (tool name unavailable)", call.id),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{origin}Review the possible effects of {calls}.")
 }

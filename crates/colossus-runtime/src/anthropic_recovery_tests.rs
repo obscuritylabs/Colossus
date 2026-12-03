@@ -227,7 +227,7 @@ fn open_runtime(
 
 #[tokio::test]
 async fn session_recovery_settles_exact_protected_results_after_restart() {
-    let (base, server) = scripted_messages_server(1, |step| {
+    let (base, server) = scripted_messages_server(2, |step| {
         (
             200,
             "application/json",
@@ -345,6 +345,7 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
             effort,
         )
         .unwrap();
+    drop(resolved);
     let events = provider.tool_turn_admission_events(&context).unwrap();
     let pending = PendingSessionToolTurn {
         run_id: run_id.into(),
@@ -393,10 +394,7 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         runtime.recover_session(&session, apply.clone()).unwrap(),
         SessionRecoveryStatus::Settled
     );
-    assert_eq!(
-        runtime.recover_session(&session, apply).unwrap(),
-        SessionRecoveryStatus::Healthy
-    );
+    assert!(runtime.recover_session(&session, apply).is_err());
     assert!(
         runtime
             .sessions
@@ -407,6 +405,39 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
     let evidence = runtime.journal.read_stream(&stream_id).unwrap();
     assert_eq!(evidence.len(), 2);
     assert_private_blocks_absent(&runtime, &session, 1);
+    let mut narrowed = request;
+    narrowed.tools.clear();
+    narrowed.messages = runtime
+        .session_messages(&session)
+        .unwrap()
+        .into_iter()
+        .map(|record| record.message)
+        .collect();
+    let resumed = ExecutionContext {
+        session_id: Some(session.clone()),
+        ..ExecutionContext::default()
+    };
+    assert!(matches!(
+        runtime.recovery_provider.continuation_request("primary", &narrowed, &resumed, &options, false),
+        Err(ModelProviderError::Configuration(message)) if message.contains("authorized tool schemas")
+    ));
+    let SessionRecoveryStatus::Link {
+        confirmation,
+        evidence,
+        ..
+    } = runtime
+        .recover_session(&session, SessionRecoveryAction::Inspect)
+        .unwrap()
+    else {
+        panic!("a narrowed continuation must have a linked fallback");
+    };
+    assert_eq!(evidence.calls[0].name.as_deref(), Some("session.set_title"));
+    let SessionRecoveryStatus::Linked { link } = runtime
+        .recover_session(&session, SessionRecoveryAction::Apply { confirmation })
+        .unwrap()
+    else {
+        panic!("applying linked fallback must create a safe continuation");
+    };
     drop(runtime);
 
     let runtime = open_runtime(&config, workspace.path(), Some(&keys));
@@ -421,10 +452,23 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         .await
         .unwrap();
     assert_eq!(result.output, "continued");
+    let result = runtime
+        .run_model_in_session(
+            "primary",
+            "fixture instructions",
+            "Review possible effects",
+            Some(1),
+            &link.session_id,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.output, "continued");
     let sent = server.await.unwrap();
-    assert_eq!(sent.len(), 1);
+    assert_eq!(sent.len(), 2);
     assert!(sent[0].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
     assert!(sent[0].to_string().contains("Recovery title 0"));
+    assert!(sent[1]["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(!sent[1].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
     assert_eq!(
         runtime
             .get_session(&session)
