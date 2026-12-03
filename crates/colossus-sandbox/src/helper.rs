@@ -989,15 +989,7 @@ pub(super) fn supervise_windows_job(
     };
     // Descendants can retain the captured pipes after their leader exits.
     // Drain the exact Job before joining readers or releasing its isolation.
-    if !child
-        .wait_tree_timeout(Duration::ZERO)
-        .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
-    {
-        child
-            .terminate(0xC000_013A)
-            .map_err(|error| SandboxHelperError::Execution(error.to_string()))?;
-        wait_for_windows_termination(&child)?;
-    }
+    drain_windows_job_descendants(&child)?;
     stdin.finish();
     stdout_handle
         .join()
@@ -1062,25 +1054,47 @@ pub(super) fn windows_resource_limit(
 }
 
 #[cfg(target_os = "windows")]
+pub(super) fn drain_windows_job_descendants(
+    child: &colossus_windows_process::SandboxedChild,
+) -> Result<(), SandboxHelperError> {
+    if !child
+        .wait_tree_timeout(Duration::ZERO)
+        .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
+    {
+        child
+            .terminate(0xC000_013A)
+            .map_err(|error| SandboxHelperError::Execution(error.to_string()))?;
+        wait_for_windows_termination(child)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
 pub(super) fn wait_for_windows_termination(
     child: &colossus_windows_process::SandboxedChild,
 ) -> Result<u32, SandboxHelperError> {
-    if !child
-        .wait_tree_timeout(Duration::from_secs(5))
-        .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
-    {
-        return Err(SandboxHelperError::Execution(
-            "Windows Job Object termination could not be confirmed".into(),
-        ));
-    }
-    child
-        .wait_timeout(Duration::ZERO)
+    let cleanup = Duration::from_secs(5);
+    let started = Instant::now();
+    // The process handle and Job accounting are separate observations. Wait for
+    // both within one cleanup budget rather than requiring an instantaneous exit
+    // code at the point the Job first reports zero active processes.
+    let code = child
+        .wait_timeout(cleanup)
         .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
         .ok_or_else(|| {
             SandboxHelperError::Execution(
-                "Windows Job Object termination could not be confirmed".into(),
+                "Windows Job leader did not signal exit within the cleanup deadline".into(),
             )
-        })
+        })?;
+    if !child
+        .wait_tree_timeout(cleanup.saturating_sub(started.elapsed()))
+        .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
+    {
+        return Err(SandboxHelperError::Execution(
+            "Windows Job Object still contained processes at the cleanup deadline".into(),
+        ));
+    }
+    Ok(code)
 }
 
 #[cfg(target_os = "macos")]

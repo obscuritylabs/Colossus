@@ -336,52 +336,83 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
 }
 
 #[cfg(target_os = "windows")]
-#[test]
-fn windows_job_drains_descendants_and_preserves_the_leader_exit() {
-    let system = colossus_windows_native::system_windows_directory().expect("Windows directory");
-    let root = tempdir().expect("owned scratch workspace");
-    let script = r#"@echo off
-start "" /B "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText([IO.Path]::Combine($env:TEMP,'descendant.ready'),'ready'); [Threading.Thread]::Sleep(8000); [Console]::WriteLine('DESCENDANT_OUTLIVED_LEADER')"
-if errorlevel 1 exit /B 90
-for /L %%I in (1,1,2147483647) do if exist "%TEMP%\descendant.ready" goto alive
-exit /B 91
-:alive
-echo OWNED_JOB_LEADER
-exit /B 17
-"#;
-    std::fs::write(root.path().join("leader.cmd"), script.replace('\n', "\r\n"))
-        .expect("write workspace fixture");
-    let mut job = helper_job_fixture();
-    job.schema_version = 4;
-    job.cancel_only = true;
-    job.deadline_unix_ms = Some(i128::MAX);
-    job.job_id = uuid::Uuid::now_v7().to_string();
-    job.executable = system.join("System32/cmd.exe");
-    job.process.cwd = root.path().into();
-    job.process.args = ["/D", "/S", "/C", "leader.cmd"].map(str::to_owned).into();
-    job.obligations.sandbox_backend = "windows_job".into();
-    job.obligations.filesystem = vec![colossus_contracts::FilesystemGrant {
-        root: root.path().display().to_string(),
-        mode: "read".into(),
-    }];
-    job.obligations.timeout_ms = 20_000;
-    job.obligations.max_output_bytes = 4096;
-    job.obligations.max_processes = 8;
-    job.obligations.max_memory_bytes = 256 * 1024 * 1024;
-    job.timeout_ms = 13_000;
-    job.temporary_root = Some(root.path().into());
-    let (input, _stop) = std::io::pipe().expect("control pipe");
-    let control = super::HelperControl::new(input, &job.obligations, job.streaming);
-    let result = super::execute_sandbox_job(job, &[7_u8; 32], Some(&control))
-        .expect("controlled Job and capture cleanup");
-    let stdout = BASE64
-        .decode(result.stdout_base64)
-        .expect("captured stdout");
-    let stdout = String::from_utf8_lossy(&stdout);
-    assert_eq!(result.exit_code, Some(17), "leader result, stdout={stdout}");
-    assert!(!result.stopped && !result.timed_out);
-    assert!(stdout.lines().any(|line| line == "OWNED_JOB_LEADER"));
-    assert!(!stdout.contains("DESCENDANT_OUTLIVED_LEADER"), "{stdout}");
+#[tokio::test]
+async fn windows_job_drains_descendants_and_preserves_the_leader_exit() {
+    use colossus_windows_native::{ExclusiveAppContainerProfile, system_windows_directory};
+    use colossus_windows_process::{PrivateReader, SpawnRequest};
+    use std::io::Write as _;
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    let system = system_windows_directory().expect("Windows directory");
+    let system32 = system.join("System32");
+    let home_root = std::env::var_os("COLOSSUS_NATIVE_TEST_ROOT")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .expect("absolute native test parent");
+    let home = tempfile::tempdir_in(home_root).expect("owned scratch home");
+    let home_path = home.path().to_string_lossy().into_owned();
+    let mut nonce = [0_u8; 16];
+    getrandom::fill(&mut nonce).expect("random fixture package nonce");
+    let package = format!("colossus.browser.{}", hex::encode(nonce));
+    let mut profile =
+        ExclusiveAppContainerProfile::create(&package).expect("exact networkless fixture profile");
+    let mut child = colossus_windows_process::spawn(&SpawnRequest {
+        executable: system32.join("cmd.exe"),
+        arguments: vec![
+            "/D".into(),
+            "/S".into(),
+            "/C".into(),
+            r#"start "" /B cmd.exe /D /S /C "for /L %I in (1,1,2147483647) do @ver >NUL" & echo OWNED-JOB-READY & set /p "OWNED_JOB_EXIT=" & exit /B 17"#.into(),
+        ],
+        cwd: system32.clone(),
+        environment: BTreeMap::from([
+            ("SystemRoot".into(), system.to_string_lossy().into_owned()),
+            ("PATH".into(), system32.to_string_lossy().into_owned()),
+            ("USERPROFILE".into(), home_path.clone()),
+            ("LOCALAPPDATA".into(), home_path.clone()),
+            ("APPDATA".into(), home_path.clone()),
+            ("TEMP".into(), home_path.clone()),
+            ("TMP".into(), home_path),
+        ]),
+        appcontainer_sid: profile.sid_string().expect("package SID"),
+        max_processes: 8,
+        max_memory_bytes: 256 * 1024 * 1024,
+        proxy_port: None,
+        network_filter_id: None,
+    })
+    .expect("atomic AppContainer and Job launch");
+    let mut input = child.stdin.take().expect("leader input");
+    let (reader, lease) = PrivateReader::from_file(child.stdout.take().expect("Job stdout"))
+        .expect("bounded Job stdout reader");
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line))
+        .await
+        .expect("leader readiness deadline")
+        .expect("leader readiness");
+    assert_eq!(line.trim(), "OWNED-JOB-READY");
+    input.write_all(b"complete\r\n").expect("let leader exit");
+    assert_eq!(
+        child.wait_timeout(Duration::from_secs(2)).unwrap(),
+        Some(17)
+    );
+    let descendants = child.observe_process_tree().expect("inspect exact Job");
+    assert_eq!(descendants.len(), 1, "a descendant outlives its leader");
+    assert_ne!(descendants[0].process_id(), child.pid);
+    profile
+        .verify_process(descendants[0].process_handle())
+        .expect("same AppContainer");
+    drop(descendants);
+
+    super::drain_windows_job_descendants(&child).expect("drain the exact Job");
+    assert!(child.wait_tree_timeout(Duration::ZERO).unwrap());
+    assert_eq!(child.wait_timeout(Duration::ZERO).unwrap(), Some(17));
+    drop(reader);
+    lease.cancel();
+    assert!(lease.drain(Duration::from_secs(2)));
+    drop(child);
+    profile.close().expect("retire the exact fixture package");
 }
 
 #[test]
@@ -647,7 +678,10 @@ fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
         let mut controlled = SandboxJob {
             schema_version: 4,
             cancel_only: true,
-            deadline_unix_ms: Some(i128::MAX),
+            deadline_unix_ms: Some(
+                time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
+                    + i128::from(job.timeout_ms),
+            ),
             executable: PathBuf::from("/bin/sh"),
             ..job
         };
