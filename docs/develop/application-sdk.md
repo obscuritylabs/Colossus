@@ -998,7 +998,10 @@ checks to cancellation and response operations.
 
 Private worker protocol 30 adds an authenticated interrupt frame for attached TUI
 agent turns. The frame targets the same operation as cooperative cancellation.
-Use matching client and worker builds, and restart older workers after updating.
+Protocol 31 adds the authenticated TUI session recovery request.
+It inspects local session state, applies an operator-confirmed recovery, and
+records effect review in a linked continuation. Use matching client and worker
+builds, and restart older workers after updating.
 
 Loopback limits bound resource consumption but cannot guarantee availability against a
 hostile local process, including one running as another OS user: loopback TCP does not

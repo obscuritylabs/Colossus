@@ -80,6 +80,7 @@ pub(super) fn operation_name(operation: &WorkerOperation) -> &'static str {
         WorkerOperation::SessionCatalog { .. } => "session_catalog",
         WorkerOperation::SessionLifecycle { .. } => "session_lifecycle",
         WorkerOperation::SessionSetArchived { .. } => "session_set_archived",
+        WorkerOperation::SessionRecovery { .. } => "session_recovery",
         WorkerOperation::SessionMessages { .. } => "session_messages",
         WorkerOperation::SessionMessagesPage { .. } => "session_messages_page",
         WorkerOperation::SessionTranscriptPage { .. } => "session_transcript_page",

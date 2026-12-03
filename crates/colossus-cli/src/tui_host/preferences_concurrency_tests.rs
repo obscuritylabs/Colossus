@@ -154,6 +154,128 @@ async fn command(
     .expect("preference command")
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
+    use colossus_contracts::{Actor, EventClassification, ExecutionContext, NewEvent};
+    use colossus_journal_redb::{DisabledCheckpointSigner, PlaintextKeyProvider, RedbEventJournal};
+    use colossus_ports::EventJournal;
+    use colossus_presentation::TerminalDocumentRenderer;
+    use colossus_runtime::StorageAdapter;
+
+    let source = "test-incomplete-conversation";
+    let renderer = TerminalDocumentRenderer::new(TerminalPreferences::default(), 100);
+    let rendered = |result: &HostCommandResult| {
+        renderer
+            .render(&result.document)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for worker in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = fixture_config(directory.path());
+        config.storage.adapter = StorageAdapter::Redb;
+        let journal = RedbEventJournal::open(
+            &config.storage.path,
+            Arc::new(PlaintextKeyProvider),
+            Arc::new(DisabledCheckpointSigner),
+        )
+        .unwrap();
+        let run = "test-incomplete-run";
+        for (version, event_type, payload) in [
+            (
+                0,
+                "session.created.v1",
+                json!({"title":"Retained conversation"}),
+            ),
+            (
+                1,
+                "session.message.appended.v1",
+                json!({
+                    "run_id": run, "sequence": 1,
+                    "message":{
+                        "role":"user", "content":"Question before interruption", "tool_call_id":null, "tool_calls":[]
+                    }
+                }),
+            ),
+            (
+                2,
+                "session.tool_turn.pending.v1",
+                json!({"run_id":run,"turn":1,"call_ids":["missing-outcome"]}),
+            ),
+        ] {
+            journal
+                .append(NewEvent {
+                    event_version: 1,
+                    stream_id: format!("session:{source}"),
+                    expected_stream_version: version,
+                    classification: EventClassification::Domain,
+                    event_type: event_type.into(),
+                    actor: Actor {
+                        actor_type: ActorType::User,
+                        id: "terminal-user".into(),
+                    },
+                    context: ExecutionContext {
+                        correlation_id: run.into(),
+                        session_id: Some(source.into()),
+                        run_id: Some(run.into()),
+                        ..Default::default()
+                    },
+                    payload,
+                })
+                .unwrap();
+        }
+        drop(journal);
+        let fixture = if worker {
+            Some(WorkerFixture::open_with_config(directory.path(), &config).await)
+        } else {
+            None
+        };
+        let host = match &fixture {
+            Some(fixture) => fixture.host.clone(),
+            None => embedded_host_with_config(directory.path(), &config).0,
+        };
+        let inspect = command(host.as_ref(), source, "session", "recover").await;
+        assert!(!inspect.continue_queue);
+        let text = rendered(&inspect);
+        assert!(text.contains("missing-outcome"));
+        let token = text
+            .split_once("/session recover apply ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let applied = command(
+            host.as_ref(),
+            source,
+            "session",
+            &format!("recover apply {token}"),
+        )
+        .await;
+        assert!(rendered(&applied).contains("/session recover open"));
+        assert!(!applied.continue_queue);
+        let opened = command(host.as_ref(), source, "session", "recover open").await;
+        let (linked, page, _) = opened.session.unwrap();
+        assert_ne!(linked, source);
+        assert_eq!(
+            page.messages[0].message.content.plain_text(),
+            "Question before interruption"
+        );
+        let review = command(host.as_ref(), &linked, "session", "recover").await;
+        let text = rendered(&review);
+        assert!(text.contains("agent tools paused"));
+        assert!(text.contains(source));
+        assert!(text.contains("missing-outcome"));
+        let reviewed = command(host.as_ref(), &linked, "session", "recover review-effects").await;
+        assert!(rendered(&reviewed).contains("Effect review recorded"));
+        drop(host);
+        if let Some(fixture) = fixture {
+            fixture.stop().await;
+        }
+    }
+}
+
 async fn assert_read_only_transcript_export(
     host: &dyn InteractiveHost,
     root: &Path,

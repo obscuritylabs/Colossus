@@ -1,4 +1,8 @@
 use super::*;
+use colossus_contracts::{
+    AgentMessageOrigin, AgentMessageSender, ModelToolCall, PendingSessionToolTurn,
+    WorkflowAgentOptions,
+};
 use colossus_journal_redb::StaticKeyProvider;
 use colossus_ports::{ProviderContinuationRepository as _, RuntimeExecutionFence};
 use colossus_testkit::InMemoryProjectionStore;
@@ -219,6 +223,376 @@ fn open_runtime(
         options = options.with_shared_storage(storage).unwrap();
     }
     Runtime::open_with_options(config, Arc::new(DenyApproval), None, options).unwrap()
+}
+
+struct RecoveryProviderEvents;
+
+#[async_trait]
+impl ProviderEventObserver for RecoveryProviderEvents {
+    async fn observe(&mut self, _event: ProviderEvent) -> Result<(), ModelProviderError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn session_recovery_settles_exact_protected_results_after_restart() {
+    protected_session_recovery_after_restart(false).await;
+}
+
+#[tokio::test]
+async fn session_recovery_settles_oversized_protected_results_and_resumes_without_tools() {
+    protected_session_recovery_after_restart(true).await;
+}
+
+fn fill_protected_observation_budget(messages: &mut Vec<ModelMessage>) {
+    use colossus_tools::{MAX_MODEL_TOOL_MESSAGE_BYTES, MAX_MODEL_TOOL_TURN_BYTES};
+
+    let calls = (0..MAX_MODEL_TOOL_TURN_BYTES / MAX_MODEL_TOOL_MESSAGE_BYTES)
+        .map(|index| ModelToolCall {
+            call_id: format!("prior-title-{index}"),
+            name: "session.set_title".into(),
+            arguments: json!({"title":format!("Earlier title {index}")}),
+        })
+        .collect::<Vec<_>>();
+    let results = calls
+        .iter()
+        .map(|call| {
+            let mut result = ModelMessage {
+                role: ModelMessageRole::Tool,
+                content: "".into(),
+                tool_calls: Vec::new(),
+                tool_call_id: Some(call.call_id.clone()),
+                agent_message_origin: None,
+            };
+            let overhead = serde_json::to_vec(&result).unwrap().len();
+            result.content = "x".repeat(MAX_MODEL_TOOL_MESSAGE_BYTES - overhead).into();
+            result
+        })
+        .collect::<Vec<_>>();
+    messages.push(ModelMessage {
+        role: ModelMessageRole::Assistant,
+        content: "".into(),
+        tool_calls: calls,
+        tool_call_id: None,
+        agent_message_origin: None,
+    });
+    messages.extend(results);
+    messages.extend([
+        ModelMessage {
+            role: ModelMessageRole::Assistant,
+            content: "Earlier results recorded".into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            agent_message_origin: None,
+        },
+        // The earlier exchange is complete. Peer input resumes generation
+        // within the same human observation budget.
+        ModelMessage {
+            role: ModelMessageRole::User,
+            content: "One more check".into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            agent_message_origin: Some(AgentMessageOrigin {
+                message_id: "peer-inbox-item".into(),
+                sender: AgentMessageSender::Participant {
+                    participant_id: "peer-agent".into(),
+                },
+                recipient_id: "current-agent".into(),
+            }),
+        },
+    ]);
+}
+
+async fn protected_session_recovery_after_restart(oversized: bool) {
+    let (base, server) = scripted_messages_server(3, |step| {
+        if step == 0 {
+            return (
+                200,
+                "application/json",
+                response_body(step, &signed_title(step), "tool_use", false),
+            );
+        }
+        (
+            200,
+            "application/json",
+            response_body(
+                step,
+                &[json!({"type":"text","text":"continued"})],
+                "end_turn",
+                false,
+            ),
+        )
+    })
+    .await;
+    let workspace = crate::test_support::private_tempdir();
+    let config = recovery_config(workspace.path(), base, false, true);
+    let keys = Arc::new(StaticKeyProvider::new("recovery-test", [8; 32]));
+    let runtime = open_runtime(&config, workspace.path(), Some(&keys));
+    let session = runtime.create_session(Some("Recovered title")).unwrap().id;
+    let run_id = "interrupted-tool-run";
+    let context = ExecutionContext {
+        correlation_id: run_id.into(),
+        session_id: Some(session.clone()),
+        run_id: Some(run_id.into()),
+        ..ExecutionContext::default()
+    };
+    let actor = system_actor("agent");
+    let user = ModelMessage {
+        role: ModelMessageRole::User,
+        content: "Preserve my conversation".into(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        agent_message_origin: None,
+    };
+    let mut source = vec![user];
+    if oversized {
+        // The final released result crosses the aggregate cap. The prefix the
+        // Messages provider actually signed still fits within it.
+        fill_protected_observation_budget(&mut source);
+    }
+    assert!(colossus_tools::model_tool_observations_within_bounds(
+        &source
+    ));
+    for message in &source {
+        let message_actor = if message.begins_user_turn() {
+            terminal_actor()
+        } else {
+            actor.clone()
+        };
+        runtime
+            .sessions
+            .append_message(&session, run_id, message.clone(), message_actor)
+            .unwrap();
+    }
+    let stream_id = format!("run:{run_id}");
+    runtime.journal.append(NewEvent {
+        event_version: 1,
+        stream_id: stream_id.clone(),
+        expected_stream_version: 0,
+        classification: EventClassification::System,
+        event_type: "run.started.v1".into(),
+        actor: actor.clone(),
+        context: context.clone(),
+        payload: json!({"role":"primary", "model_profile":"echo", "mode":AgentRunMode::Execute}),
+    }).unwrap();
+    let requests_tools = colossus_tools::model_definitions(runtime.tools.as_ref())
+        .into_iter()
+        .filter(|tool| tool.name == "session.set_title")
+        .collect::<Vec<_>>();
+    assert_eq!(requests_tools.len(), 1);
+    let request = ModelRequest {
+        instructions: "fixture instructions".into(),
+        messages: colossus_tools::project_model_tool_observations_preserving_current_turn(&source),
+        tools: requests_tools,
+        max_output_tokens: None,
+    };
+    let provider = &runtime.recovery_provider;
+    let plan = provider
+        .continuation_plan("primary", &request, &context)
+        .unwrap()
+        .unwrap();
+    let options = WorkflowAgentOptions::default();
+    let turn = provider
+        .turn_stream_with_options(
+            "primary",
+            request.clone(),
+            context.clone(),
+            ProviderTurnOptions {
+                continuation: Some(plan),
+                agent_options: options.clone(),
+                ..ProviderTurnOptions::default()
+            },
+            &mut RecoveryProviderEvents,
+        )
+        .await
+        .unwrap();
+    assert!(turn.events.iter().any(|event| matches!(
+        event, ProviderEvent::ToolCallRequested { call_id, .. } if call_id == "title-0"
+    )));
+    let events = provider.tool_turn_admission_events(&context).unwrap();
+    let pending = PendingSessionToolTurn {
+        run_id: run_id.into(),
+        turn: if oversized { 2 } else { 1 },
+        call_ids: vec!["title-0".into()],
+    };
+    runtime
+        .sessions
+        .begin_tool_turn_with_events(&session, pending, actor.clone(), events)
+        .unwrap();
+    let titled = runtime
+        .sessions
+        .set_title(&session, "Recovery title 0", actor.clone())
+        .unwrap();
+    runtime
+        .journal
+        .append(NewEvent {
+            event_version: 1,
+            stream_id: stream_id.clone(),
+            expected_stream_version: 1,
+            classification: EventClassification::System,
+            event_type: "tool.call.completed.v1".into(),
+            actor,
+            context,
+            payload: json!({
+                "call_id":"title-0",
+                "name":"session.set_title",
+                "output":serde_json::to_string(&titled).unwrap(),
+                "exit_code":0,
+                "images":[],
+            }),
+        })
+        .unwrap();
+    assert_eq!(
+        runtime.session_messages(&session).unwrap().len(),
+        source.len()
+    );
+    drop(runtime);
+
+    let runtime = open_runtime(&config, workspace.path(), Some(&keys));
+    let SessionRecoveryStatus::Settle { confirmation, .. } = runtime
+        .recover_session(&session, SessionRecoveryAction::Inspect {})
+        .unwrap()
+    else {
+        panic!("protected admitted candidate and released result should support settlement");
+    };
+    let apply = SessionRecoveryAction::Apply { confirmation };
+    assert_eq!(
+        runtime.recover_session(&session, apply.clone()).unwrap(),
+        SessionRecoveryStatus::Settled
+    );
+    assert!(runtime.recover_session(&session, apply).is_err());
+    assert!(
+        runtime
+            .sessions
+            .pending_tool_turn(&session)
+            .unwrap()
+            .is_none()
+    );
+    let evidence = runtime.journal.read_stream(&stream_id).unwrap();
+    assert_eq!(evidence.len(), 2);
+    let settled = runtime
+        .session_messages(&session)
+        .unwrap()
+        .into_iter()
+        .map(|record| record.message)
+        .collect::<Vec<_>>();
+    assert!(settled.starts_with(&source));
+    assert_eq!(settled.len(), source.len() + 2);
+    assert_eq!(
+        settled.last().unwrap().tool_call_id.as_deref(),
+        Some("title-0")
+    );
+    assert_eq!(
+        colossus_tools::model_tool_observations_within_bounds(&settled),
+        !oversized
+    );
+    let visible = serde_json::to_string(&settled).unwrap();
+    assert!(!visible.contains("PRIVATE_RECOVERY_THOUGHT"));
+    assert!(!visible.contains("EXACT_RECOVERY_SIGNATURE"));
+    let mut replay = request;
+    replay.messages.clone_from(&settled);
+    let resumed = ExecutionContext {
+        session_id: Some(session.clone()),
+        ..ExecutionContext::default()
+    };
+    if oversized {
+        assert!(matches!(
+            runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, false),
+            Err(ModelProviderError::Configuration(message)) if message.contains("observation or image bounds prevent continuation")
+        ));
+    }
+    replay.tools.clear();
+    assert!(matches!(
+        runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, true),
+        Err(ModelProviderError::Configuration(message)) if message.contains("authorized tool schemas")
+    ));
+    let SessionRecoveryStatus::Link {
+        confirmation,
+        evidence,
+        ..
+    } = runtime
+        .recover_session(&session, SessionRecoveryAction::Inspect {})
+        .unwrap()
+    else {
+        panic!("a narrowed continuation must have a linked fallback");
+    };
+    assert_eq!(evidence.calls[0].name.as_deref(), Some("session.set_title"));
+    let SessionRecoveryStatus::Linked { link } = runtime
+        .recover_session(&session, SessionRecoveryAction::Apply { confirmation })
+        .unwrap()
+    else {
+        panic!("applying linked fallback must create a safe continuation");
+    };
+    drop(runtime);
+
+    let runtime = open_runtime(&config, workspace.path(), Some(&keys));
+    let result = runtime
+        .run_model_in_session(
+            "primary",
+            "fixture instructions",
+            "Continue now",
+            Some(1),
+            &session,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.output, "continued");
+    assert_eq!(result.session_id.as_deref(), Some(session.as_str()));
+    assert!(
+        runtime
+            .session_messages(&session)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.message)
+            .collect::<Vec<_>>()
+            .starts_with(&settled)
+    );
+    let result = runtime
+        .run_model_in_session(
+            "primary",
+            "fixture instructions",
+            "Review possible effects",
+            Some(1),
+            &link.session_id,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.output, "continued");
+    let sent = server.await.unwrap();
+    assert_eq!(sent.len(), 3);
+    let resumed_wire = sent[1].to_string();
+    if oversized {
+        assert!(sent[1]["tools"].as_array().is_none_or(Vec::is_empty));
+        assert!(resumed_wire.contains("Colossus saved tool evidence"));
+        assert!(resumed_wire.contains("Continue now"));
+        assert!(!resumed_wire.contains("PRIVATE_RECOVERY_THOUGHT"));
+        assert!(!resumed_wire.contains("EXACT_RECOVERY_SIGNATURE"));
+    } else {
+        assert!(resumed_wire.contains("EXACT_RECOVERY_SIGNATURE_0"));
+    }
+    assert!(resumed_wire.contains("Recovery title 0"));
+    assert!(sent[2]["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(!sent[2].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
+    let title_changes = runtime
+        .journal
+        .read_stream(&format!("session:{session}"))
+        .unwrap();
+    assert_eq!(
+        title_changes
+            .iter()
+            .filter(|event| event.event_type == "session.title.set.v1")
+            .count(),
+        1
+    );
+    assert_eq!(
+        runtime
+            .get_session(&session)
+            .unwrap()
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("Recovery title 0")
+    );
 }
 
 fn flattened_blocks(request: &Value) -> Vec<(Value, Value)> {

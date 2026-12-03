@@ -28,7 +28,10 @@ impl EventSourcedSessionRepository {
         Ok(envelope)
     }
 
-    fn append_events(&self, events: Vec<NewEvent>) -> Result<Vec<EventEnvelope>, StoreError> {
+    pub(super) fn append_events(
+        &self,
+        events: Vec<NewEvent>,
+    ) -> Result<Vec<EventEnvelope>, StoreError> {
         let envelopes = self.journal.append_batch(events)?;
         self.update_catalog();
         Ok(envelopes)
@@ -46,6 +49,34 @@ impl EventSourcedSessionRepository {
 }
 
 impl SessionRepository for EventSourcedSessionRepository {
+    fn recovery_continuation(
+        &self,
+        source_id: &str,
+        source_revision: u64,
+    ) -> Result<Option<colossus_contracts::SessionRecoveryLink>, StoreError> {
+        self.read_recovery_continuation(source_id, source_revision)
+    }
+
+    fn create_recovery_continuation(
+        &self,
+        link: &colossus_contracts::SessionRecoveryLink,
+        messages: Vec<SessionMessageAppend>,
+        actor: Actor,
+    ) -> Result<(), StoreError> {
+        self.write_recovery_continuation(link, messages, actor)
+    }
+
+    fn pending_recovery_review(
+        &self,
+        id: &str,
+    ) -> Result<Option<colossus_contracts::SessionRecoveryLink>, StoreError> {
+        self.read_recovery_review(id)
+    }
+
+    fn review_recovery_effects(&self, id: &str, actor: Actor) -> Result<(), StoreError> {
+        self.release_recovery_hold(id, actor)
+    }
+
     fn create_session(
         &self,
         id: &str,

@@ -65,6 +65,38 @@ fn concurrent_runs_keep_session_busy_until_every_owner_finishes() {
 }
 
 #[test]
+fn session_recovery_reserves_only_its_source_and_releases_on_error() {
+    let (lifecycle, sessions, _) = fixture();
+    sessions
+        .create_session("independent", None, terminal_actor())
+        .unwrap();
+    let outcome = lifecycle.with_recovery_admission("chat", || {
+        let (sent, received) = std::sync::mpsc::channel();
+        let other = lifecycle.clone();
+        let thread = std::thread::spawn(move || {
+            let run = other.begin_run(&context("other-run", "independent"));
+            let same = other.begin_run(&context("blocked-run", "chat"));
+            let archive = other.set_archived("chat", true, terminal_actor());
+            let claimed = other.with_always_on_admission("chat", Ok);
+            let _ = sent.send((run, same, archive, claimed));
+        });
+        let (run, same, archive, claimed) = received
+            .recv_timeout(Duration::from_secs(5))
+            .expect("another session must be able to register while recovery runs");
+        thread.join().unwrap();
+        assert!(run.is_ok());
+        assert!(same.is_err());
+        assert!(archive.is_err());
+        assert!(claimed.unwrap());
+        Err::<(), _>(crate::RuntimeError::Config("recovery fixture ended".into()))
+    });
+    assert!(outcome.is_err());
+    lifecycle
+        .begin_run(&context("after-recovery", "chat"))
+        .unwrap();
+}
+
+#[test]
 fn archive_and_start_race_has_exactly_one_winner() {
     let (lifecycle, sessions, _) = fixture();
     for iteration in 0..32 {

@@ -14,7 +14,25 @@ pub(super) struct NativeSessionLifecycle {
 
 struct Activity {
     sessions: Vec<String>,
-    is_run: bool,
+    kind: ActivityKind,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ActivityKind {
+    Run,
+    Operation,
+    Recovery,
+}
+
+struct RecoveryAdmission<'a> {
+    owner: &'a NativeSessionLifecycle,
+    id: String,
+}
+
+impl Drop for RecoveryAdmission<'_> {
+    fn drop(&mut self) {
+        self.owner.finish_run(&self.id);
+    }
 }
 
 impl NativeSessionLifecycle {
@@ -64,10 +82,11 @@ impl NativeSessionLifecycle {
                 sessions.push(job.session_id);
             }
         }
-        self.begin(run_id, sessions, true).map_err(store_tool_error)
+        self.begin(run_id, sessions, ActivityKind::Run)
+            .map_err(store_tool_error)
     }
 
-    fn begin(&self, id: &str, sessions: Vec<String>, is_run: bool) -> Result<(), StoreError> {
+    fn begin(&self, id: &str, sessions: Vec<String>, kind: ActivityKind) -> Result<(), StoreError> {
         let mut activities = self
             .activities
             .lock()
@@ -77,7 +96,7 @@ impl NativeSessionLifecycle {
                 "native session activity identity already active".into(),
             ));
         }
-        if is_run
+        if kind == ActivityKind::Run
             && let Some(session_id) = sessions.first()
             && primary_run_active(&activities, session_id)
             && crate::always_on::is_enrolled_session(self.journal.as_ref(), session_id)?
@@ -87,6 +106,13 @@ impl NativeSessionLifecycle {
             ));
         }
         for session in &sessions {
+            if activities.values().any(|activity| {
+                activity.kind == ActivityKind::Recovery && activity.sessions.contains(session)
+            }) {
+                return Err(StoreError::Adapter(
+                    "session recovery is in progress".into(),
+                ));
+            }
             let lifecycle = self
                 .sessions
                 .session_lifecycle(session)?
@@ -97,7 +123,7 @@ impl NativeSessionLifecycle {
                 ));
             }
         }
-        activities.insert(id.into(), Activity { sessions, is_run });
+        activities.insert(id.into(), Activity { sessions, kind });
         Ok(())
     }
 
@@ -130,11 +156,64 @@ impl NativeSessionLifecycle {
         }
     }
 
+    /// Keep the source conversation idle throughout an explicit recovery transaction.
+    pub(super) fn with_recovery_admission<T>(
+        &self,
+        session_id: &str,
+        recover: impl FnOnce() -> Result<T, crate::RuntimeError>,
+    ) -> Result<T, crate::RuntimeError> {
+        let mut activities = self
+            .activities
+            .lock()
+            .map_err(|_| StoreError::Adapter("native session admission unavailable".into()))?;
+        let lifecycle = self
+            .sessions
+            .session_lifecycle(session_id)?
+            .ok_or_else(|| StoreError::NotFound("recovery source session".into()))?;
+        if lifecycle.archived {
+            return Err(
+                StoreError::Adapter("restore this session before recovering it".into()).into(),
+            );
+        }
+        if let Some(processes) = &self.processes {
+            self.ensure_processes_idle(session_id, &processes.active_session_owners())?;
+        }
+        if activities
+            .values()
+            .any(|activity| activity.sessions.iter().any(|id| id == session_id))
+            || crate::always_on::has_claimed_wake(self.journal.as_ref(), session_id)?
+            || !self
+                .work
+                .list_subagents(Some(session_id), Some(SubagentStatus::Queued), 1)?
+                .is_empty()
+            || !self
+                .work
+                .list_subagents(Some(session_id), Some(SubagentStatus::Running), 1)?
+                .is_empty()
+        {
+            return Err(StoreError::Adapter(
+                "session has active or waiting work; stop it before recovery".into(),
+            )
+            .into());
+        }
+        let id = format!("native-recovery:{}", Uuid::now_v7());
+        activities.insert(
+            id.clone(),
+            Activity {
+                sessions: vec![session_id.into()],
+                kind: ActivityKind::Recovery,
+            },
+        );
+        drop(activities);
+        let _admission = RecoveryAdmission { owner: self, id };
+        recover()
+    }
+
     /// A dropped in-flight future retains its fence: cancellation is not confirmed cleanup.
     /// Callers release explicitly after the operation returns, including normal errors.
     pub(super) fn begin_operation(&self, session_id: &str) -> Result<String, StoreError> {
         let id = format!("native-operation:{}", Uuid::now_v7());
-        self.begin(&id, vec![session_id.into()], false)?;
+        self.begin(&id, vec![session_id.into()], ActivityKind::Operation)?;
         Ok(id)
     }
 
@@ -219,8 +298,7 @@ impl NativeSessionLifecycle {
         for owner in owners {
             if self.process_owner_is_related(session_id, owner)? {
                 return Err(StoreError::Adapter(
-                    "session has active or unconfirmed process work; stop it before archiving"
-                        .into(),
+                    "session has active or unconfirmed process work".into(),
                 ));
             }
         }
@@ -281,7 +359,8 @@ impl NativeSessionLifecycle {
 
 fn primary_run_active(activities: &HashMap<String, Activity>, session_id: &str) -> bool {
     activities.values().any(|activity| {
-        activity.is_run && activity.sessions.first().is_some_and(|id| id == session_id)
+        activity.kind != ActivityKind::Operation
+            && activity.sessions.first().is_some_and(|id| id == session_id)
     })
 }
 
