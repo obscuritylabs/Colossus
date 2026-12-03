@@ -119,6 +119,7 @@ impl HelperControl {
     pub(super) fn new(
         mut input: impl Read + Send + 'static,
         obligations: &PolicyObligations,
+        streaming: bool,
     ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let signal = Arc::clone(&cancelled);
@@ -128,18 +129,23 @@ impl HelperControl {
             let _ = input.read(&mut byte);
             signal.store(true, Ordering::Release);
         });
-        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(16);
-        let signal = Arc::clone(&cancelled);
-        let writer = thread::spawn(move || {
-            let mut output = std::io::stdout().lock();
-            for bytes in receiver {
-                if let Err(error) = output.write_all(&bytes).and_then(|()| output.flush()) {
-                    signal.store(true, Ordering::Release);
-                    return Err(error);
+        let (sender, writer) = if streaming {
+            let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(16);
+            let signal = Arc::clone(&cancelled);
+            let writer = thread::spawn(move || {
+                let mut output = std::io::stdout().lock();
+                for bytes in receiver {
+                    if let Err(error) = output.write_all(&bytes).and_then(|()| output.flush()) {
+                        signal.store(true, Ordering::Release);
+                        return Err(error);
+                    }
                 }
-            }
-            Ok(())
-        });
+                Ok(())
+            });
+            (Some(sender), Some(writer))
+        } else {
+            (None, None)
+        };
         Self {
             cancelled,
             truncated: AtomicBool::new(false),
@@ -148,8 +154,8 @@ impl HelperControl {
                     .unwrap_or(usize::MAX)
                     .saturating_sub(process_result_reserve(obligations)),
             ),
-            sender: Some(sender),
-            writer: Some(writer),
+            sender,
+            writer,
         }
     }
 

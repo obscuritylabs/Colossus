@@ -287,30 +287,59 @@ where
     let mut server_sequence = 0_u64;
     let mut client_sequence = 0_u64;
     let mut cancellation_sent = false;
+    let mut interruption_sent = false;
+    let mut stop_write_error = None;
+    let receipt_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(receipt_deadline);
     let mut cancellation_poll = tokio::time::interval(Duration::from_millis(50));
     cancellation_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
+    'frames: loop {
         let frame = tokio::select! {
             biased;
-            _ = cancellation_poll.tick(), if !cancellation_sent => {
-                if control.is_cancelled() {
-                    client_sequence = client_sequence.saturating_add(1);
-                    write_signed_client_frame(
-                        &mut writer,
-                        key,
-                        request_id,
-                        connection_nonce,
-                        client_sequence,
-                        ClientFrameContent::Cancel,
-                    )
-                    .await?;
+            _ = &mut receipt_deadline, if stop_write_error.is_some() => {
+                return Err(stop_write_error.expect("receipt wait requires a failed stop write"));
+            }
+            _ = cancellation_poll.tick(), if stop_write_error.is_none()
+                && (!cancellation_sent || (control.allows_interrupt() && !interruption_sent)) =>
+            {
+                let signal = if control.is_cancelled() && !cancellation_sent {
                     cancellation_sent = true;
+                    ClientFrameContent::Cancel
+                } else if control.is_interrupted() && !interruption_sent {
+                    interruption_sent = true;
+                    ClientFrameContent::Interrupt
+                } else {
+                    continue;
+                };
+                client_sequence = client_sequence.saturating_add(1);
+                if let Err(error) = write_signed_client_frame(
+                    &mut writer,
+                    key,
+                    request_id,
+                    connection_nonce,
+                    client_sequence,
+                    signal,
+                )
+                .await {
+                    // Completion can close the write half while its signed
+                    // terminal frame is already arriving on the read half.
+                    stop_write_error = Some(error);
+                    receipt_deadline
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + Duration::from_secs(2));
                 }
                 continue;
             }
-            frame = frame_rx.recv() => frame.ok_or_else(|| {
-                WorkerError::Protocol("worker response stream closed".into())
-            })??,
+            frame = frame_rx.recv() => frame,
+        };
+        let frame = match frame {
+            Some(Ok(frame)) => frame,
+            Some(Err(error)) => return Err(stop_write_error.unwrap_or(error)),
+            None => {
+                return Err(stop_write_error.unwrap_or_else(|| {
+                    WorkerError::Protocol("worker response stream closed".into())
+                }));
+            }
         };
         let content = validate_frame(key, request_id, &mut server_sequence, &frame)?;
         match content {
@@ -320,9 +349,7 @@ where
                 .map_err(|error| WorkerError::Remote(error.to_string()))?,
             WorkerFrameContent::Notice { notice } => prompts.notice(notice).await?,
             WorkerFrameContent::Prompt { prompt } => {
-                if cancellation_sent {
-                    // The server will release this waiter when it processes the
-                    // already-authenticated cancellation frame.
+                if control.is_cancelled() {
                     continue;
                 }
                 let prompt_id = prompt.prompt_id.clone();
@@ -332,21 +359,9 @@ where
                     tokio::select! {
                         biased;
                         _ = cancellation_poll.tick() => {
-                            if !control.is_cancelled() {
-                                continue;
+                            if control.is_cancelled() {
+                                continue 'frames;
                             }
-                            client_sequence = client_sequence.saturating_add(1);
-                            write_signed_client_frame(
-                                &mut writer,
-                                key,
-                                request_id,
-                                connection_nonce,
-                                client_sequence,
-                                ClientFrameContent::Cancel,
-                            )
-                            .await?;
-                            cancellation_sent = true;
-                            break None;
                         }
                         frame = frame_rx.recv() => {
                             let frame = frame.ok_or_else(|| {
@@ -383,24 +398,10 @@ where
                                 }
                             }
                         }
-                        answer = &mut answer => break Some(answer?),
+                        answer = &mut answer => break answer?,
                     }
                 };
-                let Some(answer) = answer else {
-                    continue;
-                };
                 if control.is_cancelled() {
-                    client_sequence = client_sequence.saturating_add(1);
-                    write_signed_client_frame(
-                        &mut writer,
-                        key,
-                        request_id,
-                        connection_nonce,
-                        client_sequence,
-                        ClientFrameContent::Cancel,
-                    )
-                    .await?;
-                    cancellation_sent = true;
                     continue;
                 }
                 client_sequence = client_sequence.saturating_add(1);

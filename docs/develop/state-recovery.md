@@ -100,6 +100,21 @@ to bounded summary rows, and older pages seek to their cursors. Catalog rows
 carry session titles and bounded scalar human-message previews. Multipart prompt
 text is available from the canonical transcript.
 
+### Interrupting a terminal turn
+
+An attached terminal turn first requests cooperative cancellation. Escalation
+interrupts provider HTTP waits after credential acquisition and supported HTTP
+tool waits after the gateway records their durable start. These include HTTP
+fetches, search, integration calls, and HTTP MCP calls using fixed credentials
+without remote Tasks. Owned shell and stdio processes use their supervisor's
+stop pipe and cleanup receipt. Credential rotation, remote Tasks, browser and
+computer effects, and other bounded tool operations settle through their existing
+owners. The terminal shows that settlement is still in progress.
+
+Unconfirmed external effects record an unknown outcome. The agent preserves
+terminal tool observations and settles the pending marker and any required
+private replay in the same journal batch before the TUI starts another turn.
+
 ### Unfinished provider exchanges
 
 Native Messages replay is required state for an unfinished tool exchange. After

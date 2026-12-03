@@ -703,6 +703,7 @@ fn inline_empty_session_shows_launch_rail_and_recedes_after_the_first_turn() {
     command.env("COLOSSUS_TUI_SECURITY_WARNINGS", "1");
     command.env("COLOSSUS_TUI_STREAM_FIXTURE", "1");
     let mut child = pair.slave.spawn_command(command).expect("spawn fixture");
+    let _child_cleanup = FixtureChildGuard(child.clone_killer());
     drop(pair.slave);
 
     let mut reader = pair.master.try_clone_reader().expect("PTY reader");
@@ -748,10 +749,11 @@ fn inline_empty_session_shows_launch_rail_and_recedes_after_the_first_turn() {
         Duration::from_secs(10),
     );
     let after_turn = screen_contents(&output, 32, 148);
+    assert!(output_ready && composer_ready, "{after_turn}");
 
-    writer.write_all(&[3, 3]).expect("exit");
+    writer.write_all(&[3]).expect("exit idle fixture");
     writer.flush().expect("flush exit");
-    let status = child.wait().expect("fixture status");
+    let status = wait_for_fixture_exit(child.as_mut(), &output, 32, 148);
     drop(writer);
     drop(pair.master);
     reader_thread.join().expect("reader thread");
@@ -795,8 +797,6 @@ fn inline_empty_session_shows_launch_rail_and_recedes_after_the_first_turn() {
         ),
         "the detailed security posture must remain available in native history"
     );
-    assert!(output_ready, "{after_turn}");
-    assert!(composer_ready, "{after_turn}");
     assert!(
         !after_turn.contains("What do you want to work on?"),
         "{after_turn}"
@@ -959,9 +959,10 @@ fn text_selection_freezes_stream_redraw_and_restores_captured_input() {
     wait_for_mouse_capture_count(&output, true, 2);
     #[cfg(windows)]
     native.captured();
-    writer.write_all(&[3, 3]).expect("ordinary Ctrl+C exits");
+    wait_for_screen(&output, 24, 80, "Message · Enter sends");
+    writer.write_all(&[3]).expect("ordinary Ctrl+C exits");
     writer.flush().expect("flush exit");
-    let status = child.wait().expect("selection fixture status");
+    let status = wait_for_fixture_exit(child.as_mut(), &output, 24, 80);
     drop(writer);
     drop(pair.master);
     reader_thread.join().expect("selection reader thread");
@@ -1044,9 +1045,12 @@ fn multiline_turn_and_keyboard_restoration(newline: &[u8]) {
     writer.write_all(b"\r").expect("submit composed turn");
     writer.flush().expect("flush composed turn");
     wait_for_screen(&output, 24, 80, "stream-final-row-30");
-    writer.write_all(&[3, 3]).expect("exit");
+    // The final text first appears in a delta. Ctrl+C exits only once the run
+    // has returned and the composer accepts new input.
+    wait_for_screen(&output, 24, 80, "Message · Enter sends");
+    writer.write_all(&[3]).expect("exit idle fixture");
     writer.flush().expect("flush exit");
-    let status = child.wait().expect("fixture status");
+    let status = wait_for_fixture_exit(child.as_mut(), &output, 24, 80);
     drop(writer);
     drop(pair.master);
     reader_thread.join().expect("reader thread");
@@ -1135,14 +1139,20 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
         .write_all(b"\x1b[1;1R")
         .expect("answer cursor-position query");
     writer.flush().expect("flush cursor-position answer");
-    wait_for_screen(&output, 24, 80, "Message · Enter sends");
+    let live_marker = "Message · Enter sends";
+    wait_for_screen(&output, 24, 80, live_marker);
     wait_for_screen(&output, 24, 80, "durable-row-05");
     wait_for_screen(&output, 24, 80, "fixture@local");
     assert!(!scrollback_contains(&output, 24, 80, "durable-row-01"));
     std::fs::write(&release_file, []).expect("release older history");
-    wait_for_screen(&output, 24, 80, "durable-row-01");
+    let (history, rows) = native_history_frame(
+        &output,
+        24,
+        80,
+        live_marker,
+        &["durable-row-01", "durable-row-05", "fixture@local"],
+    );
     std::fs::remove_file(release_file).expect("remove release signal");
-    let history = native_history_rows(&output, 24, 80, "Message · Enter sends");
     let restored_rows = history
         .iter()
         .filter_map(|row| {
@@ -1152,21 +1162,20 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
         .collect::<Vec<_>>();
     assert_eq!(restored_rows, ["01", "02", "03", "04", "05"], "{history:?}");
     assert!(
-        !screen_contents(&output, 24, 80).contains("prior-shell-row"),
+        rows.iter().all(|row| !row.contains("prior-shell-row")),
         "inline startup should begin on a clean visible viewport"
     );
     assert!(
         scrollback_contains(&output, 24, 80, "prior-shell-row"),
         "inline startup should preserve the prior view in native scrollback"
     );
-    let rows = screen_rows(&output, 24, 80);
     let latest_row = rows
         .iter()
         .position(|row| row.contains("durable-row-05"))
         .expect("newest transcript row");
     let composer_row = rows
         .iter()
-        .position(|row| row.contains("Message · Enter sends"))
+        .position(|row| row.contains(live_marker))
         .expect("composer row");
     assert_eq!(
         composer_row,
@@ -1227,19 +1236,22 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
 
     writer.write_all(&[3]).expect("Ctrl-C clear draft");
     writer.flush().expect("flush draft clear");
-    thread::sleep(Duration::from_millis(50));
-    let cleared_screen = screen_contents(&output, 24, 80);
-    assert!(
-        cleared_screen.contains("Message · Enter sends"),
-        "first Ctrl-C should keep the TUI open: {cleared_screen}"
-    );
-    assert!(
-        !cleared_screen.contains("# Heading"),
-        "first Ctrl-C should clear the draft: {cleared_screen}"
-    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let cleared_screen = screen_contents(&output, 24, 80);
+        if cleared_screen.contains("Message · Enter sends") && !cleared_screen.contains("# Heading")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "first Ctrl+C should clear the draft and keep the TUI open: {cleared_screen}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
     writer.write_all(&[3]).expect("second Ctrl-C exit");
     writer.flush().expect("flush exit");
-    let status = child.wait().expect("fixture status");
+    let status = wait_for_fixture_exit(child.as_mut(), &output, 24, 80);
     assert!(
         status.success(),
         "fixture failed: {}",
@@ -2414,6 +2426,7 @@ fn f4_dictation_displays_a_meter_and_enter_submits_the_final_revision() {
     command.env("COLOSSUS_TUI_DICTATION_FIXTURE", "1");
     command.env("COLOSSUS_TUI_STREAM_FIXTURE", "1");
     let mut child = pair.slave.spawn_command(command).expect("spawn fixture");
+    let _child_cleanup = FixtureChildGuard(child.clone_killer());
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().expect("PTY reader");
     let output = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -2443,15 +2456,16 @@ fn f4_dictation_displays_a_meter_and_enter_submits_the_final_revision() {
     writer.write_all(b"\r").expect("finish and submit");
     writer.flush().expect("flush send");
     wait_for_screen(&output, 24, 80, "Dictation accepted: Typed voice final");
+    wait_for_screen(&output, 24, 80, "Message · Enter sends");
     let final_screen = screen_contents(&output, 24, 80);
     assert!(final_screen.contains("Typed voice final"), "{final_screen}");
     assert!(
         !final_screen.contains("Typed voice draft"),
         "{final_screen}"
     );
-    writer.write_all(&[3, 3]).expect("exit");
+    writer.write_all(&[3]).expect("exit idle fixture");
     writer.flush().expect("flush exit");
-    let status = child.wait().expect("fixture status");
+    let status = wait_for_fixture_exit(child.as_mut(), &output, 24, 80);
     drop(writer);
     drop(pair.master);
     reader_thread.join().expect("reader thread");
@@ -2698,6 +2712,26 @@ fn wait_for_raw_count(output: &Arc<Mutex<Vec<u8>>>, needle: &[u8], expected: usi
     );
 }
 
+fn wait_for_fixture_exit(
+    child: &mut dyn portable_pty::Child,
+    output: &Arc<Mutex<Vec<u8>>>,
+    rows: u16,
+    cols: u16,
+) -> portable_pty::ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().expect("fixture status") {
+            return status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fixture did not exit from the idle composer:\n{}",
+            screen_contents(output, rows, cols)
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 fn wait_for_screen(output: &Arc<Mutex<Vec<u8>>>, rows: u16, cols: u16, needle: &str) {
     if screen_contains_within(output, rows, cols, needle, Duration::from_secs(10)) {
         return;
@@ -2781,11 +2815,22 @@ fn native_history_rows(
     cols: u16,
     live_marker: &str,
 ) -> Vec<String> {
-    let mut history = wait_for_native_history_rows(output, cols, live_marker, None, |bytes| {
-        let mut parser = vt100::Parser::new(rows, cols, 512);
-        parser.process(bytes);
-        parser
-    });
+    native_history_frame(output, rows, cols, live_marker, &[]).0
+}
+
+fn native_history_frame(
+    output: &Arc<Mutex<Vec<u8>>>,
+    rows: u16,
+    cols: u16,
+    live_marker: &str,
+    ready_markers: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let (mut history, visible) =
+        wait_for_native_history_frame(output, cols, live_marker, ready_markers, |bytes| {
+            let mut parser = vt100::Parser::new(rows, cols, 512);
+            parser.process(bytes);
+            parser
+        });
     // ConPTY may restore an explicitly space-painted blank row with Erase Line.
     // vt100 distinguishes those encodings; preserve every row and all nonblank
     // bytes, including leading/trailing spaces and non-ASCII whitespace.
@@ -2794,14 +2839,14 @@ fn native_history_rows(
             row.clear();
         }
     }
-    history
+    (history, visible)
 }
 
 #[test]
 fn native_history_waits_for_the_marker_in_its_captured_frame() {
     let partial = b"\x1b[1;1Hdraft\x1b[2;1HMes";
     let output = Arc::new(Mutex::new(partial.to_vec()));
-    let history = wait_for_native_history_rows(&output, 16, "Message", None, |bytes| {
+    let (history, _) = wait_for_native_history_frame(&output, 16, "Message", &[], |bytes| {
         let mut parser = vt100::Parser::new(4, 16, 512);
         parser.process(bytes);
         if bytes == partial {
@@ -2859,22 +2904,19 @@ fn resized_native_history_rows(
     live_marker: &str,
     ready_marker: &str,
 ) -> Vec<String> {
-    wait_for_native_history_rows(
-        output,
-        resized.1,
-        live_marker,
-        Some(ready_marker),
-        |bytes| resized_parser(bytes, initial, resize_output_offset, resized),
-    )
+    wait_for_native_history_frame(output, resized.1, live_marker, &[ready_marker], |bytes| {
+        resized_parser(bytes, initial, resize_output_offset, resized)
+    })
+    .0
 }
 
-fn wait_for_native_history_rows(
+fn wait_for_native_history_frame(
     output: &Arc<Mutex<Vec<u8>>>,
     cols: u16,
     live_marker: &str,
-    ready_marker: Option<&str>,
+    ready_markers: &[&str],
     parse: impl Fn(&[u8]) -> vt100::Parser,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let (mut parser, visible, live_viewport) = loop {
         let bytes = output.lock().expect("output").clone();
@@ -2882,7 +2924,10 @@ fn wait_for_native_history_rows(
         parser.screen_mut().set_scrollback(0);
         let visible = parser.screen().rows(0, cols).collect::<Vec<_>>();
         if let Some(live_viewport) = visible.iter().rposition(|row| row.contains(live_marker))
-            && ready_marker.is_none_or(|marker| visible.iter().any(|row| row.contains(marker)))
+            && ready_markers
+                .iter()
+                .copied()
+                .all(|marker| visible.iter().any(|row| row.contains(marker)))
         {
             // The preceding waits can observe different repaint stages. Bind
             // viewport readiness and the asserted history to this one snapshot.
@@ -2892,12 +2937,9 @@ fn wait_for_native_history_rows(
             let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4_096)..])
                 .escape_debug()
                 .to_string();
-            let expected = ready_marker.map_or_else(
-                || format!("{live_marker:?}"),
-                |marker| format!("{live_marker:?} and {marker:?} together"),
-            );
             panic!(
-                "live viewport never contained {expected}:\n{}\nraw tail: {tail}",
+                "live viewport never contained {live_marker:?} and required markers \
+                 {ready_markers:?} together:\n{}\nraw tail: {tail}",
                 visible.join("\n")
             );
         }
@@ -2913,7 +2955,7 @@ fn wait_for_native_history_rows(
         })
         .collect::<Vec<_>>();
     history.extend_from_slice(&visible[..live_viewport]);
-    history
+    (history, visible)
 }
 
 fn resized_parser(

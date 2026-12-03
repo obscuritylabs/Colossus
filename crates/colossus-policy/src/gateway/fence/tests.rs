@@ -31,6 +31,10 @@ impl Drop for Running<'_> {
 
 #[async_trait]
 impl EffectExecutor for Executor {
+    fn supports_interruption(&self, _request: &EffectRequest) -> bool {
+        true
+    }
+
     async fn execute(
         &self,
         _: &EffectRequest,
@@ -135,6 +139,77 @@ async fn terminal_output_after_execution_owner_loss_stays_quarantined() {
             .iter()
             .any(|event| event.event_type == "effect.completed.v1")
     );
+}
+
+#[tokio::test]
+async fn cooperative_stop_keeps_adapter_running_until_escalated() {
+    let (gateway, journal, executor) = fixture(true, false);
+    let control = RunControl::interruptible();
+    let run = with_run_effect_interruption(&control, gateway.execute(request(), &executor));
+    let stop = async {
+        executor.started.notified().await;
+        control.cancel();
+        tokio::task::yield_now().await;
+        assert!(executor.running.load(Ordering::Acquire));
+        control.interrupt();
+    };
+    let (result, ()) =
+        tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(run, stop) })
+            .await
+            .expect("escalation stopped the adapter before its deadline");
+    assert!(matches!(result, Err(GatewayError::OutcomeUnknown(_))));
+    assert!(!executor.running.load(Ordering::Acquire));
+    assert_eq!(executor.calls.load(Ordering::Acquire), 1);
+    assert_unknown_effect(&journal);
+}
+
+#[tokio::test]
+async fn interruption_after_durable_start_prevents_first_adapter_poll() {
+    struct InterruptAfterStart {
+        journal: Arc<InMemoryEventJournal>,
+        control: RunControl,
+    }
+
+    impl RuntimeExecutionFence for InterruptAfterStart {
+        fn verify(&self) -> Result<(), StoreError> {
+            if self
+                .journal
+                .read_global(1, 100)?
+                .iter()
+                .any(|event| event.event_type == "effect.started.v1")
+            {
+                self.control.interrupt();
+            }
+            Ok(())
+        }
+    }
+
+    let (gateway, journal, executor) = fixture(true, false);
+    let control = RunControl::interruptible();
+    let gateway = gateway.with_execution_fence(Arc::new(InterruptAfterStart {
+        journal: journal.clone(),
+        control: control.clone(),
+    }));
+    let result =
+        with_run_effect_interruption(&control, gateway.execute(request(), &executor)).await;
+    assert!(matches!(result, Err(GatewayError::OutcomeUnknown(_))));
+    assert_eq!(executor.calls.load(Ordering::Acquire), 0);
+    assert_unknown_effect(&journal);
+}
+
+fn assert_unknown_effect(journal: &InMemoryEventJournal) {
+    let events = journal.read_global(1, 100).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "effect.outcome_unknown.v1")
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event.event_type.as_str(),
+        "effect.completed.v1" | "effect.failed.v1" | "effect.chunk_released.v1"
+    )));
 }
 
 struct SlowFence(AtomicUsize);

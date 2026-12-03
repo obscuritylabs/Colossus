@@ -24,6 +24,10 @@ impl WorkspaceBoundEffectExecutor {
 
 #[async_trait]
 impl EffectExecutor for WorkspaceBoundEffectExecutor {
+    fn supports_interruption(&self, request: &EffectRequest) -> bool {
+        self.inner.supports_interruption(request)
+    }
+
     async fn execute(
         &self,
         request: &EffectRequest,

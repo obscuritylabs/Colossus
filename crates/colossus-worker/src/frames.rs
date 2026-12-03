@@ -77,6 +77,7 @@ pub(super) enum ClientFrameContent {
         answer: Option<String>,
     },
     Cancel,
+    Interrupt,
 }
 
 #[derive(Serialize)]

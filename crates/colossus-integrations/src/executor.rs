@@ -357,6 +357,10 @@ pub(super) fn redact_exact_secret(bytes: &[u8], secret: &[u8]) -> Vec<u8> {
 
 #[async_trait]
 impl EffectExecutor for IntegrationExecutor {
+    fn supports_interruption(&self, _request: &EffectRequest) -> bool {
+        true
+    }
+
     async fn execute(
         &self,
         request: &EffectRequest,

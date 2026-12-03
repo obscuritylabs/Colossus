@@ -224,6 +224,10 @@ impl SearchExecutor {
 
 #[async_trait]
 impl EffectExecutor for SearchExecutor {
+    fn supports_interruption(&self, _request: &EffectRequest) -> bool {
+        true
+    }
+
     async fn execute(
         &self,
         request: &EffectRequest,

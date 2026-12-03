@@ -4015,7 +4015,7 @@ fn ctrl_c_clears_a_draft_before_exiting_or_cancelling() {
     assert!(idle.should_exit);
 
     let mut active = TuiState::from_snapshot(snapshot());
-    let control = RunControl::default();
+    let control = RunControl::interruptible();
     active.operation = Some(OperationKind::Run);
     active.control = Some(control.clone());
     active.composer.insert("discarded while running");
@@ -4032,6 +4032,18 @@ fn ctrl_c_clears_a_draft_before_exiting_or_cancelling() {
         Some("cancelling after the current effect settles")
     );
 
+    active.interrupt_or_exit();
+    assert!(control.is_interrupted());
+    assert!(!active.should_exit);
+    assert_eq!(active.activity.as_deref(), Some("interrupting active turn"));
+
+    active.interrupt_or_exit();
+    assert!(!active.should_exit);
+
+    handle_host_event(
+        &mut active,
+        HostEvent::OperationFinished(Box::new(Err("effect outcome unknown".into()))),
+    );
     active.interrupt_or_exit();
     assert!(active.should_exit);
 }

@@ -1679,6 +1679,19 @@ pub(super) fn bounded_call_result(
 
 #[async_trait]
 impl EffectExecutor for McpExecutor {
+    fn supports_interruption(&self, request: &EffectRequest) -> bool {
+        // Detached Tasks need their existing cancellation handshake. Stdio
+        // commands retain ownership through their sandbox process supervisor.
+        serde_json::from_value::<McpEffectInput>(request.content.clone()).is_ok_and(|input| {
+            input.transport == McpTransportKind::StreamableHttp
+                && input.oauth.is_none()
+                && input.task_step.is_none()
+                && self
+                    .configured(&input, request)
+                    .is_ok_and(|server| !server.enable_tasks)
+        })
+    }
+
     async fn execute(
         &self,
         request: &EffectRequest,

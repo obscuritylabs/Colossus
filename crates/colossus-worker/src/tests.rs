@@ -1983,6 +1983,102 @@ async fn interactive_socket_disconnect_cancels_server_and_clears_waiters() {
 }
 
 #[tokio::test]
+async fn failed_stop_write_preserves_an_authenticated_terminal_receipt() {
+    let key = [29_u8; 32];
+    let (client_reader, mut server_writer) = tokio::io::duplex(4096);
+    let (client_writer, closed_server_reader) = tokio::io::duplex(1024);
+    drop(closed_server_reader);
+
+    let control = RunControl::interruptible();
+    control.interrupt();
+    let mut observer = SilentSocketObserver;
+    let client = client::drive_interactive_client::<_, Value>(
+        tokio::io::join(client_reader, client_writer),
+        &key,
+        SOCKET_TEST_REQUEST_ID,
+        SOCKET_TEST_CONNECTION_NONCE,
+        &mut observer,
+        &FailingSocketPromptHandler,
+        &control,
+    );
+    let reply = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        write_signed_frame(
+            &mut server_writer,
+            &key,
+            SOCKET_TEST_REQUEST_ID,
+            1,
+            WorkerFrameContent::Complete {
+                result: json!("settled"),
+            },
+        )
+        .await
+        .expect("terminal receipt");
+    };
+    let (result, ()) = tokio::join!(client, reply);
+    assert_eq!(result.expect("signed terminal reply"), "settled");
+}
+
+#[tokio::test]
+async fn acknowledged_interrupt_settles_after_terminal_disconnect() {
+    let key = [30_u8; 32];
+    let (mut client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+    let (interrupted_tx, interrupted_rx) = tokio::sync::oneshot::channel();
+    let (settled_tx, settled_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (outbound_tx, outbound_rx) = tokio::sync::mpsc::channel(8);
+        let bridge = InteractiveRunBridge::new(outbound_tx.clone(), None);
+        let control = RunControl::interruptible();
+        let run = async {
+            control.interrupted().await;
+            interrupted_tx.send(()).expect("client sees interrupt");
+            // Make settlement depend on the server observing EOF first.
+            outbound_tx.closed().await;
+            settled_tx
+                .send(())
+                .expect("run retained settlement ownership");
+            Ok(Value::Null)
+        };
+        server::drive_interactive_connection(
+            server_stream,
+            server::InteractiveConnectionContext {
+                key: &key,
+                request_id: SOCKET_TEST_REQUEST_ID,
+                connection_nonce: SOCKET_TEST_CONNECTION_NONCE,
+                settle_without_client: false,
+            },
+            outbound_rx,
+            bridge,
+            &control,
+            run,
+        )
+        .await
+    });
+
+    write_signed_client_frame(
+        &mut client_stream,
+        &key,
+        SOCKET_TEST_REQUEST_ID,
+        SOCKET_TEST_CONNECTION_NONCE,
+        1,
+        ClientFrameContent::Interrupt,
+    )
+    .await
+    .expect("authenticated interrupt");
+    tokio::time::timeout(Duration::from_secs(2), interrupted_rx)
+        .await
+        .expect("server accepts interrupt")
+        .expect("runtime receives interrupt");
+    drop(client_stream);
+    let server_result = tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .expect("settlement survives disconnect")
+        .expect("server task");
+    assert!(server_result.is_err());
+    settled_rx.await.expect("operation settled");
+}
+
+#[tokio::test]
 async fn interactive_socket_disconnect_settles_bounded_operation() {
     let key = [26_u8; 32];
     let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
@@ -2297,7 +2393,7 @@ async fn interactive_worker_drops_approval_review_notice_when_queue_is_full() {
 
 #[tokio::test]
 async fn protocol_version_mismatch_has_restart_guidance() {
-    assert_eq!(PROTOCOL_VERSION, 29);
+    assert_eq!(PROTOCOL_VERSION, 30);
     let key = [13_u8; 32];
     for incompatible_version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
         let mut frame =

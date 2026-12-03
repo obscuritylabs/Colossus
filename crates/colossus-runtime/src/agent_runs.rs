@@ -328,6 +328,7 @@ impl Runtime {
             sinks: Arc::clone(&self.subagent_event_sinks),
             sender: events.clone(),
         };
+        let run = colossus_policy::with_run_effect_interruption(control, Box::pin(run));
         let scheduled = self.run_with_subagent_scheduling(run);
         tokio::pin!(scheduled);
         let _registration = registration;

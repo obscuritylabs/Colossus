@@ -19,11 +19,22 @@ impl ProcessControl {
     }
 }
 
-struct InputGuard(tokio::task::JoinHandle<()>);
+pub(super) struct InputGuard(tokio::task::JoinHandle<()>);
 impl Drop for InputGuard {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+/// Own a one-shot helper's cancellation pipe until the active turn is interrupted.
+pub(super) fn interrupt_process_input(
+    stdin: tokio::process::ChildStdin,
+    control: colossus_ports::RunControl,
+) -> InputGuard {
+    InputGuard(tokio::spawn(async move {
+        control.interrupted().await;
+        drop(stdin);
+    }))
 }
 
 impl SandboxProcessExecutor {

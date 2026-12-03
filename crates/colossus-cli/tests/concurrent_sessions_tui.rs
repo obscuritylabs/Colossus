@@ -2,6 +2,9 @@
 
 #[path = "concurrent_sessions_tui/agents.rs"]
 mod agents;
+#[cfg(windows)]
+#[path = "concurrent_sessions_tui/interrupt.rs"]
+mod interrupt;
 #[path = "support/process.rs"]
 #[allow(dead_code)]
 mod process_support;
@@ -54,9 +57,9 @@ fn process(binary: &Path, workspace: &Path, home: &process_support::IsolatedUser
     command
 }
 
-fn accept_request(listener: &TcpListener) -> (TcpStream, Value) {
+fn accept_connection(listener: &TcpListener) -> TcpStream {
     let deadline = Instant::now() + PROVIDER_WAIT;
-    let mut stream = loop {
+    let stream = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -76,6 +79,11 @@ fn accept_request(listener: &TcpListener) -> (TcpStream, Value) {
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .unwrap();
+    stream
+}
+
+fn accept_request(listener: &TcpListener) -> (TcpStream, Value) {
+    let mut stream = accept_connection(listener);
     let mut bytes = Vec::new();
     loop {
         let mut chunk = [0_u8; 4096];
@@ -390,6 +398,19 @@ fn start_tui(
         }
         worker
     });
+    (
+        worker,
+        open_terminal(binary, workspace, home, worker_host, false),
+    )
+}
+
+fn open_terminal(
+    binary: &Path,
+    workspace: &Path,
+    home: &process_support::IsolatedUserHome,
+    worker_host: bool,
+    resume: bool,
+) -> Terminal {
     let mut command = CommandBuilder::new(binary);
     command.cwd(workspace);
     command.args([
@@ -403,6 +424,9 @@ fn start_tui(
         command.arg("--worker-required");
     }
     command.arg("tui");
+    if resume {
+        command.arg("--resume");
+    }
     command.env("HOME", home.path());
     command.env("COLOSSUS_HOME", home.colossus_home());
     command.env("TERM", "xterm-256color");
@@ -416,5 +440,5 @@ fn start_tui(
     }
     let terminal = Terminal::start(command);
     terminal.wait("Enter sends");
-    (worker, terminal)
+    terminal
 }

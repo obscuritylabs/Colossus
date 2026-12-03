@@ -52,6 +52,14 @@ registry publication remains a hosted release operation.
 
 ## Interface coverage
 
+The **active terminal turn interrupt** is owned by the runtime effect gateway and
+agent settlement loop. The CLI TUI invokes it through its embedded runtime or
+authenticated private worker. Desktop Managed Local uses those controls in its
+bundled TUI. Native Desktop, API/SDK, VS Code, and Web expose cooperative
+cancellation through application run controls. A future public escalation would require a
+caller-scoped transport and acceptance owned by the application SDK and client
+owners. Windows ConPTY tests in `concurrent_sessions_tui` cover the local paths.
+
 Desktop owns the device-local [LimeWire dark palette](../desktop/settings.md#global-and-workspace).
 The shared UI owns its color tokens and preview. Desktop's
 [appearance tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/appearance-palettes.spec.ts)

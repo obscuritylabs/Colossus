@@ -19,10 +19,7 @@ use colossus_contracts::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 use thiserror::Error;
 
 mod control;

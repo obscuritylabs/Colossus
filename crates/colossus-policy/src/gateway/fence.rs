@@ -32,13 +32,18 @@ impl EffectGateway {
         executor: &dyn EffectExecutor,
         permit: ExecutionPermit,
         timeout_ms: u64,
+        interruption: Option<&RunControl>,
     ) -> Result<QuarantinedEffectResult, ExecutionError> {
         self.verify_started_owner()
             .map_err(|_| ExecutionError::OutcomeUnknown(OWNER_LOST.into()))?;
-        let execution = tokio::time::timeout(
-            Duration::from_millis(timeout_ms),
-            executor.execute(request, permit),
-        );
+        let execution = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
+            let operation = executor.execute(request, permit);
+            if let Some(control) = interruption {
+                interruptible_wait(control, operation).await?
+            } else {
+                operation.await
+            }
+        });
         tokio::pin!(execution);
         let outcome = if self.execution_fence.is_some() {
             let mut ownership = tokio::time::interval(Duration::from_millis(100));

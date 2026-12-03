@@ -932,7 +932,16 @@ where
 {
     let (outbound_tx, outbound_rx) = tokio::sync::mpsc::channel(256);
     let bridge = InteractiveRunBridge::new(outbound_tx.clone(), approval_mode);
-    let control = RunControl::default();
+    let control = if matches!(
+        &request,
+        InteractiveWorkerRequest::Run { .. }
+            | InteractiveWorkerRequest::PlanExecute { .. }
+            | InteractiveWorkerRequest::GoalResume { .. }
+    ) {
+        RunControl::interruptible()
+    } else {
+        RunControl::default()
+    };
     let mut observer = ChannelWorkerObserver {
         sender: outbound_tx,
     };
@@ -1127,6 +1136,10 @@ where
                         // effect or tool currently waiting for attached-user input.
                         bridge.cancel_run(control).await;
                     }
+                    Some(Ok(ClientFrameContent::Interrupt)) => {
+                        control.interrupt();
+                        bridge.cancel_run(control).await;
+                    }
                     Some(Err(error)) => {
                         break error;
                     }
@@ -1141,9 +1154,9 @@ where
     };
     bridge.cancel_run(control).await;
     reader_task.abort();
-    if settle_without_client {
-        // Release any pending approval and keep polling the bounded read so an
-        // already-dispatched effect can record its terminal result.
+    if settle_without_client || control.is_interrupted() {
+        // Release any pending approval and keep polling settlement after an
+        // authenticated stop or an operation that already owns detached cleanup.
         drop(outbound_rx);
         let _ = run.await;
     }

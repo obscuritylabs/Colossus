@@ -652,6 +652,12 @@ impl ProviderExecutor {
     }
 }
 
+async fn provider_io<F: std::future::Future>(wait: F) -> Result<F::Output, ProviderError> {
+    colossus_policy::interruptible_effect_wait(wait)
+        .await
+        .map_err(|error| ProviderError::Progress(Box::new(error)))
+}
+
 fn generation_deadline_error() -> ExecutionError {
     ExecutionError::OutcomeUnknown(GENERATION_DEADLINE_MESSAGE.into())
 }
@@ -1139,7 +1145,7 @@ impl ProviderExecutor {
             .map_err(|error| ProviderError::Configuration(error.to_string()))?;
         let mut bytes = Vec::new();
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
+        while let Some(chunk) = provider_io(stream.next()).await? {
             let chunk = chunk?;
             if bytes.len().saturating_add(chunk.len()) > limit {
                 return Err(ProviderError::Malformed(
@@ -1303,7 +1309,9 @@ impl ProviderExecutor {
             builder =
                 builder.timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));
         }
-        let response = builder.send().await?;
+        // Authorization above may rotate credentials. Abandon only the
+        // generation/metadata HTTP request after custody has settled.
+        let response = provider_io(builder.send()).await??;
         if response.status().is_success() {
             tracing::debug!(target: "colossus.provider", event_name = "provider.connected", provider = self.profile.kind.as_str(), provider_profile = crate::logging::safe_identifier(&self.profile.name), http_status = response.status().as_u16(), streaming);
         } else {
@@ -1428,7 +1436,7 @@ impl ProviderExecutor {
         let mut body = Vec::new();
         let mut body_truncated = false;
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
+        while let Some(chunk) = provider_io(stream.next()).await? {
             let chunk = chunk?;
             let remaining = MAX_PROVIDER_DIAGNOSTIC_BODY_BYTES.saturating_sub(body.len());
             if chunk.len() > remaining {
@@ -1486,7 +1494,7 @@ impl ProviderExecutor {
             .map_err(|error| ExecutionError::Failed(error.to_string()))?;
         let mut bytes = Vec::new();
         let mut body = response.bytes_stream();
-        while let Some(chunk) = body.next().await {
+        while let Some(chunk) = colossus_policy::interruptible_effect_wait(body.next()).await? {
             let chunk = chunk
                 .map_err(ProviderError::from)
                 .map_err(provider_execution_error)?;
@@ -1718,7 +1726,7 @@ impl ProviderExecutor {
                     _ = &mut generation_timeout => {
                         return Err(generation_deadline_error());
                     }
-                    chunk = stream.next() => chunk,
+                    chunk = colossus_policy::interruptible_effect_wait(stream.next()) => chunk?,
                     _ = flush_interval.tick(), if emitter.has_pending_model_delta() => {
                         emitter.flush().await?;
                         continue;

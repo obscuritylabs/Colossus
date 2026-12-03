@@ -31,11 +31,17 @@ pub fn run_helper_stdio() -> Result<(), SandboxHelperError> {
     let (bytes, input) = read_helper_job()?;
     let signed: SignedSandboxJob = serde_json::from_slice(&bytes)?;
     let job = signed.verify(&key)?;
+    if job.has_control_pipe() && bytes.last() != Some(&b'\n') {
+        return Err(SandboxHelperError::InvalidJob(
+            "controlled helper job must end with a newline".into(),
+        ));
+    }
+    let streaming = job.streaming;
     let control = job
-        .streaming
-        .then(|| HelperControl::new(input, &job.obligations));
+        .has_control_pipe()
+        .then(|| HelperControl::new(input, &job.obligations, streaming));
     let mut result = execute_sandbox_job(job, &key, control.as_ref())?;
-    if let Some(control) = control {
+    if let Some(control) = control.filter(|_| streaming) {
         result.output_truncated |= control.is_truncated();
         result.stdout_base64.clear();
         result.stderr_base64.clear();
@@ -174,7 +180,11 @@ pub(super) fn supervise_native_inner(
     let signed = SignedSandboxJob::sign(job.clone(), key)
         .map_err(|error| SandboxHelperError::InvalidJob(error.to_string()))?;
     let encoded = serde_json::to_vec(&signed)?;
-    if encoded.len() > MAX_JOB_BYTES {
+    if encoded
+        .len()
+        .saturating_add(usize::from(job.has_control_pipe()))
+        > MAX_JOB_BYTES
+    {
         return Err(SandboxHelperError::InvalidJob(
             "native inner job exceeds IPC bound".into(),
         ));
@@ -915,7 +925,7 @@ pub(super) fn supervise_windows_job(
     let mut timed_out = false;
     let mut resource_limit_exceeded = None;
     let mut output_cursor = OutputCursor::default();
-    let mut stream_error = control.and_then(|control| {
+    let mut stream_error = control.filter(|_| job.streaming).and_then(|control| {
         control
             .emit(ProcessFrame::Started {
                 deadline_ms: u64::try_from(job.deadline_unix_ms.unwrap_or_default())
@@ -925,23 +935,8 @@ pub(super) fn supervise_windows_job(
             })
             .err()
     });
+    let mut stopped = false;
     let exit_code = loop {
-        if let Some(control) = control {
-            let captured = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if stream_error.is_none() {
-                stream_error = output_cursor
-                    .emit(&captured, control, job.proxy_credential.as_deref(), false)
-                    .err();
-            }
-            if control.is_cancelled() || stream_error.is_some() {
-                child
-                    .terminate(0xC000_013A)
-                    .map_err(|error| SandboxHelperError::Execution(error.to_string()))?;
-                break wait_for_windows_termination(&child)?;
-            }
-        }
         if let Some(code) = child
             .wait_timeout(Duration::from_millis(10))
             .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
@@ -950,6 +945,23 @@ pub(super) fn supervise_windows_job(
                 resource_limit_exceeded = windows_resource_limit(&child)?;
             }
             break code;
+        }
+        if let Some(control) = control.filter(|_| job.streaming) {
+            let captured = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if stream_error.is_none() {
+                stream_error = output_cursor
+                    .emit(&captured, control, job.proxy_credential.as_deref(), false)
+                    .err();
+            }
+        }
+        if control.is_some_and(HelperControl::is_cancelled) || stream_error.is_some() {
+            stopped = true;
+            child
+                .terminate(0xC000_013A)
+                .map_err(|error| SandboxHelperError::Execution(error.to_string()))?;
+            break wait_for_windows_termination(&child)?;
         }
         if let Some(completion) = completion.as_mut() {
             let action = {
@@ -975,6 +987,9 @@ pub(super) fn supervise_windows_job(
             break wait_for_windows_termination(&child)?;
         }
     };
+    // Descendants can retain the captured pipes after their leader exits.
+    // Drain the exact Job before joining readers or releasing its isolation.
+    drain_windows_job_descendants(&child)?;
     stdin.finish();
     stdout_handle
         .join()
@@ -988,7 +1003,7 @@ pub(super) fn supervise_windows_job(
     if let Some(error) = stream_error {
         return Err(error);
     }
-    if let Some(control) = control {
+    if let Some(control) = control.filter(|_| job.streaming) {
         while !output_cursor.exhausted(&state) {
             output_cursor.emit(&state, control, job.proxy_credential.as_deref(), true)?;
         }
@@ -998,12 +1013,9 @@ pub(super) fn supervise_windows_job(
     let result = SandboxJobResult {
         backend,
         exit_code: Some(i32::from_ne_bytes(exit_code.to_ne_bytes())),
-        success: exit_code == 0
-            && !timed_out
-            && resource_limit_exceeded.is_none()
-            && !control.is_some_and(HelperControl::is_cancelled),
+        success: exit_code == 0 && !timed_out && resource_limit_exceeded.is_none() && !stopped,
         timed_out,
-        stopped: control.is_some_and(HelperControl::is_cancelled),
+        stopped,
         resource_limit_exceeded,
         output_truncated: state.truncated,
         stdout_base64: BASE64.encode(stdout),
@@ -1042,17 +1054,47 @@ pub(super) fn windows_resource_limit(
 }
 
 #[cfg(target_os = "windows")]
+pub(super) fn drain_windows_job_descendants(
+    child: &colossus_windows_process::SandboxedChild,
+) -> Result<(), SandboxHelperError> {
+    if !child
+        .wait_tree_timeout(Duration::ZERO)
+        .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
+    {
+        child
+            .terminate(0xC000_013A)
+            .map_err(|error| SandboxHelperError::Execution(error.to_string()))?;
+        wait_for_windows_termination(child)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
 pub(super) fn wait_for_windows_termination(
     child: &colossus_windows_process::SandboxedChild,
 ) -> Result<u32, SandboxHelperError> {
-    child
-        .wait_timeout(Duration::from_secs(5))
+    let cleanup = Duration::from_secs(5);
+    let started = Instant::now();
+    // The process handle and Job accounting are separate observations. Wait for
+    // both within one cleanup budget rather than requiring an instantaneous exit
+    // code at the point the Job first reports zero active processes.
+    let code = child
+        .wait_timeout(cleanup)
         .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
         .ok_or_else(|| {
             SandboxHelperError::Execution(
-                "Windows Job Object termination could not be confirmed".into(),
+                "Windows Job leader did not signal exit within the cleanup deadline".into(),
             )
-        })
+        })?;
+    if !child
+        .wait_tree_timeout(cleanup.saturating_sub(started.elapsed()))
+        .map_err(|error| SandboxHelperError::Execution(error.to_string()))?
+    {
+        return Err(SandboxHelperError::Execution(
+            "Windows Job Object still contained processes at the cleanup deadline".into(),
+        ));
+    }
+    Ok(code)
 }
 
 #[cfg(target_os = "macos")]

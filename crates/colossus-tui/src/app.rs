@@ -1390,7 +1390,7 @@ fn start_input(
             state.begin_run_usage(true);
             state.started_at = Some(Instant::now());
             state.activity = Some("waiting for model".into());
-            let control = RunControl::default();
+            let control = RunControl::interruptible();
             state.control = Some(control.clone());
             let task_tx = event_tx.clone();
             tokio::spawn(async move {
@@ -1452,7 +1452,13 @@ fn start_host_command_with_input(
     });
     let session_id = state.session_id.clone();
     let sticky_skills = state.sticky_skills.clone();
-    let control = RunControl::default();
+    let control = if matches!(&command, RuntimeCommand::Known { name, arguments }
+        if name == "goal" && arguments.starts_with("resume "))
+    {
+        RunControl::interruptible()
+    } else {
+        RunControl::default()
+    };
     state.control = Some(control.clone());
     let task_tx = event_tx.clone();
     tokio::spawn(async move {
@@ -1701,7 +1707,7 @@ fn start_plan_execution(
             format!("running approved plan in Goal Mode ({max_iterations} iterations)")
         }
     });
-    let control = RunControl::default();
+    let control = RunControl::interruptible();
     state.control = Some(control.clone());
     let task_tx = event_tx.clone();
     tokio::spawn(async move {
@@ -2016,7 +2022,10 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
             let failed_run = state.operation == Some(OperationKind::Run) && result.is_err();
             finish_provider_failure(state, failed_run);
             state.operation = None;
-            state.control = None;
+            let stop_requested = state
+                .control
+                .take()
+                .is_some_and(|control| control.is_cancelled());
             state.activity = None;
             state.provider_retry = None;
             state.started_at = None;
@@ -2167,7 +2176,7 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
                 }
             };
             state.finish_run_usage();
-            if successful && !state.queue_paused {
+            if successful && !stop_requested && !state.queue_paused {
                 // The event loop starts this on its next key/tick iteration through a
                 // synthetic queue drain in `draw`; this avoids re-entrant host spawning.
             } else if !state.queue.is_empty() {

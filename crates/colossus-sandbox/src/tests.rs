@@ -229,11 +229,11 @@ fn proxy_environment_overrides_both_unix_spellings() {
     );
 }
 
-#[test]
-fn authenticated_helper_job_rejects_tampering_and_expiry() {
-    let job = SandboxJob {
+fn helper_job_fixture() -> SandboxJob {
+    SandboxJob {
         schema_version: 2,
         streaming: false,
+        cancel_only: false,
         deadline_unix_ms: None,
         job_id: "018f0f9b-7b6e-7cc0-8000-000000000001".into(),
         request_id: "request".into(),
@@ -261,11 +261,50 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
         oci_image: None,
         oci_proxy_image: None,
         temporary_root: None,
-    };
+    }
+}
+
+#[test]
+fn authenticated_helper_job_rejects_tampering_and_expiry() {
+    let job = helper_job_fixture();
     let key = [7_u8; 32];
     let signed = SignedSandboxJob::sign(job.clone(), &key).expect("sign");
     assert!(signed.clone().verify(&key).is_ok());
     assert!(signed.verify(&[8_u8; 32]).is_err());
+    let cancel_only = SandboxJob {
+        schema_version: 4,
+        cancel_only: true,
+        deadline_unix_ms: Some(i128::MAX),
+        ..job.clone()
+    };
+    let mut signed =
+        SignedSandboxJob::sign(cancel_only.clone(), &key).expect("sign cancel-only job");
+    assert!(
+        signed
+            .clone()
+            .verify(&key)
+            .expect("verify job")
+            .has_control_pipe()
+    );
+    signed.job.cancel_only = false;
+    assert!(signed.verify(&key).is_err());
+    for invalid in [
+        SandboxJob {
+            streaming: true,
+            ..cancel_only.clone()
+        },
+        SandboxJob {
+            deadline_unix_ms: None,
+            ..cancel_only
+        },
+    ] {
+        assert!(
+            SignedSandboxJob::sign(invalid, &key)
+                .unwrap()
+                .verify(&key)
+                .is_err()
+        );
+    }
 
     let mut legacy = job.clone();
     legacy.schema_version = 1;
@@ -294,6 +333,86 @@ fn authenticated_helper_job_rejects_tampering_and_expiry() {
             .verify(&key)
             .is_err()
     );
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn windows_job_drains_descendants_and_preserves_the_leader_exit() {
+    use colossus_windows_native::{ExclusiveAppContainerProfile, system_windows_directory};
+    use colossus_windows_process::{PrivateReader, SpawnRequest};
+    use std::io::Write as _;
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    let system = system_windows_directory().expect("Windows directory");
+    let system32 = system.join("System32");
+    let home_root = std::env::var_os("COLOSSUS_NATIVE_TEST_ROOT")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .expect("absolute native test parent");
+    let home = tempfile::tempdir_in(home_root).expect("owned scratch home");
+    let home_path = home.path().to_string_lossy().into_owned();
+    let mut nonce = [0_u8; 16];
+    getrandom::fill(&mut nonce).expect("random fixture package nonce");
+    let package = format!("colossus.browser.{}", hex::encode(nonce));
+    let mut profile =
+        ExclusiveAppContainerProfile::create(&package).expect("exact networkless fixture profile");
+    let mut child = colossus_windows_process::spawn(&SpawnRequest {
+        executable: system32.join("cmd.exe"),
+        arguments: vec![
+            "/D".into(),
+            "/S".into(),
+            "/C".into(),
+            r#"start "" /B cmd.exe /D /S /C "for /L %I in (1,1,2147483647) do @ver >NUL" & echo OWNED-JOB-READY & set /p "OWNED_JOB_EXIT=" & exit /B 17"#.into(),
+        ],
+        cwd: system32.clone(),
+        environment: BTreeMap::from([
+            ("SystemRoot".into(), system.to_string_lossy().into_owned()),
+            ("PATH".into(), system32.to_string_lossy().into_owned()),
+            ("USERPROFILE".into(), home_path.clone()),
+            ("LOCALAPPDATA".into(), home_path.clone()),
+            ("APPDATA".into(), home_path.clone()),
+            ("TEMP".into(), home_path.clone()),
+            ("TMP".into(), home_path),
+        ]),
+        appcontainer_sid: profile.sid_string().expect("package SID"),
+        max_processes: 8,
+        max_memory_bytes: 256 * 1024 * 1024,
+        proxy_port: None,
+        network_filter_id: None,
+    })
+    .expect("atomic AppContainer and Job launch");
+    let mut input = child.stdin.take().expect("leader input");
+    let (reader, lease) = PrivateReader::from_file(child.stdout.take().expect("Job stdout"))
+        .expect("bounded Job stdout reader");
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line))
+        .await
+        .expect("leader readiness deadline")
+        .expect("leader readiness");
+    assert_eq!(line.trim(), "OWNED-JOB-READY");
+    input.write_all(b"complete\r\n").expect("let leader exit");
+    assert_eq!(
+        child.wait_timeout(Duration::from_secs(2)).unwrap(),
+        Some(17)
+    );
+    let descendants = child.observe_process_tree().expect("inspect exact Job");
+    assert_eq!(descendants.len(), 1, "a descendant outlives its leader");
+    assert_ne!(descendants[0].process_id(), child.pid);
+    profile
+        .verify_process(descendants[0].process_handle())
+        .expect("same AppContainer");
+    drop(descendants);
+
+    super::drain_windows_job_descendants(&child).expect("drain the exact Job");
+    assert!(child.wait_tree_timeout(Duration::ZERO).unwrap());
+    assert_eq!(child.wait_timeout(Duration::ZERO).unwrap(), Some(17));
+    drop(reader);
+    lease.cancel();
+    assert!(lease.drain(Duration::from_secs(2)));
+    drop(child);
+    profile.close().expect("retire the exact fixture package");
 }
 
 #[test]
@@ -509,6 +628,7 @@ fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
         let job = SandboxJob {
             schema_version: 2,
             streaming: false,
+            cancel_only: false,
             deadline_unix_ms: None,
             job_id: format!("direct-{backend}"),
             request_id: "request".into(),
@@ -547,12 +667,43 @@ fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
             oci_proxy_image: None,
             temporary_root: None,
         };
-        let result = execute_sandbox_job(job, &[7_u8; 32], None).expect("direct execution");
+        let result = execute_sandbox_job(job.clone(), &[7_u8; 32], None).expect("direct execution");
         assert_eq!(result.backend, backend);
         assert!(result.success);
         assert_eq!(
             BASE64.decode(result.stdout_base64).expect("stdout"),
             b"direct\n"
+        );
+
+        let mut controlled = SandboxJob {
+            schema_version: 4,
+            cancel_only: true,
+            deadline_unix_ms: Some(
+                time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
+                    + i128::from(job.timeout_ms),
+            ),
+            executable: PathBuf::from("/bin/sh"),
+            ..job
+        };
+        controlled.process.args = vec![
+            "-c".into(),
+            "printf '%050000d' 0; printf '%025000d' 0 >&2".into(),
+        ];
+        controlled.obligations.max_output_bytes = 128 * 1024;
+        let (input, _stop) = std::io::pipe().expect("control pipe");
+        let control =
+            super::HelperControl::new(input, &controlled.obligations, controlled.streaming);
+        let result = execute_sandbox_job(controlled, &[7_u8; 32], Some(&control))
+            .expect("controlled direct execution");
+        assert!(result.success);
+        assert!(!result.stopped && !result.output_truncated);
+        assert_eq!(
+            BASE64.decode(result.stdout_base64).unwrap(),
+            vec![b'0'; 50_000]
+        );
+        assert_eq!(
+            BASE64.decode(result.stderr_base64).unwrap(),
+            vec![b'0'; 25_000]
         );
     }
 }
@@ -803,6 +954,7 @@ fn oci_profile_applies_resource_and_privilege_limits_without_argv_secrets() {
     obligations.allowed_environment.push("TOKEN".into());
     let job = SandboxJob {
         streaming: false,
+        cancel_only: false,
         deadline_unix_ms: None,
         schema_version: 1,
         job_id: "018f0f9b-7b6e-7cc0-8000-000000000002".into(),

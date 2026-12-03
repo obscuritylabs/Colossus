@@ -3,6 +3,54 @@ use colossus_ports::RunControl;
 
 mod fence;
 
+tokio::task_local! {
+    static RUN_EFFECT_INTERRUPTION: RunControl;
+}
+
+/// Bind an attached run's interrupt stage only while polling that run's future.
+/// Detached jobs keep their own execution and cleanup obligations.
+pub async fn with_run_effect_interruption<F: std::future::Future>(
+    control: &RunControl,
+    run: F,
+) -> F::Output {
+    if control.allows_interrupt() {
+        RUN_EFFECT_INTERRUPTION.scope(control.clone(), run).await
+    } else {
+        run.await
+    }
+}
+
+/// Get the scoped stop control for an adapter that must confirm process cleanup.
+pub fn run_effect_interruption() -> Option<RunControl> {
+    RUN_EFFECT_INTERRUPTION.try_with(Clone::clone).ok()
+}
+
+/// Interrupt an adapter-owned I/O wait after its effect has started.
+/// Use only around locally abandonable I/O. Keep credential rotation, required
+/// resource cleanup, and effect settlement outside this wait.
+pub async fn interruptible_effect_wait<F: std::future::Future>(
+    wait: F,
+) -> Result<F::Output, ExecutionError> {
+    if let Some(control) = run_effect_interruption() {
+        interruptible_wait(&control, wait).await
+    } else {
+        Ok(wait.await)
+    }
+}
+
+async fn interruptible_wait<F: std::future::Future>(
+    control: &RunControl,
+    wait: F,
+) -> Result<F::Output, ExecutionError> {
+    tokio::select! {
+        biased;
+        () = control.interrupted() => Err(ExecutionError::OutcomeUnknown(
+            "operator interrupted an effect after its durable start".into(),
+        )),
+        result = wait => Ok(result),
+    }
+}
+
 /// Single policy-enforcement point for all external or sensitive effects.
 pub struct EffectGateway {
     journal: Arc<dyn EventJournal>,
@@ -838,7 +886,16 @@ impl EffectGateway {
                 return Err(GatewayError::Denied(reason.into()));
             }
         }
+        let interruption =
+            run_effect_interruption().filter(|_| executor.supports_interruption(&request));
         self.reject_cancelled_effect(&request, &decision, control)?;
+        self.reject_cancelled_effect(
+            &request,
+            &decision,
+            interruption
+                .as_ref()
+                .filter(|control| control.is_interrupted()),
+        )?;
         let request_hash = sha256_hex(&canonical_bytes(&request)?);
         let permit = self.mint_permit(&request, request_hash, &decision)?;
         self.authenticate_and_consume(&permit, &request, &decision)?;
@@ -856,7 +913,13 @@ impl EffectGateway {
 
         self.verify_started_owner()?;
         let result = match self
-            .execute_owned(&request, executor, permit, decision.obligations.timeout_ms)
+            .execute_owned(
+                &request,
+                executor,
+                permit,
+                decision.obligations.timeout_ms,
+                interruption.as_ref(),
+            )
             .await
         {
             Ok(result) => result,
