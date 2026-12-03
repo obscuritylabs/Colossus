@@ -415,6 +415,9 @@ fn command_help_category(command: &str) -> &'static str {
         command if command.starts_with("/models") || command.starts_with("/provider") => {
             "Provider diagnostics"
         }
+        command if command.starts_with("/model") || command.starts_with("/effort") => {
+            "Model selection"
+        }
         command
             if command.starts_with("/theme")
                 || command.starts_with("/stream")

@@ -1263,20 +1263,14 @@ pub(super) fn submit_line(
     state.support_report.clear_notice();
     state.dismiss_welcome();
     state.remember_history(&line);
-    if line == "/models" {
-        if state.overlay.is_some() || state.model_catalog_control.is_some() {
-            return;
-        }
-        persist_display_input(
-            state.session_id.clone(),
-            line,
-            Arc::clone(&host),
-            event_tx.clone(),
-        );
-        crate::model_catalog::open(state, host, event_tx);
+    let command = parse_interactive_command(&line);
+    if matches!(
+        command,
+        InteractiveCommand::Local(LocalCommand::ModelPicker)
+    ) && (state.overlay.is_some() || state.model_catalog_control.is_some())
+    {
         return;
     }
-    let command = parse_interactive_command(&line);
     if !starts_work(&command) {
         persist_display_input(
             state.session_id.clone(),
@@ -1286,14 +1280,14 @@ pub(super) fn submit_line(
         );
     }
 
-    if state.is_busy() {
-        if matches!(
+    if state.is_busy()
+        && !matches!(
             command,
-            InteractiveCommand::Local(LocalCommand::Help | LocalCommand::Preferences)
-        ) {
-            start_line(state, line, host, event_tx);
-            return;
-        }
+            InteractiveCommand::Local(
+                LocalCommand::Help | LocalCommand::Preferences | LocalCommand::ModelPicker
+            )
+        )
+    {
         if state.queue.len() < MAX_QUEUED_TURNS {
             state.queue.push_back(line);
         } else {
@@ -1770,6 +1764,7 @@ pub(super) fn handle_local_command(
                 temporary: false,
             });
         }
+        LocalCommand::ModelPicker => crate::model_catalog::open(state, host, event_tx),
         LocalCommand::Preferences => state.append_entry(TranscriptEntry {
             sequence: None,
             kind: TranscriptKind::Command,

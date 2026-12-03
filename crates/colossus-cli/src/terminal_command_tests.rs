@@ -16,6 +16,10 @@ fn every_terminal_catalog_entry_preserves_its_command_route_and_arguments() {
         ),
         ("/help", InteractiveCommand::Local(LocalCommand::Help)),
         (
+            "/model",
+            InteractiveCommand::Local(LocalCommand::ModelPicker),
+        ),
+        (
             "/tui prefs",
             InteractiveCommand::Local(LocalCommand::Preferences),
         ),
@@ -74,6 +78,8 @@ fn every_terminal_catalog_entry_preserves_its_command_route_and_arguments() {
         ("/exit", InteractiveCommand::Local(LocalCommand::Exit)),
     ]);
     let completions = terminal_completion_values(&[], &ThemeLibrary::default());
+    assert!(completions.iter().any(|command| command == "/model"));
+    assert!(!completions.iter().any(|command| command == "/models"));
     for command in completions {
         for input in [command.clone(), format!(" \t{command}\r\n")] {
             let parsed = parse_interactive_command(&input);

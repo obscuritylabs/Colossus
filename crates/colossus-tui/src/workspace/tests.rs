@@ -111,10 +111,12 @@ async fn background_model_picker_submission_preserves_an_existing_approval() {
         }),
     );
     let (events, _) = mpsc::channel(8);
-    crate::app::submit_line(&mut state, "/models".into(), host(), events);
-    assert!(
-        matches!(&state.overlay, Some(Overlay::Prompt { request, .. }) if request.id == "existing-approval")
-    );
+    for command in ["/model", "/models"] {
+        crate::app::submit_line(&mut state, command.into(), host(), events.clone());
+        assert!(
+            matches!(&state.overlay, Some(Overlay::Prompt { request, .. }) if request.id == "existing-approval")
+        );
+    }
     assert!(matches!(
         answer.try_recv(),
         Err(oneshot::error::TryRecvError::Empty)

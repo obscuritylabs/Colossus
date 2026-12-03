@@ -117,7 +117,7 @@ export function AdminAnnouncements({
       />
     );
   return (
-    <>
+    <div className="announcement-catalog">
       <header className="catalog-heading">
         <div>
           <h2>Announcements</h2>
@@ -163,7 +163,7 @@ export function AdminAnnouncements({
           </Button>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
 

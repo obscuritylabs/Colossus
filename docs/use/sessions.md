@@ -107,6 +107,9 @@ colossus tui --resume
 ```
 
 To switch to a known session without browsing, enter `/resume SESSION_ID`.
+Navigation takes effect immediately even while the current session is running;
+that session continues in the background. `/session show` displays the active
+session.
 
 ### Recover an incomplete tool turn
 
@@ -132,9 +135,6 @@ local journal and shows a confirmation for the available action.
 The inspection and recovery actions work offline. Sending the next prompt uses
 the configured provider. Restoring conversation history leaves external effects
 for you to reconcile.
-Navigation takes effect immediately even while the current session is running;
-that session continues in the background. `/session show` displays the active
-session.
 
 ## Start a clean conversation
 
