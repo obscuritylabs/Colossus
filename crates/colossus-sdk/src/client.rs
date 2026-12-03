@@ -209,6 +209,20 @@ impl Colossus {
         self.backend.agent_runs().list_runs(request).await
     }
 
+    /// List bounded indexed metadata for the authenticated application's threads.
+    pub async fn list_threads(
+        &self,
+        request: crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        if !self
+            .capabilities()
+            .contains(crate::THREAD_SUMMARIES_CAPABILITY)
+        {
+            return Err(crate::thread_summaries_unavailable());
+        }
+        self.backend.agent_runs().list_threads(request).await
+    }
+
     /// List canonical, policy-released activity for a caller-owned session.
     pub async fn list_session_activity(
         &self,

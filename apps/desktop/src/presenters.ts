@@ -1,5 +1,6 @@
 import { WORK_STATUS_PRESENTATIONS } from "@colossus/ui/conversation";
 import type { RunView } from "./state";
+import { compareTimestamps } from "./timestamps";
 import type {
   ArtifactReference,
   Run,
@@ -241,11 +242,6 @@ export function shortDateLabel(timestamp: string): string {
   return shortDateFormatter.format(date);
 }
 
-function timestampValue(timestamp: string): number {
-  const value = new Date(timestamp).getTime();
-  return Number.isNaN(value) ? 0 : value;
-}
-
 function workGroupFor(run: Run, pinned: boolean): WorkGroupKey {
   if (pinned) {
     return "pinned";
@@ -306,12 +302,17 @@ function collapseSessionRuns(
       });
       continue;
     }
+    const revision = run.threadTitleRevision ?? -1;
+    const openingRevision = current.opening.threadTitleRevision ?? -1;
     const opening =
-      timestampValue(run.createdAt) < timestampValue(current.opening.createdAt)
+      revision > openingRevision ||
+      (revision === openingRevision &&
+        compareTimestamps(run.createdAt, current.opening.createdAt, "epoch") <
+          0)
         ? run
         : current.opening;
     const latest =
-      timestampValue(run.updatedAt) > timestampValue(current.latest.updatedAt)
+      compareTimestamps(run.updatedAt, current.latest.updatedAt, "epoch") > 0
         ? run
         : current.latest;
     sessions.set(run.sessionId, {
@@ -353,8 +354,8 @@ export function selectRecentWork(
     .map((run, index) => ({ run, index }))
     .sort(
       (left, right) =>
-        timestampValue(right.run.updatedAt) -
-          timestampValue(left.run.updatedAt) || left.index - right.index,
+        compareTimestamps(right.run.updatedAt, left.run.updatedAt, "epoch") ||
+        left.index - right.index,
     );
 
   let count = 0;
@@ -437,8 +438,11 @@ function presentedUpdates(source: RunViewSource): PresentedUpdate[] {
     )
     .sort(
       (left, right) =>
-        timestampValue(right.update.createdAt) -
-          timestampValue(left.update.createdAt) ||
+        compareTimestamps(
+          right.update.createdAt,
+          left.update.createdAt,
+          "epoch",
+        ) ||
         right.update.sequence - left.update.sequence ||
         left.sourceIndex - right.sourceIndex,
     );

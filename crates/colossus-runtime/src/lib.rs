@@ -104,6 +104,7 @@ mod sessions_context;
 mod shared_storage;
 mod shared_storage_fence;
 mod storage_composition;
+mod thread_catalog;
 mod user_shell;
 pub use shared_storage::RuntimeSharedStorage;
 mod subagents;

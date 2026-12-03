@@ -1,7 +1,16 @@
 use colossus_sdk::{
-    ApiError, ApiErrorCode, ApiErrorReason, Colossus, ListRunsRequest, ListRunsResponse,
+    AgentRunClient, ApiError, ApiErrorCode, ApiErrorReason, Colossus, ListRunsRequest,
+    ListRunsResponse, ListThreadsRequest, Run, THREAD_SUMMARIES_CAPABILITY, ThreadSummary,
 };
-use std::{future::Future, sync::Arc, time::Duration};
+use serde::{Deserialize, Serialize};
+use std::{
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::Mutex;
 
 // Public list admission deliberately has a small burst. Desktop startup can issue a
@@ -13,6 +22,46 @@ const ADMISSION_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_millis(500),
 ];
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Listing {
+    #[default]
+    Runs,
+    Threads,
+}
+
+impl Listing {
+    pub(crate) const fn page_limit(self) -> u32 {
+        match self {
+            Self::Runs => 3,
+            Self::Threads => 100,
+        }
+    }
+}
+
+fn history_run(thread: ThreadSummary) -> Run {
+    Run {
+        run_id: thread.latest_run_id,
+        session_id: thread.session_id,
+        title: thread.title,
+        title_revision: thread.title_revision,
+        role: thread.role,
+        mode: thread.mode,
+        status: thread.status,
+        created_at: thread.created_at,
+        updated_at: thread.updated_at,
+        last_sequence: thread.last_sequence,
+        pending_interaction_count: thread.pending_interaction_count,
+        etag: thread.etag,
+        archived: thread.archived,
+        // Opening the row fetches its complete GetRun snapshot.
+        started_at: None,
+        finished_at: None,
+        terminal: None,
+        plugin_skill_ids: Vec::new(),
+    }
+}
+
 /// One listing queue shared by all handles for a native target.
 ///
 /// Hold the slot through retries so background scans cannot repeatedly consume the
@@ -20,9 +69,89 @@ const ADMISSION_RETRY_DELAYS: [Duration; 3] = [
 #[derive(Clone, Default)]
 pub(crate) struct RunList {
     slot: Arc<Mutex<()>>,
+    unsupported_thread_rpc: Arc<AtomicBool>,
 }
 
 impl RunList {
+    pub(crate) fn thread_listing(&self, client: &Colossus, include_connector: bool) -> Listing {
+        if !self.unsupported_thread_rpc.load(Ordering::Relaxed)
+            && client.capabilities().contains(THREAD_SUMMARIES_CAPABILITY)
+            && (!include_connector
+                || client.connector_runs().is_none()
+                || client
+                    .connector_capabilities()
+                    .contains(THREAD_SUMMARIES_CAPABILITY))
+        {
+            Listing::Threads
+        } else {
+            Listing::Runs
+        }
+    }
+
+    pub(crate) fn received_unsupported_thread_rpc(&self, error: &ApiError) -> bool {
+        let unsupported = error.reason == ApiErrorReason::ThreadSummariesUnsupported;
+        if unsupported {
+            self.unsupported_thread_rpc.store(true, Ordering::Relaxed);
+        }
+        unsupported
+    }
+
+    pub(crate) async fn list_primary_threads(
+        &self,
+        client: &Colossus,
+        request: ListRunsRequest,
+    ) -> Result<ListRunsResponse, ApiError> {
+        let method = self.thread_listing(client, false);
+        let reader = client.agent_runs();
+        let result = self
+            .read_page(reader.as_ref(), method, request.clone())
+            .await;
+        if let Err(error) = &result
+            && method == Listing::Threads
+            && self.received_unsupported_thread_rpc(error)
+            && request
+                .page
+                .as_ref()
+                .is_none_or(|p| p.page_token.is_empty())
+        {
+            return self
+                .read_page(reader.as_ref(), Listing::Runs, request)
+                .await;
+        }
+        result
+    }
+
+    pub(crate) async fn read_page(
+        &self,
+        client: &dyn AgentRunClient,
+        method: Listing,
+        mut request: ListRunsRequest,
+    ) -> Result<ListRunsResponse, ApiError> {
+        if let Some(page) = &mut request.page {
+            page.page_size = page.page_size.min(method.page_limit());
+        }
+        if method == Listing::Runs {
+            return self.list_client(client, request).await;
+        }
+        let request = ListThreadsRequest {
+            include_archived: request.include_archived,
+            page: request.page,
+        };
+        let page = self
+            .execute(
+                || client.list_threads(request.clone()),
+                &ADMISSION_RETRY_DELAYS,
+            )
+            .await?;
+        if page.threads.len() > Listing::Threads.page_limit() as usize {
+            return Err(super::conversation_runs::source_changed());
+        }
+        Ok(ListRunsResponse {
+            runs: page.threads.into_iter().map(history_run).collect(),
+            page: page.page,
+        })
+    }
+
     pub(crate) async fn list_runs(
         &self,
         client: &Colossus,
@@ -88,6 +217,23 @@ mod tests {
             ApiErrorReason::CapacityExceeded,
             "public API admission capacity is temporarily exhausted",
         )
+    }
+
+    #[test]
+    fn only_an_unsupported_rpc_disables_indexed_discovery() {
+        let list = RunList::default();
+        for error in [
+            ApiError::thread_index_rebuilding(),
+            ApiError::permission_denied(ApiErrorReason::ScopeDenied, "list scope required"),
+            capacity_error(),
+        ] {
+            assert!(!list.received_unsupported_thread_rpc(&error));
+            assert!(!list.unsupported_thread_rpc.load(Ordering::Relaxed));
+        }
+        assert!(
+            list.received_unsupported_thread_rpc(&colossus_sdk::thread_summaries_unavailable())
+        );
+        assert!(list.unsupported_thread_rpc.load(Ordering::Relaxed));
     }
 
     #[tokio::test]

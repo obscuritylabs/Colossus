@@ -290,6 +290,11 @@ impl BoundPublicGrpcServer {
         } else {
             system
         };
+        let system = if agent_runs.supports_thread_summaries() {
+            system.with_thread_summaries()
+        } else {
+            system
+        };
         let system = if agent_runs.supports_session_transcript() {
             system.with_session_transcript()
         } else {

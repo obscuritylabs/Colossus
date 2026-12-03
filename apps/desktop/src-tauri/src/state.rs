@@ -118,6 +118,7 @@ impl TargetHandle {
     pub(crate) async fn list_conversations(
         &self,
         request: ListRunsRequest,
+        listing: crate::run_list::Listing,
         history_replacement: bool,
     ) -> Result<crate::conversation_runs::ConversationPage, ApiError> {
         self.limits
@@ -126,8 +127,18 @@ impl TargetHandle {
                 &self.client,
                 &self.limits.run_list,
                 request,
+                listing,
                 history_replacement,
             )
+            .await
+    }
+    pub(crate) async fn list_primary_threads(
+        &self,
+        request: ListRunsRequest,
+    ) -> Result<ListRunsResponse, ApiError> {
+        self.limits
+            .run_list
+            .list_primary_threads(&self.client, request)
             .await
     }
     pub(crate) fn conversation_reader(

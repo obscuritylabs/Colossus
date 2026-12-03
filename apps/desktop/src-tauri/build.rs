@@ -146,6 +146,7 @@ const COMMANDS: &[&str] = &[
     "read_image_artifact",
     "get_run",
     "list_runs",
+    "list_threads",
     "list_shell_sessions",
     "workflow_context",
     "list_desktop_always_on",

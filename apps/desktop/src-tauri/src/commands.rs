@@ -20,6 +20,7 @@ use crate::{
         ListRunsInput, ListSessionActivityDto, ListSessionActivityInput, RespondInteractionInput,
         RunDto, ThreadLifecycleDto, ThreadLifecycleInput, WatchEventDto, WatchRunInput,
     },
+    run_list::Listing,
     space_search,
     state::{AppState, SelectedTargetLease, TargetConsentContext, TargetHandle},
 };
@@ -428,13 +429,40 @@ pub(crate) async fn list_runs(
     target_id: String,
     request: ListRunsInput,
 ) -> Result<ListRunsDto, CommandErrorDto> {
+    list_history(state, target_id, request, Listing::Runs).await
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub(crate) async fn list_threads(
+    state: State<'_, AppState>,
+    target_id: String,
+    request: ListRunsInput,
+) -> Result<ListRunsDto, CommandErrorDto> {
+    list_history(state, target_id, request, Listing::Threads).await
+}
+
+async fn list_history(
+    state: State<'_, AppState>,
+    target_id: String,
+    request: ListRunsInput,
+    listing: Listing,
+) -> Result<ListRunsDto, CommandErrorDto> {
     let history_replacement = request.history_replacement;
-    let request = request.into_sdk()?;
+    let mut request = request.into_sdk()?;
+    if listing == Listing::Threads && request.session_id.is_some() {
+        return Err(CommandErrorDto::invalid(
+            "sessionId",
+            "Thread discovery lists the Workspace.",
+        ));
+    }
+    if let Some(page) = &mut request.page {
+        page.page_size = listing.page_limit();
+    }
     let target = target(&state, &target_id).await?;
     let _unary_slot = unary_slot(&target.target)?;
     let response = target
         .target
-        .list_conversations(request, history_replacement)
+        .list_conversations(request, listing, history_replacement)
         .await
         .map_err(CommandErrorDto::from_api)?;
     state
@@ -452,7 +480,11 @@ pub(crate) async fn list_runs(
             let continuable =
                 source.can_control() || target.target.can_continue_conversation(&run.session_id);
             let proof = response.proofs.get(&run.run_id).cloned();
+            let title_revision = run.title_revision;
             let mut run = conversation_dto(run, source, continuable);
+            if response.listing == Listing::Threads {
+                run.thread_title_revision = Some(title_revision);
+            }
             run.discovery_proof = proof;
             run
         })
@@ -661,6 +693,9 @@ fn conversation_dto(
 }
 
 fn index_released_runs(target_id: &str, runs: &[RunDto]) {
+    if runs.is_empty() {
+        return;
+    }
     let Ok(store) = SettingsStore::open_application() else {
         return;
     };

@@ -69,6 +69,16 @@ impl EventJournal for PostgresEventJournal {
 }
 
 impl ProjectionStore for PostgresEventJournal {
+    fn get_many(
+        &self,
+        projection: &str,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Value>, StoreError> {
+        let projection = projection.to_owned();
+        let keys = keys.to_vec();
+        self.call(move |journal| journal.get_many(&projection, &keys))
+    }
+
     fn position(&self, projection: &str) -> Result<u64, StoreError> {
         let projection = projection.to_owned();
         self.call(move |journal| journal.position(&projection))
