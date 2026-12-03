@@ -1570,7 +1570,7 @@
         "crates/colossus-cloud-server/src/resources.rs": "780c78f1cf02feddab52dd9b1fa47b86f5aeb7b8ee392d7bf76e7b42d605b32f",
         "crates/colossus-cloud-server/src/runtime_connection_limit.rs": "844d2e42abb2c7802b8de5b4418bdab5cb433c728cf8b57ad79c30459762f4a6",
         "crates/colossus-cloud-server/src/runtime_connection_limit/tests.rs": "75b4a3cead7c71b82f36cc6c8e33a6d35040dc8ded9b81c75ee15e26c0b481c6",
-        "crates/colossus-cloud-server/src/server.rs": "11405f32676f90babe6fcbd837bb458f383846c6fcab757e4282a98838596a63",
+        "crates/colossus-cloud-server/src/server.rs": "e49c550f3f6f32581952e100a31fc6e95f792c3e29c732128d4b33933dfc57d8",
         "crates/colossus-cloud-server/src/settings.rs": "aaefb0e22e99bd8f4298267e9b67e8a25a6f88806e0c5912ff69dfe730d32cfc",
         "crates/colossus-cloud-server/src/telemetry_host.rs": "0d876204d2262b21f6ce3e027cd808ffa6d4c8356e35e65d04cd6a32a729f37b",
         "crates/colossus-cloud-server/src/terminal.rs": "b1318ca2d1253bda443be72fc619731f524f1076c77575877cf32f8f723df189",
@@ -1583,7 +1583,7 @@
         "crates/colossus-cloud-server/src/tls.rs": "59f203018001a74176e2c9e139541a252c82ccc6cacfa0783920529abb5a8767",
         "crates/colossus-cloud-server/src/transcript_export.rs": "c68dd87728dd05c98f8089448e4376f69213e7440fd5e3d15a95d0fbc41d63a5",
         "crates/colossus-cloud-server/src/transcript_export/tests.rs": "dd5db8c57a8b1219efd03729bac102bce15fa07137f4d0cafed1ed96b3091378",
-        "crates/colossus-cloud-server/tests/helm_chart.rs": "f9f6e7f2eded274fdbb124ec30d540f565e679dc242663442d873a414d0e7a71"
+        "crates/colossus-cloud-server/tests/helm_chart.rs": "15b6554b0f302ade9b0ed93acd12c072f66c88544a197261a322f31da0f6080a"
       },
       "references": [
         "crates/colossus-cloud-server/src/auth.rs"

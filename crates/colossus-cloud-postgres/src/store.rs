@@ -1,4 +1,4 @@
-use crate::{CloudDatabaseConfig, connection, entities, operational};
+use crate::{CloudDatabaseConfig, CloudDatabaseTls, connection, entities, operational};
 use colossus_cloud::{CloudError, CloudResult, storage::*};
 use colossus_network::AdditionalRootCertificates;
 use colossus_ports::StoreError;
@@ -28,6 +28,34 @@ impl Drop for NotificationPump {
     }
 }
 
+/// Startup failures classified without connection URLs or database diagnostic payloads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CloudPostgresStartupError {
+    /// Invalid database settings, connection URL, or TLS roots.
+    Configuration,
+    /// The configured credential reference could not be resolved.
+    CredentialUnavailable,
+    /// A connection was rejected or the pool could not acquire a connection.
+    Connection,
+    /// Bundled PostgreSQL remained unavailable for the startup retry budget.
+    Timeout,
+    /// Schema creation or a migration failed after the first connection.
+    Migration,
+}
+
+impl CloudPostgresStartupError {
+    /// Return a fixed operator diagnostic safe to log at startup.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Configuration => "cloud database configuration invalid",
+            Self::CredentialUnavailable => "cloud database connection secret unavailable",
+            Self::Connection => "cloud database connection failed",
+            Self::Timeout => "cloud database startup timed out waiting for bundled PostgreSQL",
+            Self::Migration => "cloud database migration failed",
+        }
+    }
+}
+
 impl CloudPostgresStore {
     /// Resolve the native credential reference, establish verified transport, and migrate.
     /// Connection URLs and database diagnostic payloads are never included in errors.
@@ -35,10 +63,36 @@ impl CloudPostgresStore {
         config: CloudDatabaseConfig,
         roots: &AdditionalRootCertificates,
     ) -> CloudResult<Self> {
-        config.validate()?;
-        let url = std::env::var(&config.connection_variable).map_err(|_| CloudError::Storage)?;
-        connection::parse(&url, &config)?;
-        let tls = connection::trust(&config, roots)?;
+        Self::open_with_startup_diagnostics(config, roots)
+            .await
+            .map_err(|error| match error {
+                CloudPostgresStartupError::Configuration => CloudError::InvalidArgument,
+                _ => CloudError::Storage,
+            })
+    }
+
+    /// Open with a bounded wait for the bundled service and sanitized phase-specific errors.
+    pub async fn open_with_startup_diagnostics(
+        config: CloudDatabaseConfig,
+        roots: &AdditionalRootCertificates,
+    ) -> Result<Self, CloudPostgresStartupError> {
+        use CloudPostgresStartupError as StartupError;
+
+        config.validate().map_err(|_| StartupError::Configuration)?;
+        let url = std::env::var(&config.connection_variable)
+            .map_err(|_| StartupError::CredentialUnavailable)?;
+        let pg = connection::parse(&url, &config).map_err(|_| StartupError::Configuration)?;
+        let tls = connection::trust(&config, roots).map_err(|_| StartupError::Configuration)?;
+        let connection_timeout = Duration::from_millis(config.connection_timeout_ms);
+        if matches!(config.tls, CloudDatabaseTls::InCluster { .. }) {
+            connection::wait_for_bundled_postgres(
+                &pg,
+                connection_timeout,
+                connection::BUNDLED_STARTUP_TIMEOUT,
+            )
+            .await?;
+        }
+        drop(pg);
         let setup_config = config.clone();
         let listener_url = url.clone();
         let listener_tls = tls.clone();
@@ -52,10 +106,10 @@ impl CloudPostgresStore {
             AsyncDieselConnectionManager::<AsyncPgConnection>::new_with_config(url, manager);
         let pool = Pool::builder()
             .max_size(config.max_connections)
-            .connection_timeout(Duration::from_millis(config.connection_timeout_ms))
+            .connection_timeout(connection_timeout)
             .build(manager)
             .await
-            .map_err(|_| CloudError::Storage)?;
+            .map_err(|_| StartupError::Connection)?;
         let (notifications, _) = tokio::sync::broadcast::channel(256);
         let pump_notifications = notifications.clone();
         let listener_config = config.clone();
@@ -99,16 +153,19 @@ impl CloudPostgresStore {
             notifications,
             _pump: Arc::new(NotificationPump(pump)),
         };
-        let mut conn = store.pool.get().await.map_err(|_| CloudError::Storage)?;
-        // Schema setup is operator-owned; only migration execution takes a schema lock.
-        conn.batch_execute(&format!(
-            "CREATE SCHEMA IF NOT EXISTS \"{}\"; SET search_path TO \"{}\"",
+        let mut conn = store
+            .pool
+            .get()
+            .await
+            .map_err(|_| StartupError::Connection)?;
+        let setup_schema = format!(
+            "CREATE SCHEMA IF NOT EXISTS \"{}\"; SET LOCAL search_path TO \"{}\"",
             config.schema, config.schema
-        ))
-        .await
-        .map_err(|_| CloudError::Storage)?;
+        );
         conn.transaction(async |conn|{
             sql_query("SELECT pg_advisory_xact_lock(hashtext($1))").bind::<Text,_>(format!("colossus-cloud-migrate:{}",config.schema)).execute(conn).await?;
+            // IF NOT EXISTS can race when multiple replicas try to create a fresh schema.
+            conn.batch_execute(&setup_schema).await?;
             #[derive(diesel::QueryableByName)]struct Legacy{#[diesel(sql_type=Bool)]present:bool}
             let legacy=sql_query("SELECT to_regclass('journal_metadata') IS NOT NULL OR to_regclass('journal_events') IS NOT NULL AS present").get_result::<Legacy>(conn).await?;
             if legacy.present{return Err(TransactionError::Store(StoreError::Adapter("cloud storage requires a distinct schema from runtime journals".into())));}
@@ -122,7 +179,7 @@ impl CloudPostgresStore {
                 Err(diesel::result::Error::NotFound)=>{conn.batch_execute(sql).await?;sql_query("INSERT INTO cloud_schema_migrations(version,checksum) VALUES($1,$2)").bind::<BigInt,_>(version).bind::<Text,_>(&checksum).execute(conn).await?;},
                 Err(error)=>return Err(error.into()),
             }}Ok::<_,TransactionError>(())
-        }).await.map_err(|_|CloudError::Storage)?;
+        }).await.map_err(|_| StartupError::Migration)?;
         drop(conn);
         Ok(store)
     }

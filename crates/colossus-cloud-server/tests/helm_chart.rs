@@ -24,10 +24,14 @@ fn helm(arguments: &[&str], overrides: Value) -> std::process::Output {
 }
 
 fn render(overrides: Value) -> Vec<Value> {
+    render_release("colossus", overrides)
+}
+
+fn render_release(release: &str, overrides: Value) -> Vec<Value> {
     let output = helm(
         &[
             "template",
-            "colossus",
+            release,
             "deploy/control-plane/chart",
             "--namespace",
             "colossus",
@@ -47,6 +51,90 @@ fn render(overrides: Value) -> Vec<Value> {
         .into_iter()
         .filter(|value| !value.is_null())
         .collect()
+}
+
+#[test]
+#[ignore = "static Helm tier; cargo xtask check helm"]
+fn operator_eks_example_matches_chart_routing_and_connector_identity() {
+    let guide = include_str!("../../../docs/cloud/deployment/kubernetes.md").replace("\r\n", "\n");
+    let (_, eks) = guide
+        .split_once("## Use an existing EKS Auto Mode ALB\n")
+        .unwrap();
+    let examples = eks
+        .split("\n```yaml\n")
+        .skip(1)
+        .map(|block| block.split_once("\n```").unwrap().0)
+        .collect::<Vec<_>>();
+    let [values, routing] = examples.as_slice() else {
+        panic!("expected chart values and routing manifests in the EKS example");
+    };
+    let chart = render_release(
+        "colossus-control-plane",
+        serde_saphyr::from_str(values).unwrap(),
+    );
+    let config = configuration(&chart);
+    assert!(!chart.iter().any(|document| document["kind"] == "Ingress"));
+    assert!(
+        !chart
+            .iter()
+            .any(|document| document["kind"] == "HorizontalPodAutoscaler")
+    );
+
+    let routing = serde_saphyr::from_multiple::<Value>(routing).unwrap();
+    let ingress = named(&routing, "Ingress", "colossus-browser");
+    let rule = &ingress["spec"]["rules"][0];
+    assert_eq!(
+        config.public_origin,
+        format!("https://{}", rule["host"].as_str().unwrap())
+    );
+    assert_eq!(
+        ingress["metadata"]["annotations"]["alb.ingress.kubernetes.io/healthcheck-path"],
+        "/health/live"
+    );
+    let paths = rule["http"]["paths"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for (path, component) in [("/docs", "documentation"), ("/", "server")] {
+        let route = paths.iter().find(|route| route["path"] == path).unwrap();
+        let backend = &route["backend"]["service"];
+        let service = resource(&chart, "Service", component);
+        assert_eq!(route["pathType"], "Prefix");
+        assert_eq!(backend["name"], service["metadata"]["name"]);
+        assert_eq!(
+            backend["port"]["number"],
+            service["spec"]["ports"][0]["port"]
+        );
+    }
+
+    let connector = named(&routing, "Service", "colossus-connector");
+    let deployment = resource(&chart, "Deployment", "server");
+    let port = &connector["spec"]["ports"][0];
+    let endpoint = url::Url::parse(&config.grpc_endpoint).unwrap();
+    let connector_host = format!(
+        "{}.{}.svc.cluster.local",
+        connector["metadata"]["name"].as_str().unwrap(),
+        connector["metadata"]["namespace"].as_str().unwrap(),
+    );
+    assert_eq!(endpoint.host_str(), Some(connector_host.as_str()));
+    assert_eq!(
+        endpoint.port_or_known_default().map(u64::from),
+        port["port"].as_u64()
+    );
+    assert_eq!(connector["spec"]["type"], "ClusterIP");
+    assert_eq!(
+        connector["spec"]["selector"],
+        deployment["spec"]["selector"]["matchLabels"]
+    );
+    assert_eq!(port["targetPort"], "tls-connector");
+    assert!(
+        deployment["spec"]["template"]["spec"]["containers"][0]["ports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |container_port| container_port["name"] == port["targetPort"]
+                    && container_port["containerPort"] == 8443
+            )
+    );
 }
 
 fn resource<'a>(documents: &'a [Value], kind: &str, component: &str) -> &'a Value {

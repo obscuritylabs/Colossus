@@ -100,6 +100,58 @@ PostgreSQL dependency for disconnected installs. Static validation covers Kubern
 it does not install or upgrade a cluster. Production deployment and Secret configuration belong to the
 [operator guide](../cloud/deployment/index.md).
 
+To exercise bundled PostgreSQL startup on a fresh volume, use a disposable one-node
+Kubernetes 1.34+ cluster with dynamic storage, an isolated kubeconfig, and the local
+Control Plane image loaded into the node. Save the example as `cold-start-values.yaml`
+and set the image name and tag to match the loaded image.
+
+```yaml
+image:
+  registry: docker.io
+  repository: library/colossus-control-plane
+  tag: local
+  pullPolicy: Never
+routing:
+  mode: none
+autoscaling:
+  enabled: false
+replicaCount: 2
+documentation:
+  enabled: false
+topologySpread:
+  enabled: false
+postgres:
+  persistence:
+    size: 1Gi
+  nodeSelector:
+    colossus-db-startup-test: ready
+```
+
+Install into a new namespace with the node label absent. Watch both server pods'
+logs for `Waiting for bundled PostgreSQL to accept connections` while PostgreSQL
+is Pending. Once both pods report the wait, add the label before the two-minute
+startup window expires.
+
+```sh
+TEST_NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+helm install colossus-control-plane deploy/control-plane/chart \
+  --namespace cold-start --create-namespace -f cold-start-values.yaml
+kubectl -n cold-start logs -l app.kubernetes.io/component=server --prefix
+kubectl label node "$TEST_NODE" colossus-db-startup-test=ready
+kubectl -n cold-start rollout status deployment/colossus-control-plane --timeout=180s
+kubectl -n cold-start get pods,pvc
+```
+
+Check that the new PVC is Bound and both server pods are Ready with zero restarts.
+Forward port 8080 from `service/colossus-control-plane` to loopback and confirm that
+`/health/ready` returns `ok`.
+
+Install a second release in another fresh namespace with the same values and
+`--set-string postgres.nodeSelector.colossus-db-startup-test=blocked`. Leave the
+database unschedulable. Verify that both server containers exit with
+`cloud database startup timed out waiting for bundled PostgreSQL` in their
+`kubectl logs --previous` output and that both server pods stay Unready.
+
 Run the [local documentation image](documentation.md#build-the-on-prem-documentation-image)
 on loopback port 8081 alongside the web development server. Vite forwards the default
 `/docs/` Documentation link there without a path rewrite; it serves public static
