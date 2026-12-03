@@ -8,6 +8,76 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-03
+
+### Highlights
+
+- Press Ctrl+C again while cancellation is pending to interrupt the active TUI
+  turn. Run `/session recover` to review an unfinished tool turn, then settle it
+  or open a linked session. The unified `/model` picker shows configured profiles,
+  saved models, and provider catalogs.
+- Desktop loads recent conversations as soon as the managed sidecar is ready.
+  The new owner-scoped `ListThreads` API returns one row per conversation.
+  Desktop also includes the LimeWire dark palette.
+- Existing Anthropic conversations can recover from oversized tool exchanges
+  using saved tool results.
+- Control Plane navigation works on phones, and Helm deployments wait for
+  PostgreSQL at startup.
+
+### Upgrade notes
+
+- Restart any running local workspace workers after upgrading so attached
+  terminals and workers use the same protocol version.
+
+<!-- colossus:release-notes base=v0.14.1 -->
+
+### Merged changes
+
+#### Added
+
+- **desktop:** add LimeWire dark palette ([#424](https://github.com/obscuritylabs/Colossus/pull/424))
+- **tui:** interrupt an active turn on a second Ctrl+C ([1db10be](https://github.com/obscuritylabs/Colossus/commit/1db10be71bac3f49d0194f0fe18270347f178540))
+
+#### Fixed
+
+- **desktop:** resolve native bridge Clippy warnings ([e9f2836](https://github.com/obscuritylabs/Colossus/commit/e9f283670b67d5a914b2ecaa149fd2d8b7285d51))
+- **tui:** archive idle sessions with unsettled tool turns ([4b4b60f](https://github.com/obscuritylabs/Colossus/commit/4b4b60fd35375879eb73aa31bda79efa593ef4f4))
+- **sandbox:** confirm Windows Job cleanup before reporting interruption ([8fa132a](https://github.com/obscuritylabs/Colossus/commit/8fa132a211ec58d7345b775f3689f5694fbdd3ff))
+- **web:** make Control Plane navigation usable on phones ([f504501](https://github.com/obscuritylabs/Colossus/commit/f5045011da430cc28df324af36bc8c1e231cf9bf))
+- **tui:** recover interrupted tool sessions ([cac67a1](https://github.com/obscuritylabs/Colossus/commit/cac67a18904980082614df4a7bf7b4ba3d674a61))
+- **runtime:** keep unfinished tool exchanges recoverable ([4a9b97b](https://github.com/obscuritylabs/Colossus/commit/4a9b97b49656cecafe854c3b967056d91ed2a84e))
+- **worker:** strictly decode native recovery actions ([9e9ddf6](https://github.com/obscuritylabs/Colossus/commit/9e9ddf6f540f243e7bf8d1382ae1a2cfdc0c7043))
+- **control-plane:** wait for PostgreSQL on Helm startup ([68a1532](https://github.com/obscuritylabs/Colossus/commit/68a1532d4971ea6f60f95f2275883e7ae3b49553))
+- **runtime:** recover oversized Anthropic tool exchanges ([#423](https://github.com/obscuritylabs/Colossus/pull/423))
+- **tui:** unify the model picker ([#437](https://github.com/obscuritylabs/Colossus/pull/437))
+
+#### Changed
+
+- **desktop:** load history when the managed sidecar is ready ([95df6ec](https://github.com/obscuritylabs/Colossus/commit/95df6ec7672252ca7320408ce6f53d4653229f3a))
+- **history:** index recent threads for Desktop discovery ([ff51dfa](https://github.com/obscuritylabs/Colossus/commit/ff51dfa5a1c647d1baaf0241ad9b8014703bbd09))
+
+#### Maintenance
+
+- **web:** update the ws test dependency to 8.23.0 ([2003b70](https://github.com/obscuritylabs/Colossus/commit/2003b7029d663c62035ddba6f2143d4951b11eec))
+- **deps:** replace yanked pin-project-lite patch ([93f9d0e](https://github.com/obscuritylabs/Colossus/commit/93f9d0e0c8c59d12b19c8b7cae4d6bf465437d3c))
+- **tui:** type interrupt prompts reliably in ConPTY ([a440a4c](https://github.com/obscuritylabs/Colossus/commit/a440a4cb7e890c9520db2019791a99fe92dfe05b))
+- **tui:** clear retained input before the next interrupt prompt ([d9f4e09](https://github.com/obscuritylabs/Colossus/commit/d9f4e093ddb749c908a4c4513631675b816556d6))
+- **tui:** recognize the empty welcome composer ([474835e](https://github.com/obscuritylabs/Colossus/commit/474835e9f87cee496e9be0e48c2454a790c1c00d))
+- **tui:** avoid history completion in interrupt prompt assertions ([1c9d346](https://github.com/obscuritylabs/Colossus/commit/1c9d3467e3f5744f3b252f25f8873ea72dcb0e41))
+- **tui:** wait for terminal turns to settle before exit ([171d53b](https://github.com/obscuritylabs/Colossus/commit/171d53bb7b00a6a159ad19dfbbef3492db5205a8))
+- **tui:** capture restored inline history from one PTY frame ([c5a4be8](https://github.com/obscuritylabs/Colossus/commit/c5a4be801eee768b433d60f368cb199a04c4dc0f))
+- **runtime:** capture the protected recovery prefix through the provider ([f4a33f1](https://github.com/obscuritylabs/Colossus/commit/f4a33f1339a8a988628ea7483f6e7a763aa0c849))
+- **cli:** verify recovery from rendered terminal guidance ([d24e380](https://github.com/obscuritylabs/Colossus/commit/d24e38070615d9b7c34264d5993c886bafe1fe98))
+- **worker:** assert the recovery protocol version ([f00916e](https://github.com/obscuritylabs/Colossus/commit/f00916e8ecc07bc9a730bf01decfc5d2f95099f9))
+- **policy:** bind reviewed control plane startup sources ([5a06260](https://github.com/obscuritylabs/Colossus/commit/5a062605fc8f7169b39d0b5fcd7bf79a56fada30))
+- **runtime:** seed valid Messages history for oversized recovery ([db39d3a](https://github.com/obscuritylabs/Colossus/commit/db39d3a8ef8584071cf12f85bc8504dbd4900754))
+
+**Source:** [e9c50ec](https://github.com/obscuritylabs/Colossus/commit/e9c50ecb12d3c9d60ce1d5b243e8ca34b0b0a45f)
+
+**Full changelog:** [v0.14.1...v0.15.0](https://github.com/obscuritylabs/Colossus/compare/v0.14.1...v0.15.0)
+
+<!-- /colossus:release-notes -->
+
 ## [0.14.1] - 2026-12-01
 
 ### Highlights

@@ -251,9 +251,10 @@ Suggestions leave existing drafts untouched and disappear while another turn run
 
 ## Leave and come back
 
-Press Ctrl-C while idle, or enter `/exit`, to leave the TUI. During an active run,
-the first Ctrl-C requests cancellation. A second exits. Reopen the latest saved
-session with:
+Press Ctrl-C while idle, or enter `/exit`, to leave the TUI. With an empty composer
+during an active turn, Ctrl-C requests cancellation. Press Ctrl-C again while
+cancellation is pending to interrupt the turn. To reopen the latest saved session,
+run the following command.
 
 ```bash
 colossus -w /absolute/path/to/repository tui --resume
