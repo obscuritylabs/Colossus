@@ -107,6 +107,7 @@ mod terminal;
 mod terminal_commands;
 mod terminal_process;
 mod terminal_protocol;
+mod timestamps;
 #[cfg(windows)]
 mod uninstall;
 #[cfg(all(test, not(windows)))]
@@ -138,8 +139,8 @@ use codex_auth::{codex_auth_login, codex_auth_logout, codex_auth_status};
 use command_review::{command_review_context, finish_command_review};
 use commands::{
     archive_thread, cancel_run, choose_run_attachment, create_run, get_run, list_agent_messages,
-    list_agent_participants, list_asides, list_runs, list_session_activity, read_artifact_content,
-    read_image_artifact, respond_interaction, restore_thread, watch_run,
+    list_agent_participants, list_asides, list_runs, list_session_activity, list_threads,
+    read_artifact_content, read_image_artifact, respond_interaction, restore_thread, watch_run,
 };
 use configuration_import::{apply_repository_configuration, inspect_repository_configuration};
 use desktop_commands::{
@@ -466,6 +467,7 @@ pub fn run() {
             read_image_artifact,
             get_run,
             list_runs,
+            list_threads,
             list_shell_sessions,
             workflow_context,
             list_desktop_always_on,

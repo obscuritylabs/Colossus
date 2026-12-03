@@ -150,6 +150,7 @@ pub struct RuntimeAgentRunApi {
     execution: Arc<Mutex<ExecutionRegistry>>,
     watches: Arc<WatchAdmission>,
     lists: Arc<ListAdmission>,
+    thread_lists: Arc<ListAdmission>,
     transcript_pages: Arc<TranscriptAdmission>,
     shell_queries: Arc<ListAdmission>,
     shell_reads: Arc<ListAdmission>,
@@ -173,8 +174,9 @@ impl RuntimeAgentRunApi {
         default_role: impl Into<String>,
         instructions: impl Into<String>,
     ) -> Self {
-        let repository: Arc<dyn RunRepository> =
-            Arc::new(EventSourcedRunRepository::new(runtime.journal()));
+        let repository: Arc<dyn RunRepository> = Arc::new(
+            EventSourcedRunRepository::new(runtime.journal()).with_thread_catalog(runtime.clone()),
+        );
         Self::with_repository_and_admission(
             runtime,
             repository,
@@ -193,8 +195,9 @@ impl RuntimeAgentRunApi {
         instructions: impl Into<String>,
         admission: RunAdmissionConfig,
     ) -> Self {
-        let repository: Arc<dyn RunRepository> =
-            Arc::new(EventSourcedRunRepository::new(runtime.journal()));
+        let repository: Arc<dyn RunRepository> = Arc::new(
+            EventSourcedRunRepository::new(runtime.journal()).with_thread_catalog(runtime.clone()),
+        );
         Self::with_repository_and_admission(
             runtime,
             repository,
@@ -240,6 +243,7 @@ impl RuntimeAgentRunApi {
         ));
         let watches = WatchAdmission::new(&admission);
         let lists = ListAdmission::new(&admission);
+        let thread_lists = ListAdmission::new(&admission);
         let shell_queries = ListAdmission::new(&admission);
         let shell_reads = ListAdmission::new(&admission);
         let shell_controls = ListAdmission::new(&admission);
@@ -256,6 +260,7 @@ impl RuntimeAgentRunApi {
             })),
             watches,
             lists,
+            thread_lists,
             transcript_pages: TranscriptAdmission::new(),
             shell_queries,
             shell_reads,
@@ -1696,6 +1701,46 @@ impl RuntimeAgentRunApi {
 
 #[async_trait]
 impl AgentRunApi for RuntimeAgentRunApi {
+    fn supports_thread_summaries(&self) -> bool {
+        self.repository.supports_thread_summaries()
+    }
+
+    async fn list_threads(
+        &self,
+        caller: &CallerContext,
+        request: colossus_api::ListThreadsRequest,
+    ) -> ApiResult<colossus_api::ListThreadsResponse> {
+        caller.require_scope(scopes::RUNS_READ)?;
+        request
+            .validate()
+            .map_err(|error| error.with_correlation_id(caller.request_id().clone()))?;
+        let permit = self
+            .thread_lists
+            .acquire(caller.principal().application_id())
+            .map_err(|AdmissionLimitReached| capacity_error(caller))?;
+        let repository = Arc::clone(&self.repository);
+        let runtime = Arc::clone(&self.runtime);
+        let owner = caller.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let result = repository.list_threads(&owner, &request);
+            if result
+                .as_ref()
+                .is_err_and(|error| error.reason == ApiErrorReason::ThreadIndexRebuilding)
+            {
+                runtime.schedule_thread_catalog_catch_up();
+            }
+            result
+        })
+        .await
+        .map_err(|_| {
+            ApiError::from_store(
+                &StoreError::Adapter("thread listing task was interrupted".into()),
+                caller.request_id(),
+            )
+        })?
+    }
+
     fn supports_session_transcript(&self) -> bool {
         true
     }

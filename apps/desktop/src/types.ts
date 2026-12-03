@@ -885,6 +885,8 @@ export interface Run {
   runId: string;
   sessionId: string;
   title: string;
+  /** Present for a canonical thread title, including its opening title at revision zero. */
+  threadTitleRevision?: number;
   role: string;
   mode: RunMode;
   status: RunStatus;

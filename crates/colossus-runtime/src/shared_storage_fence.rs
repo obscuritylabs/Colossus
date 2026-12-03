@@ -103,6 +103,15 @@ impl FencedProjections {
     }
 }
 impl ProjectionStore for FencedProjections {
+    fn get_many(
+        &self,
+        projection: &str,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Value>, StoreError> {
+        self.fence.verify()?;
+        self.inner.get_many(projection, keys)
+    }
+
     fn position(&self, projection: &str) -> Result<u64, StoreError> {
         self.fence.verify()?;
         self.inner.position(projection)

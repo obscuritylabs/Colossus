@@ -61,14 +61,21 @@ export async function backgroundNotificationContent(
         : viewOutput;
   // Recent-run summaries deliberately omit response bodies. An evicted or unopened
   // thread still needs its own result, rather than the currently selected thread's.
-  if (!output.trim() && run.status === "completed") {
+  const failed = run.status === "failed" || run.status === "outcome_unknown";
+  if (
+    (!output.trim() && run.status === "completed") ||
+    (failed && !run.terminal)
+  ) {
     try {
       const details = await loadRun();
       if (
         details.run.runId === run.runId &&
-        details.run.terminal?.type === "result"
+        details.run.sessionId === run.sessionId
       ) {
-        output = details.run.terminal.result.output;
+        if (details.run.terminal?.type === "result")
+          output = details.run.terminal.result.output;
+        if (details.run.terminal?.type === "failure")
+          output = details.run.terminal.failure.message;
       }
     } catch {
       // A missing preview must not suppress the completion notification.

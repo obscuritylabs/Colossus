@@ -1043,6 +1043,62 @@ impl AgentRunClient for GrpcAgentRunClient {
         })
     }
 
+    async fn list_threads(
+        &self,
+        request: crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        let request = request.into_core()?;
+        let limit = request.bounded_page_size();
+        let include_archived = request.include_archived;
+        let request = self
+            .request(proto::ListThreadsRequest {
+                page: Some(proto::PageRequest {
+                    page_size: request.page_size,
+                    page_token: request.page_token.unwrap_or_default(),
+                }),
+                include_archived,
+            })
+            .await?;
+        let response = self
+            .client()
+            .list_threads(request)
+            .await
+            .map_err(|status| {
+                if status.code() == tonic::Code::Unimplemented {
+                    crate::thread_summaries_unavailable()
+                } else {
+                    api_error_from_status(status)
+                }
+            })?
+            .into_inner();
+        if response.threads.len() > limit
+            || (!include_archived && response.threads.iter().any(|row| row.archived))
+        {
+            return Err(protocol_error());
+        }
+        if let Some(page) = &response.page {
+            validate_opaque_allow_empty(&page.next_page_token)?;
+        }
+        let threads = response
+            .threads
+            .into_iter()
+            .map(thread_summary_from_proto)
+            .collect::<ApiResult<Vec<_>>>()?;
+        let unique = threads
+            .iter()
+            .map(|thread| &thread.session_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        if unique.len() != threads.len() {
+            return Err(protocol_error());
+        }
+        Ok(crate::ListThreadsResponse {
+            threads,
+            page: response.page.map(|page| PageResponse {
+                next_page_token: page.next_page_token,
+            }),
+        })
+    }
+
     async fn list_session_activity(
         &self,
         request: ListSessionActivityRequest,
@@ -1644,6 +1700,32 @@ fn run_from_proto(value: proto::Run) -> ApiResult<Run> {
         last_sequence: value.last_sequence,
         pending_interaction_count: value.pending_interaction_count,
         terminal,
+        etag: value.etag,
+        archived: value.archived,
+    })
+}
+
+fn thread_summary_from_proto(value: proto::ThreadSummary) -> ApiResult<crate::ThreadSummary> {
+    validate_identifier(&value.session_id)?;
+    validate_identifier(&value.latest_run_id)?;
+    validate_identifier(&value.role)?;
+    validate_opaque(&value.etag)?;
+    validate_text(&value.title, 256)?;
+    if value.last_sequence == 0 || value.pending_interaction_count > 1 {
+        return Err(protocol_error());
+    }
+    Ok(crate::ThreadSummary {
+        session_id: value.session_id,
+        latest_run_id: value.latest_run_id,
+        title: value.title,
+        title_revision: value.title_revision,
+        role: value.role,
+        mode: run_mode_from_proto(value.mode)?,
+        status: run_status_from_proto(value.status)?,
+        created_at: timestamp(required(value.created_at)?)?,
+        updated_at: timestamp(required(value.updated_at)?)?,
+        last_sequence: value.last_sequence,
+        pending_interaction_count: value.pending_interaction_count,
         etag: value.etag,
         archived: value.archived,
     })
@@ -2256,12 +2338,7 @@ fn outcome_from_proto(value: i32) -> ApiResult<OutcomeCertainty> {
 }
 
 fn timestamp(value: Timestamp) -> ApiResult<String> {
-    if !(-62_135_596_800..=253_402_300_799).contains(&value.seconds)
-        || !(0..1_000_000_000).contains(&value.nanos)
-    {
-        return Err(protocol_error());
-    }
-    Ok(value.to_string())
+    crate::timestamp::format(value).ok_or_else(protocol_error)
 }
 
 fn required<T>(value: Option<T>) -> ApiResult<T> {
@@ -2370,6 +2447,10 @@ fn api_error_from_status(status: Status) -> ApiError {
             || reason != ApiErrorReason::OutcomeUnknown
             || detail.retryable))
         || (reason == ApiErrorReason::OutcomeUnknown && outcome != OutcomeCertainty::Unknown)
+        || (reason == ApiErrorReason::ThreadIndexRebuilding
+            && (status.code() != Code::Unavailable || !detail.retryable))
+        || (reason == ApiErrorReason::ThreadSummariesUnsupported
+            && (status.code() != Code::FailedPrecondition || detail.retryable))
         || detail.retry_after.is_some()
         || detail.violations.len() > 64
     {
@@ -2462,6 +2543,8 @@ fn api_reason(value: &str) -> Option<ApiErrorReason> {
         "interaction_unavailable" => ApiErrorReason::InteractionUnavailable,
         "capacity_exceeded" => ApiErrorReason::CapacityExceeded,
         "recovery_mode" => ApiErrorReason::RecoveryMode,
+        "thread_index_rebuilding" => ApiErrorReason::ThreadIndexRebuilding,
+        "thread_summaries_unsupported" => ApiErrorReason::ThreadSummariesUnsupported,
         "storage_failure" => ApiErrorReason::StorageFailure,
         "outcome_unknown" => ApiErrorReason::OutcomeUnknown,
         "internal_invariant" => ApiErrorReason::InternalInvariant,
@@ -2719,6 +2802,17 @@ mod tests {
         assert_eq!(error.code, ApiErrorCode::Unavailable);
         assert!(!error.retryable);
         assert!(stream.next().await.is_none());
+    }
+
+    #[test]
+    fn thread_discovery_distinguishes_rebuild_from_an_unsupported_worker() {
+        for error in [
+            ApiError::thread_index_rebuilding(),
+            crate::thread_summaries_unavailable(),
+        ] {
+            let transported = api_error_from_status(colossus_grpc::api_status(error.clone()));
+            assert_eq!(transported, error);
+        }
     }
 
     #[test]

@@ -102,6 +102,7 @@ Their pending native checks remain separate from implementation and historical t
 
 | Capability | Public API / SDK | CLI / TUI | Desktop | VS Code | Web |
 | --- | --- | --- | --- | --- | --- |
+| Indexed recent threads | `ListThreads` returns up to 100 distinct owner-scoped rows. See [thread discovery](application-sdk.md#indexed-thread-discovery). | `sessions list` and the session picker read the local session catalog. | Lists one indexed page per capable source and opens history on selection. A workspace with an older reader uses run paging. | The extension pages through runs. `vscode_owner` owns adopting indexed summaries in its session picker. | Web uses the control plane’s relational thread listing. |
 | Inspect a GitHub pull request and its head checks | The granted native operation can run through existing agent turns. A dedicated human action requires an authenticated API and SDK contract. | The CLI uses `integrations call`. Embedded and authenticated worker TUIs use `/integration call`. See [Integrations](../extend/integrations.md#inspect-a-pull-request-and-its-head-checks). | The bundled Managed Local TUI uses the shared command. Packaged acceptance is pending. The native Git inspector reads the local checkout. | A dedicated editor action requires the human API. | A dedicated web action requires the human API and a deployment that grants the relevant repository authority. |
 | Local terminal support reports | Intentional difference. Collection and saving belong to the local terminal host. | CLI saves before runtime startup. The running TUI records its host mode and any last-observed worker status. | Settings has its own [Export diagnostics](../desktop/settings.md#desktop-preferences-and-support). Managed Local uses the shared TUI binary. Installed-bundle acceptance is pending. | Terminal support reports are unavailable in the extension. | Intentional difference. Hosted diagnostics require a separate service-side decision. |
 | Packaged owned Chromium functional edition | Existing typed browser contracts, caller authority and capability discovery; installed edition determines availability | Standalone archives do not include a browser host; this change adds no separate CLI/TUI browser payload | Windows x64 stable and preview installers select the functional edition with sandbox and compiler-bound signed component; [signed installer checks](releasing.md#developer-previews-and-desktop) apply. Human WebView2 sign-in stays separate. macOS/Linux retain their existing boundaries. | No browser host or native presenter is shipped | No native browser host is shipped; the user's browser remains separate |
@@ -284,7 +285,10 @@ Evidence and owned follow-ups:
 - **Anthropic replay recovery:** Runtime tests in
   `crates/colossus-runtime/src/anthropic_recovery_tests.rs` cover keyless replay
   recovery, protected restart, an oversized signed replay, and a saved exchange
-  whose canonical content also exceeds the budget. The requests preserve current
+  whose canonical content also exceeds the budget. The HTTP tests in
+  `crates/colossus-runtime/src/provider_observation_tests.rs` cover cumulative
+  tool results that exceed the replay limit during a run and on session resume.
+  The requests preserve current
   guidance, offer no tools during recovery, and allow ordinary tool access on a
   later turn. Plan, Goal, workflow, and delegated runs keep their exact replay
   requirements. Client owners and `test_owner` own rendered and connected client

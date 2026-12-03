@@ -61,6 +61,7 @@ import {
   managedMcpOAuthStatus,
   listWorkspaceDirectory,
   listRuns,
+  listThreads,
   listSessionActivity,
   notifyBackground,
   openTerminal,
@@ -394,6 +395,7 @@ describe("desktop API target routing", () => {
     await createRun(targetId, create);
     await getRun(targetId, get);
     await listRuns(targetId, list);
+    await listThreads(targetId, { pageToken: "" });
     await cancelRun(targetId, cancel);
     await archiveThread(targetId, archive);
     await restoreThread(targetId, restore);
@@ -403,6 +405,7 @@ describe("desktop API target routing", () => {
       ["create_run", { targetId, request: create }],
       ["get_run", { targetId, request: get }],
       ["list_runs", { targetId, request: list }],
+      ["list_threads", { targetId, request: { pageToken: "" } }],
       ["cancel_run", { targetId, request: cancel }],
       ["archive_thread", { targetId, request: archive }],
       ["restore_thread", { targetId, request: restore }],

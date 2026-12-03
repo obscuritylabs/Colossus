@@ -1,3 +1,4 @@
+import { compareTimestamps } from "./timestamps";
 import type {
   CommandError,
   ConnectionState,
@@ -92,7 +93,7 @@ export function selectConversationViews(
     .filter((view) => view.run.sessionId === sessionId)
     .sort(
       (left, right) =>
-        left.run.createdAt.localeCompare(right.run.createdAt) ||
+        compareTimestamps(left.run.createdAt, right.run.createdAt) ||
         left.run.runId.localeCompare(right.run.runId),
     )
     .slice(-MAX_CONVERSATION_RUNS);
@@ -630,12 +631,35 @@ function mergeRuns(existing: Run[], incoming: Run[]): Run[] {
     }
   }
   return [...byId.values()].sort((left, right) =>
-    right.createdAt.localeCompare(left.createdAt),
+    compareTimestamps(right.createdAt, left.createdAt),
   );
 }
 
 function compactHistoryRun(run: Run, previous?: Run): Run {
-  const compact = compactRun(run, previous);
+  // A selected run can have its own prompt title and richer terminal metadata.
+  // Reconcile each field with the thread head returned by indexed discovery.
+  let snapshot = run;
+  if (previous && previous.sessionId === run.sessionId) {
+    const retainTitle =
+      previous.threadTitleRevision !== undefined &&
+      previous.threadTitleRevision > (run.threadTitleRevision ?? -1);
+    const sameState =
+      previous.lastSequence === run.lastSequence &&
+      previous.status === run.status;
+    snapshot = {
+      ...run,
+      ...(retainTitle
+        ? {
+            title: previous.title,
+            threadTitleRevision: previous.threadTitleRevision,
+          }
+        : {}),
+      startedAt: run.startedAt ?? previous.startedAt,
+      finishedAt: run.finishedAt ?? (sameState ? previous.finishedAt : null),
+      terminal: run.terminal ?? (sameState ? previous.terminal : null),
+    };
+  }
+  const compact = compactRun(snapshot, previous);
   return {
     ...compact,
     title: boundedFeedText(compact.title, 1024),
@@ -664,15 +688,10 @@ function compactHistoryRun(run: Run, previous?: Run): Run {
 }
 
 function refreshRecentRuns(existing: Run[], incoming: Run[]): Run[] {
-  const existingById = new Map(existing.map((run) => [run.runId, run]));
+  const incomingIds = new Set(incoming.map((run) => run.runId));
   return mergeRuns(
-    [],
-    incoming.map((run) => {
-      const current = existingById.get(run.runId);
-      return current !== undefined && current.lastSequence > run.lastSequence
-        ? current
-        : run;
-    }),
+    existing.filter((run) => incomingIds.has(run.runId)),
+    incoming,
   );
 }
 

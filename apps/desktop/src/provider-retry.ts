@@ -1,6 +1,7 @@
 import type { ComposerModelSelection } from "./composer-model";
 import type { ChatState } from "./state";
 import { MAX_CACHED_IDEMPOTENCY_ATTEMPTS, withBoundedEntry } from "./state";
+import { compareTimestamps } from "./timestamps";
 import type { CommandError, Run } from "./types";
 import { isTerminalStatus } from "./types";
 
@@ -37,12 +38,13 @@ export function selectedProviderRetryRun(chat: ChatState): Run | null {
     return null;
   }
 
-  const blocksRetry = (other: Run) =>
-    other.sessionId === run.sessionId &&
-    other.runId !== run.runId &&
-    (!isTerminalStatus(other.status) ||
-      other.createdAt > run.createdAt ||
-      (other.createdAt === run.createdAt && other.runId > run.runId));
+  const blocksRetry = (other: Run) => {
+    if (other.sessionId !== run.sessionId || other.runId === run.runId)
+      return false;
+    if (!isTerminalStatus(other.status)) return true;
+    const order = compareTimestamps(other.createdAt, run.createdAt);
+    return order > 0 || (order === 0 && other.runId > run.runId);
+  };
   if (chat.recentRuns.some(blocksRetry)) return null;
   for (const { run: other } of chat.views.values()) {
     if (blocksRetry(other)) return null;

@@ -489,6 +489,32 @@ describe("chatReducer", () => {
     expect(selectConversationViews(state, null)).toEqual([]);
   });
 
+  it("orders conversation turns by exact instant, then by run ID for ties", () => {
+    let state = initialChatState;
+    for (const [runId, createdAt] of [
+      ["b-tie", "2026-07-20T13:00:00.001000000+01:00"],
+      ["z-earlier", "2026-07-20T12:00:00Z"],
+      ["a-later", "2026-07-20T12:00:00.001000001Z"],
+      ["a-tie", "2026-07-20T12:00:00.001Z"],
+    ] as const) {
+      state = chatReducer(state, {
+        type: "upsert_run",
+        run: { ...baseRun, runId, createdAt },
+      });
+    }
+    expect(
+      selectConversationViews(state, baseRun.sessionId).map(
+        ({ run }) => run.runId,
+      ),
+    ).toEqual(["z-earlier", "a-tie", "b-tie", "a-later"]);
+    expect(state.recentRuns.map(({ runId }) => runId)).toEqual([
+      "a-later",
+      "b-tie",
+      "a-tie",
+      "z-earlier",
+    ]);
+  });
+
   it("bounds caches while preserving the active and nonterminal run views", () => {
     const active = runFixture("active-terminal");
     const live = runFixture("background-live", "running");
@@ -643,6 +669,39 @@ describe("chatReducer", () => {
     expect(state.views.get(run.runId)?.run.discoveryProof).toBe(
       "opaque-deep-proof",
     );
+  });
+
+  it("preserves indexed thread titles and hydrated terminal metadata across history refreshes", () => {
+    const full = runFixture("latest", "completed", 12);
+    const head = {
+      ...full,
+      title: "Opening question",
+      threadTitleRevision: 0,
+      terminal: null,
+      finishedAt: null,
+      startedAt: null,
+    };
+    let state = chatReducer(initialChatState, {
+      type: "replace_recent",
+      runs: [head],
+      nextPageToken: "",
+    });
+    state = chatReducer(state, {
+      type: "hydrate_run",
+      details: { run: full, pendingInteractions: [] },
+    });
+    state = chatReducer(state, {
+      type: "replace_recent",
+      runs: [head],
+      nextPageToken: "",
+    });
+    expect(state.recentRuns[0]).toMatchObject({
+      title: head.title,
+      threadTitleRevision: 0,
+      finishedAt: full.finishedAt,
+      terminal: { type: "result", result: { output: "" } },
+    });
+    expect(state.views.get(full.runId)?.run.title).toBe(full.title);
   });
 
   it.each(["upsert_run", "hydrate_run"] as const)(

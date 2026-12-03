@@ -160,13 +160,18 @@ impl CommandErrorDto {
     }
 
     pub(crate) fn from_api(error: ApiError) -> Self {
+        let code = if error.reason == colossus_sdk::ApiErrorReason::ThreadIndexRebuilding {
+            "thread_index_rebuilding"
+        } else {
+            api_error_code(error.code)
+        };
         crate::logging::failure(
-            api_error_code(error.code),
+            code,
             error.retryable,
             error.code == ApiErrorCode::OutcomeUnknown,
         );
         Self {
-            code: api_error_code(error.code).into(),
+            code: code.into(),
             message: error.message,
             retryable: error.retryable,
             outcome_unknown: error.code == ApiErrorCode::OutcomeUnknown,
@@ -709,6 +714,8 @@ pub(crate) struct RunDto {
     pub(crate) run_id: String,
     pub(crate) session_id: String,
     pub(crate) title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_title_revision: Option<u64>,
     pub(crate) role: String,
     pub(crate) mode: RunModeDto,
     pub(crate) status: RunStatusDto,
@@ -733,6 +740,7 @@ impl From<Run> for RunDto {
             run_id: value.run_id,
             session_id: value.session_id,
             title: value.title,
+            thread_title_revision: (value.title_revision != 0).then_some(value.title_revision),
             role: value.role,
             mode: value.mode.into(),
             status: value.status.into(),

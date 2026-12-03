@@ -142,6 +142,7 @@
     "allow-read-image-artifact",
     "allow-get-run",
     "allow-list-runs",
+    "allow-list-threads",
     "allow-list-session-activity",
     "allow-list-agent-participants",
     "allow-list-agent-messages",

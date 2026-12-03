@@ -60,6 +60,12 @@ storage and local ownership contract.
   `session-catalog-v1`. The same projection maps message sequences to positions in
   canonical session streams. A transcript page reads a bounded range of positions
   and decrypts the messages it needs, including one lookahead at the page boundary.
+- Public thread discovery reads `api-thread-catalog-v1`. It keeps one recent row
+  per application and session, indexed by the latest run activity. A page reads
+  an ordered range and fetches current title overrides in a batch. Protected
+  journals encrypt the compact records and authenticate their identities.
+  Opening a thread uses its membership index to find and verify the selected
+  application's canonical run entries. The run feed supplies detailed history.
 - Tantivy stores disposable memory candidate projections, not lifecycle truth.
 - Audit exporters consume a durable outbox and expose ciphertext-free evidence.
 - Each external-work consumer has an independent optimistic position and retry state.
@@ -72,8 +78,14 @@ storage and local ownership contract.
 Rebuild replays canonical events. It never imports an unrelated store or turns a
 projection into authority.
 
-Existing journals build the catalog from their durable outbox during background
-maintenance. Until it is current, discovery reads the existing session summaries
+An upgraded worker can authenticate clients while the thread catalog is behind.
+The worker advances it through its durable outbox. A listing can finish a small
+tail immediately or schedule background catch-up and report
+`thread_index_rebuilding`. The projection position advances atomically with its
+rows, so a restart resumes at the last committed batch.
+
+The terminal session catalog also builds from the durable outbox during background
+maintenance. Until it is current, terminal discovery reads the existing session summaries
 in pages and checks canonical lifecycle records for archive membership. It keeps
 one page of summaries and the requested results in memory. A human preview is
 available once the ordered catalog has processed every message for that session.
@@ -122,8 +134,8 @@ checkpoint, an ordinary Execute continuation with a valid committed transcript c
 prepare a fresh response from saved evidence. Tool calls and results appear as
 untrusted text in the recovery request. The request offers no tools, and recovery
 context compaction is transient. Ordinary Execute can also use this path when exact
-replay passes its binding checks but exceeds a hard context budget. The canonical
-transcript and any active snapshot retain their original authority. A pending tool
+replay passes its binding checks but exceeds a tool-result, image, or context budget.
+The canonical transcript and any active snapshot retain their original authority. A pending tool
 turn still requires reconciliation from effect evidence before provider dispatch.
 
 Normal loads respect replay retirement. Recovery of an unfinished legacy exchange

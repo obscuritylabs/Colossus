@@ -1663,6 +1663,20 @@ pub trait RunExecutor: Send + Sync {
 /// Public run application service implemented by embedded and remote backends.
 #[async_trait]
 pub trait AgentRunApi: Send + Sync {
+    /// Whether this backend maintains an owner-scoped thread summary index.
+    fn supports_thread_summaries(&self) -> bool {
+        false
+    }
+
+    /// List distinct caller-owned threads without reading their run histories.
+    async fn list_threads(
+        &self,
+        _caller: &CallerContext,
+        _request: crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        Err(crate::thread_summaries_unavailable())
+    }
+
     /// Advertise canonical released conversation export only when implemented.
     fn supports_session_transcript(&self) -> bool {
         false
