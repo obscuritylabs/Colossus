@@ -1,8 +1,5 @@
 use super::*;
-use colossus_contracts::{
-    ModelToolCall, PendingSessionToolTurn, ProviderContinuation, ProviderContinuationView,
-    WorkflowAgentOptions,
-};
+use colossus_contracts::{PendingSessionToolTurn, WorkflowAgentOptions};
 use colossus_journal_redb::StaticKeyProvider;
 use colossus_ports::{ProviderContinuationRepository as _, RuntimeExecutionFence};
 use colossus_testkit::InMemoryProjectionStore;
@@ -225,9 +222,25 @@ fn open_runtime(
     Runtime::open_with_options(config, Arc::new(DenyApproval), None, options).unwrap()
 }
 
+struct RecoveryProviderEvents;
+
+#[async_trait]
+impl ProviderEventObserver for RecoveryProviderEvents {
+    async fn observe(&mut self, _event: ProviderEvent) -> Result<(), ModelProviderError> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn session_recovery_settles_exact_protected_results_after_restart() {
-    let (base, server) = scripted_messages_server(2, |step| {
+    let (base, server) = scripted_messages_server(3, |step| {
+        if step == 0 {
+            return (
+                200,
+                "application/json",
+                response_body(step, &signed_title(step), "tool_use", false),
+            );
+        }
         (
             200,
             "application/json",
@@ -291,61 +304,24 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         .continuation_plan("primary", &request, &context)
         .unwrap()
         .unwrap();
-    let assistant = ModelMessage {
-        role: ModelMessageRole::Assistant,
-        content: "".into(),
-        tool_calls: vec![ModelToolCall {
-            call_id: "title-0".into(),
-            name: "session.set_title".into(),
-            arguments: json!({"title":"Recovery title 0"}),
-        }],
-        tool_call_id: None,
-        agent_message_origin: None,
-    };
-    let hidden_reasoning = vec![
-        json!({"type":"anthropic_replay"}),
-        json!({"message": assistant, "content": signed_title(0)}),
-    ];
-    let bytes = serde_json::to_vec(&hidden_reasoning).unwrap().len();
-    let candidate_id = "admitted-recovery-candidate";
-    provider
-        .continuations
-        .stage(ProviderContinuation {
-            view: ProviderContinuationView {
-                replay: true,
-                id: candidate_id.into(),
-                covered_count: 2,
-                context_binding_hash: plan.context_binding_hash.clone(),
-                reserved_tokens: (bytes as u64).div_ceil(3) + 64,
-                bytes,
-            },
-            plan,
-            settled_hash: String::new(),
-            assistant,
-            replay_request: None,
-            route_binding: String::new(),
-            hidden_reasoning,
-        })
-        .unwrap();
     let options = WorkflowAgentOptions::default();
-    let resolved = provider
-        .resolve_workflow_model("primary", &options)
-        .unwrap();
-    let effort = provider
-        .route_with_options("primary", &options)
-        .unwrap()
-        .reasoning_effort;
-    provider
-        .remember_released_candidate(
-            Some(&session),
-            Some(run_id),
-            Some(candidate_id.into()),
-            &request,
-            &resolved,
-            effort,
+    let turn = provider
+        .turn_stream_with_options(
+            "primary",
+            request.clone(),
+            context.clone(),
+            ProviderTurnOptions {
+                continuation: Some(plan),
+                agent_options: options.clone(),
+                ..ProviderTurnOptions::default()
+            },
+            &mut RecoveryProviderEvents,
         )
+        .await
         .unwrap();
-    drop(resolved);
+    assert!(turn.events.iter().any(|event| matches!(
+        event, ProviderEvent::ToolCallRequested { call_id, .. } if call_id == "title-0"
+    )));
     let events = provider.tool_turn_admission_events(&context).unwrap();
     let pending = PendingSessionToolTurn {
         run_id: run_id.into(),
@@ -464,11 +440,11 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         .unwrap();
     assert_eq!(result.output, "continued");
     let sent = server.await.unwrap();
-    assert_eq!(sent.len(), 2);
-    assert!(sent[0].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
-    assert!(sent[0].to_string().contains("Recovery title 0"));
-    assert!(sent[1]["tools"].as_array().is_none_or(Vec::is_empty));
-    assert!(!sent[1].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
+    assert_eq!(sent.len(), 3);
+    assert!(sent[1].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
+    assert!(sent[1].to_string().contains("Recovery title 0"));
+    assert!(sent[2]["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(!sent[2].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
     assert_eq!(
         runtime
             .get_session(&session)
