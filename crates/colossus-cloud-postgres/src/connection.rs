@@ -11,8 +11,11 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{
     Config, NoTls,
     config::{Host, SslMode},
+    error::SqlState,
 };
 use tokio_postgres_rustls::MakeRustlsConnect;
+
+use crate::store::CloudPostgresStartupError;
 
 fn categorical_connection_error() -> diesel::ConnectionError {
     diesel::ConnectionError::BadConnection("cloud PostgreSQL connection is unavailable".into())
@@ -102,6 +105,56 @@ pub(super) fn parse(value: &str, config: &CloudDatabaseConfig) -> CloudResult<Co
     Ok(pg)
 }
 
+pub(super) const BUNDLED_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+const STARTUP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+pub(super) async fn wait_for_bundled_postgres(
+    pg: &Config,
+    attempt_timeout: Duration,
+    startup_timeout: Duration,
+) -> Result<(), CloudPostgresStartupError> {
+    let wait = async {
+        let mut waiting = false;
+        loop {
+            match tokio::time::timeout(attempt_timeout, pg.connect(NoTls)).await {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(error)) if !retryable_startup_error(&error) => {
+                    return Err(CloudPostgresStartupError::Connection);
+                }
+                _ => {}
+            }
+            if !waiting {
+                eprintln!("Waiting for bundled PostgreSQL to accept connections");
+                waiting = true;
+            }
+            tokio::time::sleep(STARTUP_RETRY_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(startup_timeout, wait)
+        .await
+        .map_err(|_| CloudPostgresStartupError::Timeout)?
+}
+
+fn retryable_startup_error(error: &tokio_postgres::Error) -> bool {
+    use std::{error::Error, io};
+
+    if let Some(code) = error.code() {
+        return *code == SqlState::CANNOT_CONNECT_NOW;
+    }
+    error.is_closed()
+        || error
+            .source()
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .is_some_and(|error| {
+                !matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput
+                        | io::ErrorKind::InvalidData
+                        | io::ErrorKind::PermissionDenied
+                )
+            })
+}
+
 pub(super) async fn establish(
     value: &str,
     config: &CloudDatabaseConfig,
@@ -141,6 +194,81 @@ pub(super) async fn establish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    fn startup_client(listener: &TcpListener) -> Config {
+        let mut pg = Config::new();
+        pg.host("127.0.0.1")
+            .port(listener.local_addr().unwrap().port())
+            .user("fixture")
+            .ssl_mode(SslMode::Disable);
+        pg
+    }
+
+    async fn reply_to_startup(listener: &TcpListener, message: &[u8]) {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let length = stream.read_u32().await.unwrap();
+        let mut request = vec![0; (length - 4) as usize];
+        stream.read_exact(&mut request).await.unwrap();
+        stream.write_all(message).await.unwrap();
+    }
+
+    fn postgres_error(code: &str) -> Vec<u8> {
+        let fields = format!("SFATAL\0C{code}\0Mfixture database diagnostic\0\0");
+        let mut message = vec![b'E'];
+        message.extend_from_slice(&(4 + u32::try_from(fields.len()).unwrap()).to_be_bytes());
+        message.extend_from_slice(fields.as_bytes());
+        message
+    }
+
+    #[tokio::test]
+    async fn bundled_startup_retries_postgres_starting_until_authentication_succeeds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pg = startup_client(&listener);
+        let database = tokio::spawn(async move {
+            reply_to_startup(&listener, &postgres_error("57P03")).await;
+            // AuthenticationOk followed by ReadyForQuery (idle).
+            reply_to_startup(&listener, b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I").await;
+        });
+        assert_eq!(
+            wait_for_bundled_postgres(&pg, Duration::from_secs(1), Duration::from_secs(8)).await,
+            Ok(())
+        );
+        database.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bundled_startup_reports_rejected_credentials_without_retrying() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pg = startup_client(&listener);
+        let database = tokio::spawn(async move {
+            reply_to_startup(&listener, &postgres_error("28P01")).await;
+        });
+        let error = wait_for_bundled_postgres(&pg, Duration::from_secs(1), Duration::from_secs(8))
+            .await
+            .unwrap_err();
+        assert_eq!(error, CloudPostgresStartupError::Connection);
+        assert_eq!(error.message(), "cloud database connection failed");
+        database.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bundled_startup_caps_the_wait_for_an_unresponsive_database() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pg = startup_client(&listener);
+        let error =
+            wait_for_bundled_postgres(&pg, Duration::from_secs(5), Duration::from_millis(100))
+                .await
+                .unwrap_err();
+        assert_eq!(error, CloudPostgresStartupError::Timeout);
+        assert_eq!(
+            error.message(),
+            "cloud database startup timed out waiting for bundled PostgreSQL"
+        );
+    }
 
     fn config(tls: CloudDatabaseTls) -> CloudDatabaseConfig {
         CloudDatabaseConfig {

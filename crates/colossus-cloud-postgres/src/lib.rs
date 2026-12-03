@@ -32,7 +32,7 @@ pub use hosted_chat::{
 };
 pub use metrics::CloudPoolStatistics;
 pub use profiling::CloudTransactionProfile;
-pub use store::CloudPostgresStore;
+pub use store::{CloudPostgresStartupError, CloudPostgresStore};
 
 #[cfg(test)]
 mod tests;

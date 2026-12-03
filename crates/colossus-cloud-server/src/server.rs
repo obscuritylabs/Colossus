@@ -44,12 +44,12 @@ impl ControlPlaneServer {
     /// Compose after database migrations, verified TLS policy and OIDC discovery.
     pub async fn open(config: Config) -> Result<Self, &'static str> {
         config.validate()?;
-        let store = colossus_cloud_postgres::CloudPostgresStore::open(
+        let store = colossus_cloud_postgres::CloudPostgresStore::open_with_startup_diagnostics(
             config.database.clone(),
             &colossus_network::AdditionalRootCertificates::default(),
         )
         .await
-        .map_err(|_| "cloud database unavailable")?;
+        .map_err(colossus_cloud_postgres::CloudPostgresStartupError::message)?;
         Self::with_store(config, Arc::new(store)).await
     }
     /// Compose with cloud-owned persistence; deterministic acceptance can inject a test adapter.

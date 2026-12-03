@@ -163,6 +163,10 @@ objects does not reverse a database migration. Follow the operator backup/restor
 before upgrades. Database history and operational state live in PostgreSQL; no server
 PVC is needed.
 
+See the [Helm installation guide](https://github.com/obscuritylabs/Colossus/blob/main/docs/cloud/deployment/kubernetes.md)
+for bundled PostgreSQL startup diagnostics and an example that uses an existing EKS
+Auto Mode ALB for browsers and a private Service for the connector.
+
 ## Secret lifecycle
 
 | Purpose | Existing-Secret setting | Required default keys |
