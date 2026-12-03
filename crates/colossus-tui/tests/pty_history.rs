@@ -1139,14 +1139,39 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
         .write_all(b"\x1b[1;1R")
         .expect("answer cursor-position query");
     writer.flush().expect("flush cursor-position answer");
-    wait_for_screen(&output, 24, 80, "Message · Enter sends");
+    let live_marker = "Message · Enter sends";
+    wait_for_screen(&output, 24, 80, live_marker);
     wait_for_screen(&output, 24, 80, "durable-row-05");
     wait_for_screen(&output, 24, 80, "fixture@local");
     assert!(!scrollback_contains(&output, 24, 80, "durable-row-01"));
     std::fs::write(&release_file, []).expect("release older history");
-    wait_for_screen(&output, 24, 80, "durable-row-01");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut restored = loop {
+        let bytes = output.lock().expect("output").clone();
+        let mut parser = vt100::Parser::new(24, 80, 512);
+        parser.process(&bytes);
+        let visible = parser.screen().contents();
+        // ConPTY can expose the restored transcript while it is still
+        // repainting the composer. Capture history from the complete viewport.
+        if [
+            live_marker,
+            "durable-row-01",
+            "durable-row-05",
+            "fixture@local",
+        ]
+        .into_iter()
+        .all(|marker| visible.contains(marker))
+        {
+            break parser;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "restored transcript and composer never appeared together:\n{visible}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    };
     std::fs::remove_file(release_file).expect("remove release signal");
-    let history = native_history_rows(&output, 24, 80, "Message · Enter sends");
+    let history = native_history_rows_from_frame(&mut restored, 80, live_marker);
     let restored_rows = history
         .iter()
         .filter_map(|row| {
@@ -1156,21 +1181,21 @@ fn inline_mode_preserves_rows_and_restores_terminal_controls() {
         .collect::<Vec<_>>();
     assert_eq!(restored_rows, ["01", "02", "03", "04", "05"], "{history:?}");
     assert!(
-        !screen_contents(&output, 24, 80).contains("prior-shell-row"),
+        !restored.screen().contents().contains("prior-shell-row"),
         "inline startup should begin on a clean visible viewport"
     );
     assert!(
         scrollback_contains(&output, 24, 80, "prior-shell-row"),
         "inline startup should preserve the prior view in native scrollback"
     );
-    let rows = screen_rows(&output, 24, 80);
+    let rows = restored.screen().rows(0, 80).collect::<Vec<_>>();
     let latest_row = rows
         .iter()
         .position(|row| row.contains("durable-row-05"))
         .expect("newest transcript row");
     let composer_row = rows
         .iter()
-        .position(|row| row.contains("Message · Enter sends"))
+        .position(|row| row.contains(live_marker))
         .expect("composer row");
     assert_eq!(
         composer_row,
@@ -2814,6 +2839,14 @@ fn native_history_rows(
     let bytes = output.lock().expect("output").clone();
     let mut parser = vt100::Parser::new(rows, cols, 512);
     parser.process(&bytes);
+    native_history_rows_from_frame(&mut parser, cols, live_marker)
+}
+
+fn native_history_rows_from_frame(
+    parser: &mut vt100::Parser,
+    cols: u16,
+    live_marker: &str,
+) -> Vec<String> {
     parser.screen_mut().set_scrollback(usize::MAX);
     let scrollback_len = parser.screen().scrollback();
     let mut history = (1..=scrollback_len)
