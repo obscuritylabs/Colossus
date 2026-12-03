@@ -339,13 +339,13 @@ fn terminal_help_document(preferences: &TerminalPreferences) -> PresentationDocu
         ],
         [
             "Provider diagnostics",
-            "/models · /models doctor [PROFILE] · /provider doctor [PROFILE]",
+            "/models doctor [PROFILE] · /provider doctor [PROFILE]",
             "Run a bounded probe and show released provider error details",
         ],
         [
             "Model selection",
             "/model [PROFILE|default] · /effort [LEVEL|default]",
-            "Choose models and reasoning in the TUI",
+            "Browse models and choose reasoning effort in the TUI",
         ],
         [
             "Appearance",

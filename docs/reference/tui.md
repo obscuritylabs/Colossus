@@ -181,7 +181,7 @@ Use `/help` for arguments and commands available in your installed version.
 | Sessions | `/sessions`, `/session show`, `/session new`, `/session resume [SESSION_ID]`, `/resume [SESSION_ID]` |
 | Conversation export | `/session export PATH [--format FORMAT]`, `/export PATH [--format FORMAT]` export the current saved session to a new file. Quote paths containing spaces. |
 | Permissions | `/permissions` opens a chooser; `/permissions deny\|ask\|risk-auto\|full-access` sets a mode directly |
-| Model selection | `/models` opens configured profiles, saved cards, and provider catalogs. Ctrl-E opens the model card editor. `/model PROFILE` selects a configured profile with its saved terminal settings. `/effort high` sets the conversation’s reasoning override. |
+| Model selection | `/model` opens configured profiles, saved cards, and provider catalogs. `/models` is an alias. Ctrl-E opens the model card editor. `/model PROFILE` selects a configured profile with its saved terminal settings. `/effort high` sets the conversation’s reasoning override. |
 | Tools and work | `/tools`, `/work`, `/tasks`, `/decisions`, `/plans`, `/goals`, `/goal`, `/goal resume GOAL_ID`, `/agents`, `/agents drain` |
 | Planning | `/plan`, `/plan on`, `/plan off`, `/plan status`, `/plan new`, `/plan list`, `/plan use PLAN_ID`, `/plan show [PLAN_ID]`, `/plan approve`, `/plan discard`, `/plan execute [direct\|goal [ITERATIONS]]` |
 | Context | `/context status`, `/context list`, `/context compact`, `/context restore` |

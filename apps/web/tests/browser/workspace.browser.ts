@@ -284,6 +284,143 @@ test("narrow app navigation and conversation history open independently with key
   fixture.verify();
 });
 
+test.describe("touch navigation", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+
+  test("keeps app destinations on-screen and dismisses the drawer on selection", async ({
+    page,
+  }) => {
+    const fixture = await browserFixture(page);
+    await page.goto("/?project=browser-project");
+    const toggle = page.getByRole("button", { name: "Toggle app sidebar" });
+    const drawer = page.getByRole("dialog", {
+      name: "Navigation",
+      exact: true,
+    });
+    const home = drawer.getByRole("link", { name: "Home", exact: true });
+    const fleet = drawer.getByRole("link", { name: "Fleet", exact: true });
+
+    await toggle.tap();
+    await expect(drawer).toBeInViewport({ ratio: 0.99 });
+    await expect(home).toBeInViewport();
+    await expect(home).toHaveAttribute("aria-current", "page");
+    await home.tap();
+    await expect(drawer).toBeHidden();
+    await expect(toggle).toBeFocused();
+
+    await toggle.tap();
+    await expect(fleet).toBeInViewport();
+    await fleet.tap();
+    await expect(page).toHaveURL("/fleet?project=browser-project");
+    await expect(drawer).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Fleet" })).toBeInViewport();
+
+    await toggle.tap();
+    await drawer.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(drawer).toBeHidden();
+    await toggle.tap();
+    await page.touchscreen.tap(380, 80);
+    await expect(drawer).toBeHidden();
+    await expect(page.locator("body")).toHaveCSS("pointer-events", "auto");
+    fixture.verify();
+  });
+
+  test("scrolls the drawer in landscape and restores the docked sidebar after rotation", async ({
+    page,
+  }) => {
+    const fixture = await browserFixture(page, { managedChat: true });
+    await page.setViewportSize({ width: 740, height: 390 });
+    await page.goto("/projects/browser-project/chat/browser-thread");
+    const toggle = page.getByRole("button", { name: "Toggle app sidebar" });
+    const history = page.getByRole("button", {
+      name: "Toggle conversation list",
+    });
+    const conversations = page.getByRole("dialog", {
+      name: "Conversation navigation",
+    });
+    const drawer = page.getByRole("dialog", {
+      name: "Navigation",
+      exact: true,
+    });
+
+    await history.tap();
+    await expect(conversations).toBeInViewport({ ratio: 0.99 });
+    await conversations
+      .getByRole("button", { name: "Close", exact: true })
+      .tap();
+
+    await toggle.tap();
+    const appLinks = drawer.locator('[data-slot="sidebar-content"]');
+    const documentation = drawer.getByRole("link", { name: /Documentation/ });
+    await documentation.scrollIntoViewIfNeeded();
+    await expect(documentation).toBeInViewport();
+    expect(
+      await appLinks.evaluate((element) => element.scrollTop),
+    ).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+    await drawer.getByRole("button", { name: "Account menu" }).tap();
+    await page.getByRole("menuitem", { name: "Settings" }).tap();
+    await expect(page).toHaveURL(
+      "/settings/appearance?project=browser-project",
+    );
+    await expect(drawer).toBeHidden();
+
+    await toggle.tap();
+    await page.setViewportSize({ width: 761, height: 390 });
+    await expect(drawer).toBeHidden();
+    await expect(
+      page.getByRole("navigation", { name: "Application" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 760, height: 390 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(drawer).toBeHidden();
+    await toggle.tap();
+    await expect(drawer).toBeInViewport({ ratio: 0.99 });
+    fixture.verify();
+  });
+
+  test("keeps host names readable and tappable in compact Fleet cards", async ({
+    page,
+  }) => {
+    const fixture = await browserFixture(page, {
+      hostLabel: "Development host",
+    });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        "colossus.web.appearance.v1",
+        JSON.stringify({ textSize: "large" }),
+      ),
+    );
+    await page.goto("/fleet?project=browser-project");
+    const host = page.getByRole("link", {
+      name: "Development host",
+      exact: true,
+    });
+    await expect(host).toBeInViewport();
+    expect(
+      await host.evaluate((link) => {
+        const text = document.createRange();
+        text.selectNodeContents(link);
+        return text.getClientRects().length;
+      }),
+    ).toBe(1);
+    await host.tap();
+    await expect(page).toHaveURL(
+      "/projects/browser-project/hosts/browser-host",
+    );
+    await expect(
+      page.getByRole("heading", { name: "Development host" }),
+    ).toBeInViewport();
+    fixture.verify();
+  });
+});
+
 test("compact Large chat history keeps keyboard filters, title search, and drafts usable", async ({
   page,
 }) => {

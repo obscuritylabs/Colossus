@@ -154,6 +154,7 @@ async function announcementFixture(
 test("administrator previews, drafts, publishes, revises and archives an instance update", async ({
   page,
   context,
+  baseURL,
 }, testInfo) => {
   const fixture = await browserFixture(page, { globalAdmin: true });
   const state = instance();
@@ -254,13 +255,11 @@ test("administrator previews, drafts, publishes, revises and archives an instanc
   await expect(banner).toHaveCount(0);
 
   // A second page starts with no browser dismissal data and observes server receipts.
-  const otherBrowser = await context.browser()!.newContext();
+  const otherBrowser = await context.browser()!.newContext({ baseURL });
   const otherPage = await otherBrowser.newPage();
   const otherFixture = await browserFixture(otherPage);
   await announcementFixture(otherPage, state);
-  await otherPage.goto(
-    "http://127.0.0.1:5191/settings?project=browser-project",
-  );
+  await otherPage.goto("/settings?project=browser-project");
   await expect(
     otherPage.getByRole("button", {
       name: "Announcements, 0 unread updates",
@@ -381,12 +380,16 @@ test("the administrator editor and Markdown preview fit narrow Large-text layout
   const fixture = await browserFixture(page, { globalAdmin: true });
   const state = instance();
   await announcementFixture(page, state);
+  await page.setViewportSize({ width: 320, height: 700 });
   for (const appearance of appearanceCases) {
     await selectAppearance(page, appearance);
     await page.goto("/admin/announcements");
-    await page
-      .getByRole("button", { name: "New announcement", exact: true })
-      .click();
+    const create = page.getByRole("button", {
+      name: "New announcement",
+      exact: true,
+    });
+    await expect(create).toBeInViewport({ ratio: 0.99 });
+    await create.click();
     const editor = page.getByRole("region", {
       name: "Announcement editor",
       exact: true,

@@ -1829,6 +1829,7 @@ h2:focus-visible {
   background: var(--surface-control);
 }
 .run-composer .mode-switch {
+  flex-wrap: wrap;
   margin: 0;
 }
 .run-composer .shared-composer-controls {
@@ -2734,6 +2735,11 @@ h2:focus-visible {
 
 .fleet-table-host-cell {
   width: 32%;
+}
+@container (max-width: 640px) {
+  .fleet-table-host-cell {
+    width: auto;
+  }
 }
 .fleet-table-actions-cell {
   width: 64px;

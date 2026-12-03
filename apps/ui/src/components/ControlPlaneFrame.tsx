@@ -169,6 +169,7 @@ function ControlWorkbench({
   }, [
     activeScopeKey,
     compactScope,
+    isMobile,
     secondaryNavigation?.current,
     setOpenMobile,
   ]);
@@ -240,6 +241,7 @@ function ControlWorkbench({
             aria-label="Toggle app sidebar"
             aria-expanded={isMobile ? openMobile : open}
             aria-controls="control-app-navigation"
+            aria-haspopup={isMobile ? "dialog" : undefined}
             title="Toggle app sidebar (⌘/Ctrl B)"
           />
           <span className="control-header-separator" aria-hidden="true" />
@@ -321,7 +323,10 @@ function ControlWorkbench({
           <ControlPlaneNavigationMenu
             current={current}
             navigation={navigation}
-            onNavigate={onNavigate}
+            onNavigate={(id) => {
+              if (isMobile) setOpenMobile(false);
+              onNavigate(id);
+            }}
             {...(collapsibleNavigationGroups
               ? { collapsibleNavigationGroups }
               : {})}

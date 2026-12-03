@@ -1,3 +1,9 @@
+.announcement-catalog {
+  container-type: inline-size;
+}
+.announcement-catalog .catalog-heading {
+  margin-bottom: 12px;
+}
 .announcement-inline-error {
   margin: 0;
   padding: 8px var(--settings-gutter);

@@ -48,6 +48,60 @@ async function closePicker(page: Page) {
   ).toBeFocused();
 }
 
+test.describe("compact touch composer", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 320, height: 640 },
+  });
+
+  test("Research and Send stay independently tappable with Large text", async ({
+    page,
+  }) => {
+    const fixture = await browserFixture(page, { managedChat: true });
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        "colossus.web.appearance.v1",
+        JSON.stringify({ textSize: "large" }),
+      ),
+    );
+    await page.goto("/chat?project=browser-project");
+    const research = page.locator(".mode-switch label").filter({
+      hasText: "Research",
+    });
+    const send = page.getByRole("button", {
+      name: "Send message",
+      exact: true,
+    });
+    await page
+      .getByRole("textbox", { name: "Message Colossus", exact: true })
+      .fill("Research this from my phone");
+    await expect(research).toBeInViewport({ ratio: 1 });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    const modeBounds = (await research.boundingBox())!;
+    const sendBounds = (await send.boundingBox())!;
+    const overlapWidth =
+      Math.min(
+        modeBounds.x + modeBounds.width,
+        sendBounds.x + sendBounds.width,
+      ) - Math.max(modeBounds.x, sendBounds.x);
+    const overlapHeight =
+      Math.min(
+        modeBounds.y + modeBounds.height,
+        sendBounds.y + sendBounds.height,
+      ) - Math.max(modeBounds.y, sendBounds.y);
+    expect(overlapWidth <= 0 || overlapHeight <= 0).toBe(true);
+
+    await research.tap();
+    await expect(page.getByRole("radio", { name: "Research" })).toBeChecked();
+    await send.tap();
+    await expect
+      .poll(() => fixture.submissions[0]?.request.mode)
+      .toBe("research");
+    fixture.verify();
+  });
+});
+
 for (const theme of ["dark", "light"] as const) {
   test(`configured models work in the actual app with Large text and ${theme} narrow layout`, async ({
     page,
