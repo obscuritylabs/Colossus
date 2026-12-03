@@ -1,5 +1,8 @@
 use super::*;
-use colossus_contracts::{ModelToolCall, PendingSessionToolTurn, WorkflowAgentOptions};
+use colossus_contracts::{
+    AgentMessageOrigin, AgentMessageSender, ModelToolCall, PendingSessionToolTurn,
+    WorkflowAgentOptions,
+};
 use colossus_journal_redb::StaticKeyProvider;
 use colossus_ports::{ProviderContinuationRepository as _, RuntimeExecutionFence};
 use colossus_testkit::InMemoryProjectionStore;
@@ -274,6 +277,30 @@ fn fill_protected_observation_budget(messages: &mut Vec<ModelMessage>) {
         agent_message_origin: None,
     });
     messages.extend(results);
+    messages.extend([
+        ModelMessage {
+            role: ModelMessageRole::Assistant,
+            content: "Earlier results recorded".into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            agent_message_origin: None,
+        },
+        // The earlier exchange is complete. Peer input resumes generation
+        // within the same human observation budget.
+        ModelMessage {
+            role: ModelMessageRole::User,
+            content: "One more check".into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            agent_message_origin: Some(AgentMessageOrigin {
+                message_id: "peer-inbox-item".into(),
+                sender: AgentMessageSender::Participant {
+                    participant_id: "peer-agent".into(),
+                },
+                recipient_id: "current-agent".into(),
+            }),
+        },
+    ]);
 }
 
 async fn protected_session_recovery_after_restart(oversized: bool) {
@@ -327,7 +354,7 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
         &source
     ));
     for message in &source {
-        let message_actor = if message.role == ModelMessageRole::User {
+        let message_actor = if message.begins_user_turn() {
             terminal_actor()
         } else {
             actor.clone()
