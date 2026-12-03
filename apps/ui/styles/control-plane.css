@@ -20,14 +20,14 @@
   overflow: hidden;
 }
 .control-app-sidebar {
+  min-width: 0;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+.control-app-sidebar[data-slot="sidebar"] {
   position: relative;
   flex: 0 0 256px;
   width: 256px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--sidebar);
-  border-right: 1px solid var(--border);
   transition:
     width 200ms ease,
     flex-basis 200ms ease;
@@ -37,7 +37,7 @@
   width: 48px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .control-app-sidebar {
+  .control-app-sidebar[data-slot="sidebar"] {
     transition: none;
   }
 }
@@ -503,7 +503,12 @@
   flex: 1;
   width: 100%;
   border: 0;
-  padding-top: 36px;
+  padding-top: calc(10px + var(--control-height-touch));
+  overscroll-behavior-y: contain;
+}
+:is(.control-app-sidebar, .control-mobile-sidebar) .ui-sheet-close-button {
+  width: var(--control-height-touch);
+  height: var(--control-height-touch);
 }
 @media (max-width: 760px) {
   .control-frame-layout {
@@ -516,15 +521,16 @@
   }
   .control-app-sidebar.ui-sidebar-sheet {
     width: min(90vw, 290px);
-    padding-top: 42px;
+    padding-top: calc(10px + var(--control-height-touch));
   }
   .control-app-sidebar.ui-sidebar-sheet > div[aria-label="App sidebar"] {
     display: flex;
     flex-direction: column;
+    flex: 1;
     min-height: 0;
-    height: 100%;
-    gap: 0;
-    overflow: hidden;
+  }
+  .control-app-sidebar.ui-sidebar-sheet [data-slot="sidebar-content"] {
+    overscroll-behavior-y: contain;
   }
   .control-app-sidebar .ui-sidebar-rail {
     display: none;
