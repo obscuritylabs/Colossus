@@ -37,14 +37,14 @@ fn exercise_interrupt(worker_host: bool) {
     let (_worker, mut terminal) = start_tui(&binary, &workspace, &home, worker_host);
     terminal.resize(40, 140);
 
-    submit_prompt(&terminal, "STALL_PROVIDER");
+    submit_prompt(&terminal, "A_STALL_PROVIDER");
     let (mut generation, request) = accept_request(&listener);
-    assert!(request["messages"].to_string().contains("STALL_PROVIDER"));
+    assert!(request["messages"].to_string().contains("A_STALL_PROVIDER"));
     let _remaining = start_stream(&mut generation, "PARTIAL_GENERATION", "UNREAD_FINISH");
     terminal.wait("PARTIAL_GENERATION");
     interrupt(&terminal, &mut generation);
 
-    submit_prompt(&terminal, "STALL_TOOL");
+    submit_prompt(&terminal, "B_STALL_TOOL");
     let (mut generation, request) = accept_request(&listener);
     assert!(request["tools"].to_string().contains("web_fetch"));
     let arguments = json!({"url": format!("{origin}/stall-tool")}).to_string();
@@ -84,8 +84,8 @@ fn exercise_interrupt(worker_host: bool) {
     drop(headers);
     interrupt(&terminal, &mut tool);
 
-    submit_prompt(&terminal, "CONTINUE_IN_PLACE");
-    complete(&listener, "CONTINUE_IN_PLACE", "CONTINUED_IN_PLACE");
+    submit_prompt(&terminal, "C_CONTINUE_IN_PLACE");
+    complete(&listener, "C_CONTINUE_IN_PLACE", "CONTINUED_IN_PLACE");
     terminal.wait_until("same conversation settles", |screen| {
         screen.contains("CONTINUED_IN_PLACE") && screen.contains("Enter sends")
     });
@@ -96,8 +96,12 @@ fn exercise_interrupt(worker_host: bool) {
     let mut reopened = open_terminal(&binary, &workspace, &home, worker_host, true);
     reopened.resize(40, 140);
     reopened.wait("CONTINUED_IN_PLACE");
-    submit_prompt(&reopened, "CONTINUE_AFTER_REOPEN");
-    complete(&listener, "CONTINUE_AFTER_REOPEN", "CONTINUED_AFTER_REOPEN");
+    submit_prompt(&reopened, "D_CONTINUE_AFTER_REOPEN");
+    complete(
+        &listener,
+        "D_CONTINUE_AFTER_REOPEN",
+        "CONTINUED_AFTER_REOPEN",
+    );
     reopened.wait_until("reopened conversation settles", |screen| {
         screen.contains("CONTINUED_AFTER_REOPEN") && screen.contains("Enter sends")
     });
@@ -116,37 +120,12 @@ fn exercise_interrupt(worker_host: bool) {
 fn submit_prompt(terminal: &Terminal, prompt: &str) {
     assert!(prompt.is_ascii());
     terminal.wait("Enter sends");
-    let visible_draft_len = |text: &str| {
-        // The PTY exposes rendered cells. The welcome hint is not editable
-        // draft content and disappears when we type the first input.
-        if text == "Implement {feature}" {
-            0
-        } else {
-            text.chars().count()
-        }
-    };
-    let draft_len = std::cell::Cell::new(0);
-    terminal.wait_for_composer("inspect the idle composer", |text| {
-        draft_len.set(visible_draft_len(text));
-        true
-    });
-    if draft_len.get() > 0 {
-        // A failed turn can leave a draft available for inspection. Clear it
-        // with editing keys so the preparation cannot request a stop or exit.
-        terminal.send(&[1]); // Ctrl+A moves to the start of the draft.
-        for expected in (0..draft_len.get()).rev() {
-            terminal.send(b"\x1b[3~");
-            terminal.wait_for_composer("remove retained draft text", |text| {
-                visible_draft_len(text) == expected
-            });
-        }
-    }
     terminal.wait_for_composer("empty composer before typing", |text| {
-        visible_draft_len(text) == 0
+        text.is_empty() || text == "Implement {feature}"
     });
-    // Windows projects native input as individual console key records. Observe
-    // each key before sending another so this fixture tests interruption even
-    // when ConPTY is busy producing startup or resize output.
+    // Wait for each native key record to render before sending another. Each
+    // prompt starts with a distinct character so history cannot add ghost text
+    // to an observed prefix.
     for (offset, byte) in prompt.bytes().enumerate() {
         terminal.send(&[byte]);
         let prefix = &prompt[..=offset];
