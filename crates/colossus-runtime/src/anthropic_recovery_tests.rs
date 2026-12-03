@@ -360,7 +360,7 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
 
     let runtime = open_runtime(&config, workspace.path(), Some(&keys));
     let SessionRecoveryStatus::Settle { confirmation, .. } = runtime
-        .recover_session(&session, SessionRecoveryAction::Inspect)
+        .recover_session(&session, SessionRecoveryAction::Inspect {})
         .unwrap()
     else {
         panic!("protected admitted candidate and released result should support settlement");
@@ -402,7 +402,7 @@ async fn session_recovery_settles_exact_protected_results_after_restart() {
         evidence,
         ..
     } = runtime
-        .recover_session(&session, SessionRecoveryAction::Inspect)
+        .recover_session(&session, SessionRecoveryAction::Inspect {})
         .unwrap()
     else {
         panic!("a narrowed continuation must have a linked fallback");

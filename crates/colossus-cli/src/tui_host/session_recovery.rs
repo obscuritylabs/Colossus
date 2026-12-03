@@ -16,14 +16,14 @@ pub(super) fn is_command(arguments: &str) -> bool {
 pub(super) fn parse(arguments: &str) -> Result<Command, String> {
     let parts = arguments.split_whitespace().collect::<Vec<_>>();
     let (action, open_link) = match parts.as_slice() {
-        ["recover"] => (SessionRecoveryAction::Inspect, false),
-        ["recover", "open"] => (SessionRecoveryAction::Inspect, true),
+        ["recover"] => (SessionRecoveryAction::Inspect {}, false),
+        ["recover", "open"] => (SessionRecoveryAction::Inspect {}, true),
         ["recover", "apply", confirmation]
             if confirmation.len() == 16 && confirmation.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
         {
             (SessionRecoveryAction::Apply { confirmation: confirmation.to_ascii_lowercase() }, false)
         }
-        ["recover", "review-effects"] => (SessionRecoveryAction::ReviewEffects, false),
+        ["recover", "review-effects"] => (SessionRecoveryAction::ReviewEffects {}, false),
         _ => return Err("Use /session recover to inspect, /session recover apply CONFIRMATION to apply, or /session recover open to open an existing continuation.".into()),
     };
     Ok(Command { action, open_link })

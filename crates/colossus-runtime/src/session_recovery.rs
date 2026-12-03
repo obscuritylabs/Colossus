@@ -16,14 +16,14 @@ const MAX_COPIED_BYTES: usize = 2 * 1024 * 1024;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionRecoveryAction {
     /// Show available recovery and the exact confirmation bound to this assessment.
-    Inspect,
+    Inspect {},
     /// Apply the inspected recovery to the same canonical state.
     Apply {
         /// Confirmation returned by `Inspect`, checked again under admission.
         confirmation: String,
     },
     /// Acknowledge possible external effects before the linked conversation can use tools.
-    ReviewEffects,
+    ReviewEffects {},
 }
 
 /// Bounded, display-only recovery state without released tool output or private replay.
@@ -100,10 +100,10 @@ impl Runtime {
         session_id: &str,
         action: SessionRecoveryAction,
     ) -> Result<SessionRecoveryStatus, RuntimeError> {
-        if action != SessionRecoveryAction::Inspect && self.journal.is_recovery_mode() {
+        if !matches!(action, SessionRecoveryAction::Inspect {}) && self.journal.is_recovery_mode() {
             return Err(StoreError::RecoveryMode.into());
         }
-        if action == SessionRecoveryAction::ReviewEffects {
+        if matches!(action, SessionRecoveryAction::ReviewEffects {}) {
             if self.sessions.pending_recovery_review(session_id)?.is_none() {
                 return Ok(SessionRecoveryStatus::Healthy);
             }
@@ -148,7 +148,7 @@ impl Runtime {
         )));
         let confirmation = &confirmation[..16];
         match action {
-            SessionRecoveryAction::Inspect => Ok(match plan {
+            SessionRecoveryAction::Inspect {} => Ok(match plan {
                 Recovery::Settle { pending, .. } => SessionRecoveryStatus::Settle {
                     run_id: pending.run_id,
                     turn: pending.turn,
@@ -208,7 +208,7 @@ impl Runtime {
                 }
             },
             SessionRecoveryAction::Apply { .. } => Err(recovery_revision_changed()),
-            SessionRecoveryAction::ReviewEffects => {
+            SessionRecoveryAction::ReviewEffects {} => {
                 unreachable!("handled before recovery assessment")
             }
         }

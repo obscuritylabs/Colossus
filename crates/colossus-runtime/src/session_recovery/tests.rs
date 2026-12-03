@@ -60,7 +60,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
             through_sequence,
             copied_messages,
         } = runtime
-            .recover_session(&source, SessionRecoveryAction::Inspect)
+            .recover_session(&source, SessionRecoveryAction::Inspect {})
             .unwrap()
         else {
             panic!("legacy tool history should offer a linked continuation");
@@ -96,7 +96,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         assert_eq!(runtime.session_messages(&source).unwrap(), original);
         assert_eq!(
             runtime
-                .recover_session(&link.session_id, SessionRecoveryAction::Inspect)
+                .recover_session(&link.session_id, SessionRecoveryAction::Inspect {})
                 .unwrap(),
             SessionRecoveryStatus::ReviewRequired { link: link.clone() },
         );
@@ -115,7 +115,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         let runtime = open();
         assert_eq!(
             runtime
-                .recover_session(&link.session_id, SessionRecoveryAction::Inspect)
+                .recover_session(&link.session_id, SessionRecoveryAction::Inspect {})
                 .unwrap(),
             SessionRecoveryStatus::ReviewRequired { link: link.clone() },
         );
@@ -136,7 +136,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         assert_eq!(runtime.session_messages(&source).unwrap(), original);
         assert_eq!(
             runtime
-                .recover_session(&link.session_id, SessionRecoveryAction::ReviewEffects)
+                .recover_session(&link.session_id, SessionRecoveryAction::ReviewEffects {})
                 .unwrap(),
             SessionRecoveryStatus::Reviewed,
         );
@@ -164,7 +164,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
             .unwrap();
         assert_eq!(
             runtime
-                .recover_session(&source, SessionRecoveryAction::Inspect)
+                .recover_session(&source, SessionRecoveryAction::Inspect {})
                 .unwrap(),
             SessionRecoveryStatus::Healthy,
         );
@@ -179,7 +179,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
             .append_message(&source, "later-run", next, terminal_actor())
             .unwrap();
         let SessionRecoveryStatus::Link { confirmation, .. } = runtime
-            .recover_session(&source, SessionRecoveryAction::Inspect)
+            .recover_session(&source, SessionRecoveryAction::Inspect {})
             .unwrap()
         else {
             panic!("a later interrupted revision must get its own recovery plan");
@@ -239,7 +239,7 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
     runtime.native_session_lifecycle.begin_run(&run).unwrap();
     assert!(
         runtime
-            .recover_session(&source, SessionRecoveryAction::Inspect)
+            .recover_session(&source, SessionRecoveryAction::Inspect {})
             .is_err()
     );
     runtime.native_session_lifecycle.finish_run(&pending.run_id);
@@ -248,7 +248,7 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
         evidence,
         ..
     } = runtime
-        .recover_session(&source, SessionRecoveryAction::Inspect)
+        .recover_session(&source, SessionRecoveryAction::Inspect {})
         .unwrap()
     else {
         panic!("missing evidence requires a linked continuation");
