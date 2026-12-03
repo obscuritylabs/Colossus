@@ -305,7 +305,7 @@ async function installAlwaysOnFixture(
           selectedTargetId = spaceId;
           return status();
         }
-        if (command === "list_runs") {
+        if (command === "list_threads" || command === "list_runs") {
           const request = args.request as { sessionId?: string };
           const targetRuns =
             args.targetId === managed

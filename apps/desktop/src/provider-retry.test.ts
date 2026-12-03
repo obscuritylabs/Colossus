@@ -138,6 +138,23 @@ describe("Desktop provider continuation", () => {
     expect(selectedProviderRetryRun({ ...chat, activeRunId: null })).toBeNull();
   });
 
+  it("chooses the latest run using nanoseconds and the existing ID tie-break", () => {
+    const chat = selected({
+      ...failedRun,
+      createdAt: "2026-11-20T17:00:00.001Z",
+    });
+    const retryWith = (runId: string, createdAt: string) =>
+      selectedProviderRetryRun({
+        ...chat,
+        recentRuns: [{ ...failedRun, runId, createdAt, status: "completed" }],
+      });
+    expect(retryWith("a", "2026-11-20T17:00:00.001000001Z")).toBeNull();
+    expect(retryWith("z", "2026-11-20T18:00:00.001000000+01:00")).toBeNull();
+    expect(retryWith("a", "2026-11-20T18:00:00.001000000+01:00")?.runId).toBe(
+      failedRun.runId,
+    );
+  });
+
   it("replays the admitted model settings and exact explicit skills", () => {
     const requests = new ProviderRetryRequests();
     const admittedSkills = ["review/inline", "tools/testing"];

@@ -267,9 +267,49 @@ describe("selectRecentWork", () => {
       status: "running",
     });
   });
+
+  it("keeps the opening title and ranks threads by activity down to nanoseconds", () => {
+    const turn = (runId: string, sessionId: string, time: string) =>
+      runFixture({
+        runId,
+        sessionId,
+        title: runId,
+        createdAt: time,
+        updatedAt: time,
+      });
+    const items = selectRecentWork(
+      [
+        turn("opening", "shared", "2026-07-20T12:00:00.001Z"),
+        turn("competing", "other", "2026-07-20T12:00:00.001000001Z"),
+        turn("latest", "shared", "2026-07-20T13:00:00.001001+01:00"),
+        turn("whole", "third", "2026-07-20T12:00:00Z"),
+      ],
+      { now },
+    ).flatMap((group) => group.items);
+    expect(items.map(({ runId, title }) => [runId, title])).toEqual([
+      ["latest", "opening"],
+      ["competing", "competing"],
+      ["whole", "whole"],
+    ]);
+  });
 });
 
 describe("selectReleasedArtifacts", () => {
+  it("keeps the indexed thread title when a middle turn is loaded", () => {
+    const middle = runFixture({ runId: "middle", title: "A follow-up" });
+    const head = runFixture({
+      runId: "head",
+      title: "Opening question",
+      threadTitleRevision: 0,
+      createdAt: "2026-07-21T00:00:00Z",
+      updatedAt: "2026-07-21T00:00:01Z",
+    });
+    expect(selectRecentWork([head, middle])[0]?.items[0]).toMatchObject({
+      runId: head.runId,
+      title: head.title,
+    });
+  });
+
   it("deduplicates released references, exposes safe metadata, and gates opening", () => {
     const first = artifactFixture("artifact-1", {
       state: "quarantined",

@@ -100,6 +100,21 @@ pub trait ProjectionStore: Send + Sync {
     /// Load one projection-local record.
     fn get(&self, projection: &str, key: &str) -> Result<Option<Value>, StoreError>;
 
+    /// Fetch named records from one partition. Missing keys are omitted.
+    fn get_many(
+        &self,
+        projection: &str,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Value>, StoreError> {
+        let mut records = std::collections::BTreeMap::new();
+        for key in keys {
+            if let Some(value) = self.get(projection, key)? {
+                records.insert(key.clone(), value);
+            }
+        }
+        Ok(records)
+    }
+
     /// List bounded projection-local records in key order.
     fn list(
         &self,

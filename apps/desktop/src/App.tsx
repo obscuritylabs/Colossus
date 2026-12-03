@@ -59,6 +59,7 @@ import {
   searchWorkspaceFiles,
   getWorkspaceGitDiff,
   listRuns,
+  listThreads,
   notifyBackground,
   onSpaceAttention,
   onStatusBarAction,
@@ -192,6 +193,7 @@ import {
   withoutEntry,
 } from "./state";
 import type { IdempotentAttempt, RunView } from "./state";
+import { compareTimestamps } from "./timestamps";
 import {
   ProviderRetryRequests,
   selectedProviderRetryRun,
@@ -1303,6 +1305,7 @@ export default function App() {
   const listRequest = useRef<symbol | null>(null);
   const historyPager = useRef(new HistoryPager());
   const historyScope = useRef<TargetRoute | null>(null);
+  const rebuildingHistory = useRef(false);
   const operationDiscoveryProof = useCallback(
     (targetId: string, runId: string) => {
       const scope = historyScope.current;
@@ -1545,7 +1548,7 @@ export default function App() {
           .filter(
             (run) =>
               run.runId !== draft.sourceRunId &&
-              run.createdAt <= sourceCreatedAt,
+              compareTimestamps(run.createdAt, sourceCreatedAt) <= 0,
           )
           .slice(0, MAX_CONVERSATION_RUNS - 1)) {
           if (targetRoutes.current?.isCurrent(route) !== true) return;
@@ -1560,7 +1563,7 @@ export default function App() {
       }
       if (targetRoutes.current?.isCurrent(route) !== true) return;
       const views = selectConversationViews(preview, sourceSessionId).filter(
-        (view) => view.run.createdAt <= sourceCreatedAt,
+        (view) => compareTimestamps(view.run.createdAt, sourceCreatedAt) <= 0,
       );
       setForkPreviewViews((current) => {
         const next = new Map(current);
@@ -1725,6 +1728,7 @@ export default function App() {
     watchedRuns.current.clear();
     historyPager.current.reset();
     historyScope.current = null;
+    rebuildingHistory.current = false;
     listRequest.current = null;
     setListBusy(false);
     setListError("");
@@ -1766,13 +1770,13 @@ export default function App() {
       listRequest.current = requestToken;
       setListBusy(true);
       setListError("");
-      setHistoryNotice("");
+      if (!rebuildingHistory.current) setHistoryNotice("");
       setHistoryNeedsRefresh(false);
       try {
         const page =
           HISTORY_FIXTURE !== null
             ? await HISTORY_FIXTURE.readThreadHistoryFixture(pageToken)
-            : await listRuns(route.targetId, {
+            : await listThreads(route.targetId, {
                 pageToken,
                 ...(!append ? { historyReplacement: true } : {}),
               });
@@ -1788,6 +1792,7 @@ export default function App() {
           route,
         );
         historyScope.current = route;
+        rebuildingHistory.current = false;
         const sessions = new Set(
           chatRef.current.recentRuns.map((run) => run.sessionId),
         );
@@ -1814,6 +1819,14 @@ export default function App() {
         }
         const failure = commandError(error);
         historyPager.current.fail(historyRequest);
+        rebuildingHistory.current = failure.code === "thread_index_rebuilding";
+        if (rebuildingHistory.current) {
+          setHistoryNeedsRefresh(true);
+          setHistoryNotice(
+            "Updating the thread index. History will refresh automatically.",
+          );
+          return false;
+        }
         markConnectionFailure(failure, route);
         setListError(failure.message);
         setHistoryNeedsRefresh(historyRequest.replace || !failure.retryable);
@@ -2068,6 +2081,7 @@ export default function App() {
       );
       historyPager.current.reset();
       historyScope.current = null;
+      rebuildingHistory.current = false;
       listRequest.current = null;
       setListBusy(false);
       setListError("");
@@ -2162,13 +2176,25 @@ export default function App() {
       .catch(() => {
         // initialize_desktop returns the same native channel when setup succeeds.
       });
-    void initializeDesktop()
-      .then(async (status) => {
-        if (!cancelled) {
-          await acceptDesktopStatus(status, true);
-          if (!cancelled) setStartup("ready");
+    const initialize = async () => {
+      const { initial, completed } = initializeDesktop();
+      const status = await initial;
+      if (cancelled) return;
+      await acceptDesktopStatus(status, true);
+      if (cancelled) return;
+      setStartup("ready");
+      if (
+        status.selectedTargetId !== null &&
+        status.selectedTargetId === status.selectedSpaceId &&
+        status.connection.state !== "connected"
+      ) {
+        const result = await completed;
+        if (!cancelled && result !== status) {
+          await acceptDesktopStatus(result, false);
         }
-      })
+      }
+    };
+    void initialize()
       .catch((error: unknown) => {
         if (!cancelled) {
           const failure = commandError(error);
@@ -2252,14 +2278,17 @@ export default function App() {
           .sessionId ?? null) === sessionId;
       polling = true;
       try {
+        if (rebuildingHistory.current) {
+          await loadRuns("", false, route);
+          return;
+        }
         await refreshConversation({
           sessionId,
           isCurrent: current,
           list: (sessionId) =>
-            listRuns(route.targetId, {
-              pageToken: "",
-              ...(sessionId ? { sessionId } : {}),
-            }),
+            sessionId
+              ? listRuns(route.targetId, { pageToken: "", sessionId })
+              : listThreads(route.targetId, { pageToken: "" }),
           hydrate: (runId) => readDiscoveredRun(route.targetId, { runId }),
           changed: (run) => {
             const known = chatRef.current.views.get(run.runId);
@@ -2291,14 +2320,24 @@ export default function App() {
             if (
               planRevision === null &&
               selected?.sessionId === details.run.sessionId &&
-              details.run.createdAt > selected.createdAt
+              compareTimestamps(details.run.createdAt, selected.createdAt) > 0
             ) {
               dispatch({ type: "select_run", runId: details.run.runId });
             }
             startWatch(details.run.runId, cursor, route);
           },
         });
-      } catch {
+      } catch (error: unknown) {
+        if (
+          current() &&
+          commandError(error).code === "thread_index_rebuilding"
+        ) {
+          rebuildingHistory.current = true;
+          setHistoryNeedsRefresh(true);
+          setHistoryNotice(
+            "Updating the thread index. History will refresh automatically.",
+          );
+        }
         /* Foreground reads show errors; periodic observation retries on the next tick. */
       } finally {
         polling = false;
@@ -2309,7 +2348,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [startup, startWatch, planRevision]);
+  }, [startup, startWatch, planRevision, loadRuns]);
 
   useEffect(() => {
     const query = deferredWorkQuery.trim();
@@ -5888,7 +5927,8 @@ export default function App() {
       .filter((run) => run.sessionId === activeRun.sessionId)
       .reduce<Run | undefined>(
         (opening, run) =>
-          opening === undefined || run.createdAt < opening.createdAt
+          opening === undefined ||
+          compareTimestamps(run.createdAt, opening.createdAt) < 0
             ? run
             : opening,
         undefined,

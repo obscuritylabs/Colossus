@@ -27,6 +27,7 @@ const (
 	AgentRunService_CreateRun_FullMethodName               = "/colossus.api.v1alpha1.AgentRunService/CreateRun"
 	AgentRunService_GetRun_FullMethodName                  = "/colossus.api.v1alpha1.AgentRunService/GetRun"
 	AgentRunService_ListRuns_FullMethodName                = "/colossus.api.v1alpha1.AgentRunService/ListRuns"
+	AgentRunService_ListThreads_FullMethodName             = "/colossus.api.v1alpha1.AgentRunService/ListThreads"
 	AgentRunService_ListSessionActivity_FullMethodName     = "/colossus.api.v1alpha1.AgentRunService/ListSessionActivity"
 	AgentRunService_ReadSessionTranscript_FullMethodName   = "/colossus.api.v1alpha1.AgentRunService/ReadSessionTranscript"
 	AgentRunService_WatchRun_FullMethodName                = "/colossus.api.v1alpha1.AgentRunService/WatchRun"
@@ -61,6 +62,8 @@ type AgentRunServiceClient interface {
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	// ListRuns returns a stable page of durable runs.
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	// ListThreads returns one indexed row per caller-owned thread.
+	ListThreads(ctx context.Context, in *ListThreadsRequest, opts ...grpc.CallOption) (*ListThreadsResponse, error)
 	// ListSessionActivity returns caller-scoped policy-released canonical activity.
 	ListSessionActivity(ctx context.Context, in *ListSessionActivityRequest, opts ...grpc.CallOption) (*ListSessionActivityResponse, error)
 	// ReadSessionTranscript reads original released conversation text at a fixed snapshot.
@@ -165,6 +168,16 @@ func (c *agentRunServiceClient) ListRuns(ctx context.Context, in *ListRunsReques
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunsResponse)
 	err := c.cc.Invoke(ctx, AgentRunService_ListRuns_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRunServiceClient) ListThreads(ctx context.Context, in *ListThreadsRequest, opts ...grpc.CallOption) (*ListThreadsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListThreadsResponse)
+	err := c.cc.Invoke(ctx, AgentRunService_ListThreads_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +315,8 @@ type AgentRunServiceServer interface {
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	// ListRuns returns a stable page of durable runs.
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	// ListThreads returns one indexed row per caller-owned thread.
+	ListThreads(context.Context, *ListThreadsRequest) (*ListThreadsResponse, error)
 	// ListSessionActivity returns caller-scoped policy-released canonical activity.
 	ListSessionActivity(context.Context, *ListSessionActivityRequest) (*ListSessionActivityResponse, error)
 	// ReadSessionTranscript reads original released conversation text at a fixed snapshot.
@@ -355,6 +370,9 @@ func (UnimplementedAgentRunServiceServer) GetRun(context.Context, *GetRunRequest
 }
 func (UnimplementedAgentRunServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedAgentRunServiceServer) ListThreads(context.Context, *ListThreadsRequest) (*ListThreadsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListThreads not implemented")
 }
 func (UnimplementedAgentRunServiceServer) ListSessionActivity(context.Context, *ListSessionActivityRequest) (*ListSessionActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSessionActivity not implemented")
@@ -547,6 +565,24 @@ func _AgentRunService_ListRuns_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentRunServiceServer).ListRuns(ctx, req.(*ListRunsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRunService_ListThreads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListThreadsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRunServiceServer).ListThreads(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRunService_ListThreads_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRunServiceServer).ListThreads(ctx, req.(*ListThreadsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -762,6 +798,10 @@ var AgentRunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRuns",
 			Handler:    _AgentRunService_ListRuns_Handler,
+		},
+		{
+			MethodName: "ListThreads",
+			Handler:    _AgentRunService_ListThreads_Handler,
 		},
 		{
 			MethodName: "ListSessionActivity",

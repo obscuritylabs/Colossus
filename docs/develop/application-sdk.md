@@ -734,6 +734,9 @@ limits. The server advertises the effective values through `GetServerInfo`.
 it never scans the shared global journal. `CreateRun` appends the idempotency claim,
 run creation, and owner-index entry in one transaction, retrying an owner-index head
 conflict without exposing a partially indexed run. A page contains at most three runs.
+With a session filter, a current thread index locates the owner's matching run-index
+entries directly. During migration the reader checks authenticated membership metadata
+before opening a matching run. Both paths use the same continuation format.
 One request reads owner-index events in batches of eight, advances through at most 64
 index entries, reconstructs at most 16,396 run events, and accepts at most 4,099
 events from any one valid run stream. Sparse filters can therefore return a short or
@@ -761,6 +764,31 @@ do not shift that traversal, and per-request work stays bounded independently of
 unrelated journal growth.
 
 ## Durable run contract
+
+### Indexed thread discovery
+
+A caller with `runs:read` can use `AgentRunService.ListThreads` when the worker
+advertises `agent_runs.thread_summaries.v1`. Each row represents one thread owned
+by the authenticated application. It includes the representative run ID, released
+title, status, pending interaction count and timestamps. Use the run ID with
+`GetRun` or the authorized transcript reader when the user opens the thread.
+Explicitly shared conversations retain their separate discovery authorization.
+Desktop requests one page per authenticated source. When the workspace has a
+separate connector reader, Desktop merges its summaries with the primary
+reader's summaries. Both readers must advertise indexed discovery to use this
+path. Older workers use run paging.
+
+Omitting the page size returns up to 100 threads. Set `include_archived` to add
+archived threads. Rows follow most recent activity in journal order. A continuation
+is encrypted and authenticated by the running host and bound to the application
+and archive filter. Restart from page one after a host restart. This is a live
+listing. A thread that receives new activity after page one can move above the
+cursor. Refresh page one to include it. Thread and run listings have separate
+request budgets so discovering threads leaves capacity for opening a run.
+
+During an older journal's index rebuild, the server can return retryable
+`UNAVAILABLE` with reason `thread_index_rebuilding`. Retry the same listing
+once the index has advanced.
 
 ### Canonical conversation export
 

@@ -14,6 +14,7 @@ windows-browser-development = []
 windows-browser-functional-preview = ["colossus-sandbox/windows-browser-functional-preview"]
 
 [dependencies]
+colossus-api.workspace = true
 zeroize.workspace = true
 colossus-communication.workspace = true
 futures.workspace = true

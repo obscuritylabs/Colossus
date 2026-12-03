@@ -1,9 +1,8 @@
 //! Discovery receipts locate an owned page; only authenticated replay proves ownership.
 use super::{
-    ConversationRuns, ConversationSource, MAX_PAGE_SIZE, SourceBinding, invalid, reader_for,
-    source_changed,
+    ConversationRuns, ConversationSource, SourceBinding, invalid, reader_for, source_changed,
 };
-use crate::run_list::RunList;
+use crate::run_list::{Listing, RunList};
 use colossus_sdk::{AgentRunClient, ApiError, ListRunsRequest, Run};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -21,6 +20,8 @@ pub(crate) struct ConversationProofs {
 pub(super) struct DiscoveryPage {
     pub(super) scope: String,
     pub(super) connector: bool,
+    #[serde(default)]
+    pub(super) listing: Listing,
     pub(super) request: ListRunsRequest,
 }
 
@@ -59,10 +60,13 @@ impl DiscoveryProof {
             || proof.run_id.len() > 128
             || proof.session_id.is_empty()
             || proof.session_id.len() > 128
-            || !(1..=MAX_PAGE_SIZE).contains(&page.page_size)
+            || !(1..=proof.page.listing.page_limit()).contains(&page.page_size)
             || page.page_token.len() > 512
             || page.page_token.chars().any(char::is_control)
             || proof.page.request.statuses.len() > 9
+            || (proof.page.listing == Listing::Threads
+                && (proof.page.request.session_id.is_some()
+                    || !proof.page.request.statuses.is_empty()))
             || proof
                 .page
                 .request
@@ -94,9 +98,13 @@ impl ConversationRuns {
     ) -> Result<SourceBinding, ApiError> {
         let reader = reader_for(proof.source(), primary, cloud)?;
         let page = list
-            .list_client(reader.as_ref(), proof.page.request.clone())
+            .read_page(
+                reader.as_ref(),
+                proof.page.listing,
+                proof.page.request.clone(),
+            )
             .await?;
-        if page.runs.len() > MAX_PAGE_SIZE as usize {
+        if page.runs.len() > proof.page.listing.page_limit() as usize {
             return Err(source_changed());
         }
         let matched = page

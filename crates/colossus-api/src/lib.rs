@@ -27,6 +27,8 @@ mod process_sessions;
 mod repository;
 mod runs;
 mod sharing;
+mod threads;
+pub use threads::*;
 mod transcript;
 pub use colossus_contracts::{
     TranscriptActivity, TranscriptMessage, TranscriptPage, TranscriptPart, TranscriptRole,
@@ -56,7 +58,10 @@ pub use identity::{
 };
 pub use plugins::*;
 pub use process_sessions::*;
-pub use repository::{EventSourcedRunRepository, RunRepository};
+pub use repository::{
+    EventSourcedRunRepository, RunRepository, THREAD_CATALOG_PROJECTION, ThreadCatalog,
+    ThreadCatalogReader,
+};
 pub use runs::{
     AgentRunApi, ApprovalRisk, ArchiveThreadRequest, CancelRunRequest, ContentPart,
     CreateRunRequest, CreateRunResponse, GetRunRequest, Idempotent, Interaction, InteractionKind,

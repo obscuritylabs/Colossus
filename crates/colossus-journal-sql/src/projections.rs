@@ -26,6 +26,34 @@ impl ProjectionStore for SqliteEventJournal {
         })
     }
 
+    fn get_many(
+        &self,
+        projection: &str,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Value>, StoreError> {
+        validate_name(projection)?;
+        for key in keys {
+            validate_name(key)?;
+        }
+        let requested =
+            serde_json::to_string(keys).map_err(|_| invalid("invalid projection keys"))?;
+        self.with_state(false, |state| {
+            let mut records = std::collections::BTreeMap::new();
+            state.db.visit(
+                "SELECT record_key, record FROM projection_records WHERE projection = ?1 AND
+                 record_key IN (SELECT CAST(value AS BLOB) FROM json_each(?2))",
+                rusqlite::params![projection, requested],
+                |row| {
+                    let key = String::from_utf8(row.bytes(0)?.to_owned())
+                        .map_err(|_| invalid("invalid projection key"))?;
+                    records.insert(key, decode_record(row.bytes(1)?)?);
+                    Ok(())
+                },
+            )?;
+            Ok(records)
+        })
+    }
+
     fn list(
         &self,
         projection: &str,

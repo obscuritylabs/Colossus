@@ -711,6 +711,7 @@ async fn discovery_receipts_never_grant_authority_without_an_exact_owned_page_ma
         let page = DiscoveryPage {
             scope: broker.proof_scope.lock().unwrap().clone(),
             connector: false,
+            listing: Listing::Runs,
             request: query(None),
         };
         let mut proof = DiscoveryProof::decode(
@@ -1013,6 +1014,7 @@ async fn an_archived_page_receipt_does_not_revoke_a_still_authorized_run_read() 
     let page = DiscoveryPage {
         scope: broker.proof_scope.lock().unwrap().clone(),
         connector: false,
+        listing: Listing::Runs,
         request: query(None),
     };
     let proof = DiscoveryProof::encode(&page, &initial).unwrap();

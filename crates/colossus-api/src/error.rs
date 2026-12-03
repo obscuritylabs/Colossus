@@ -67,6 +67,10 @@ pub enum ApiErrorReason {
     CapacityExceeded,
     /// Journal verification placed the runtime in recovery mode.
     RecoveryMode,
+    /// This backend has no indexed thread discovery capability.
+    ThreadSummariesUnsupported,
+    /// The thread index is catching up and the request can be retried.
+    ThreadIndexRebuilding,
     /// Durable storage is unavailable.
     StorageFailure,
     /// An effect or external mutation has an uncertain outcome.
@@ -155,6 +159,16 @@ impl ApiError {
     /// Construct one failed precondition.
     pub fn failed_precondition(reason: ApiErrorReason, message: impl Into<String>) -> Self {
         Self::known(ApiErrorCode::FailedPrecondition, reason, message, false)
+    }
+
+    /// Return a retryable read failure while a durable thread projection catches up.
+    pub fn thread_index_rebuilding() -> Self {
+        Self::known(
+            ApiErrorCode::Unavailable,
+            ApiErrorReason::ThreadIndexRebuilding,
+            "the thread index is catching up",
+            true,
+        )
     }
 
     /// Construct a retryable configured-capacity denial.

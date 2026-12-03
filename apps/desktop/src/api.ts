@@ -569,8 +569,14 @@ async function call<T>(
   }
 }
 
-export function initializeDesktop(): Promise<DesktopStatus> {
-  return call("initialize_desktop");
+export function initializeDesktop() {
+  const onStarting = new Channel<DesktopStatus>();
+  const starting = new Promise<DesktopStatus>((resolve) => {
+    onStarting.onmessage = resolve;
+  });
+  const completed = call<DesktopStatus>("initialize_desktop", { onStarting });
+  // The final reply can arrive first, including when the sidecar is already running.
+  return { initial: Promise.race([starting, completed]), completed };
 }
 
 export function desktopReleaseChannel(): Promise<DesktopReleaseChannel> {
@@ -1128,6 +1134,13 @@ export function listRuns(
   request: ListRunsRequest,
 ): Promise<RunPage> {
   return call("list_runs", { targetId, request });
+}
+
+export function listThreads(
+  targetId: string,
+  request: Omit<ListRunsRequest, "sessionId">,
+): Promise<RunPage> {
+  return call("list_threads", { targetId, request });
 }
 
 export function listSessionActivity(
