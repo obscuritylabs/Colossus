@@ -419,14 +419,17 @@ impl GatewayModelProvider {
             (saved, None) => saved,
             (None, current) => current,
         };
-        if !colossus_tools::model_tool_observations_within_bounds(&replay.messages) {
-            return Err(ModelProviderError::Configuration("Messages tool replay requires its unchanged observation prefix; observation or image bounds prevent continuation".into()));
-        }
         validate_model_transcript(&replay.messages).map_err(|_| {
             ModelProviderError::Configuration(
                 "reconstructed Messages replay has invalid tool pairing".into(),
             )
         })?;
+        if !colossus_tools::model_tool_observations_within_bounds(&replay.messages) {
+            if allow_tool_evidence {
+                return Ok(Some(ProviderContinuationRequest::ToolEvidence));
+            }
+            return Err(ModelProviderError::Configuration("Messages tool replay requires its unchanged observation prefix; observation or image bounds prevent continuation".into()));
+        }
         if retired {
             self.continuations
                 .save(state.clone(), context)

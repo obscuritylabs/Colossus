@@ -765,28 +765,82 @@ async fn every_http_provider_stops_on_400_without_repeating_completed_tools() {
 }
 
 #[tokio::test]
-async fn anthropic_aggregate_observation_budget_cannot_rewrite_a_signed_prefix() {
-    for streamed in [false, true] {
-        let server = loopback(ProviderKind::AnthropicMessages, 8, true, false, None).await;
-        let fixture = fixture(
-            ProviderKind::AnthropicMessages,
-            Some(server.base.clone()),
-            streamed,
-            true,
-        );
-        let error = fixture
+async fn anthropic_aggregate_observation_budget_recovers_from_committed_results() {
+    // Five near-64 KiB tool results exceed the 256 KiB logical-turn bound.
+    const TOOL_TURNS: usize = 5;
+    for (streamed, resume) in [(false, false), (true, false), (false, true), (true, true)] {
+        let kind = ProviderKind::AnthropicMessages;
+        let server = loopback(kind, TOOL_TURNS, true, false, None).await;
+        let fixture = fixture(kind, Some(server.base.clone()), streamed, true);
+        let session = "observation-budget";
+        let instructions = "Read large fixture observations";
+        fixture
+            .sessions
+            .create_session(session, None, system_actor("replay-test"))
+            .unwrap();
+        // Exact-only runs leave the same settled checkpoint as an affected CLI.
+        let prompt = if resume {
+            let error = fixture
+                .agent
+                .run_goal_iteration(
+                    "primary",
+                    instructions,
+                    "Inspect",
+                    12,
+                    session,
+                    "goal-1",
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("unchanged observation prefix"),
+                "{error}"
+            );
+            assert_eq!(fixture.tools.calls.load(Ordering::SeqCst), TOOL_TURNS);
+            assert!(fixture.continuations.load(session).unwrap().is_some());
+            "Summarize the saved results"
+        } else {
+            "Inspect the files"
+        };
+        let before = fixture.sessions.list_messages(session).unwrap();
+        let result = fixture
             .agent
-            .run("primary", "Read large fixture observations", "Inspect", 12)
+            .run_in_session("primary", instructions, prompt, 12, Some(session))
             .await
-            .unwrap_err();
+            .unwrap();
+        assert_eq!(result.output, "finished");
+        assert_eq!(result.session_id.as_deref(), Some(session));
         assert!(
-            error.to_string().contains("unchanged observation prefix"),
-            "{error}"
+            fixture
+                .sessions
+                .list_messages(session)
+                .unwrap()
+                .starts_with(&before)
         );
+        assert!(fixture.continuations.load(session).unwrap().is_none());
+        fixture
+            .agent
+            .run_in_session("primary", instructions, "Next turn", 1, Some(session))
+            .await
+            .unwrap();
         let _ = server.stop.send(());
         let requests = server.requests.await.unwrap();
-        assert!(requests.len() >= 3 && requests.len() < 8);
-        assert_eq!(requests.len(), fixture.tools.calls.load(Ordering::SeqCst));
+        assert_eq!(fixture.tools.calls.load(Ordering::SeqCst), TOOL_TURNS);
+        assert_eq!(requests.len(), TOOL_TURNS + 2);
+        let recovery = &requests[TOOL_TURNS];
+        assert!(recovery["tools"].as_array().is_none_or(Vec::is_empty));
+        let wire = recovery.to_string();
+        assert!(wire.contains("Colossus saved tool evidence"));
+        assert!(wire.contains("LARGE_OBSERVATION_4"));
+        assert!(wire.contains(prompt));
+        assert!(!wire.contains("EXACT_SIGNATURE"));
+        assert!(!wire.contains("EXACT_REDACTED"));
+        assert!(
+            requests[TOOL_TURNS + 1]["tools"]
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty())
+        );
     }
 }
 
