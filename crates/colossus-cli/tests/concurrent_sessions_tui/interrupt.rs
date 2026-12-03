@@ -115,6 +115,24 @@ fn exercise_interrupt(worker_host: bool) {
 
 fn submit_prompt(terminal: &Terminal, prompt: &str) {
     assert!(prompt.is_ascii());
+    terminal.wait("Enter sends");
+    let draft_len = std::cell::Cell::new(0);
+    terminal.wait_for_composer("inspect the idle composer", |draft| {
+        draft_len.set(draft.chars().count());
+        true
+    });
+    if draft_len.get() > 0 {
+        // A failed turn can leave a draft available for inspection. Clear it
+        // with editing keys so the preparation cannot request a stop or exit.
+        terminal.send(&[1]); // Ctrl+A moves to the start of the draft.
+        for expected in (0..draft_len.get()).rev() {
+            terminal.send(b"\x1b[3~");
+            terminal.wait_for_composer("remove retained draft text", |draft| {
+                draft.chars().count() == expected
+            });
+        }
+    }
+    terminal.wait_for_composer("empty composer before typing", str::is_empty);
     // Windows projects native input as individual console key records. Observe
     // each key before sending another so this fixture tests interruption even
     // when ConPTY is busy producing startup or resize output.
