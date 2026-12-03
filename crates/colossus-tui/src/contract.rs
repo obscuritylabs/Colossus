@@ -314,6 +314,8 @@ pub enum LocalCommand {
     Exit,
     /// Show stateful interactive help.
     Help,
+    /// Browse and select terminal model profiles and provider discoveries.
+    ModelPicker,
     /// Show current terminal preferences.
     Preferences,
     /// Persist the current terminal preferences.
@@ -439,15 +441,19 @@ pub fn parse_interactive_command(input: &str) -> InteractiveCommand {
         command if command.starts_with('/') => {
             let command = command.trim_start_matches('/');
             let (name, arguments) = command.split_once(' ').unwrap_or((command, ""));
+            let arguments = arguments.trim();
+            if matches!(name, "model" | "models") && arguments.is_empty() {
+                return InteractiveCommand::Local(LocalCommand::ModelPicker);
+            }
             if name == "export" {
                 return InteractiveCommand::Runtime(RuntimeCommand::Known {
                     name: "session".into(),
-                    arguments: format!("export {}", arguments.trim()).trim_end().into(),
+                    arguments: format!("export {arguments}").trim_end().into(),
                 });
             }
             InteractiveCommand::Runtime(RuntimeCommand::Known {
                 name: name.to_owned(),
-                arguments: arguments.trim().to_owned(),
+                arguments: arguments.to_owned(),
             })
         }
         prompt => InteractiveCommand::Turn(prompt.to_owned()),

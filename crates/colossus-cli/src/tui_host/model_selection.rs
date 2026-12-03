@@ -338,46 +338,40 @@ pub(super) async fn select_model_options(
     models: &[ProviderRoute],
     events: &mpsc::Sender<HostEvent>,
 ) -> Result<Option<ModelOptionSelection>, String> {
-    let (title, choices, values, selected) = if name == "model" {
-        let mut choices = vec!["Use configured role default".into()];
-        let mut values = vec![String::new()];
-        for model in models.iter().take(256) {
-            choices.push(format!(
-                "{} · {} · {}",
-                model.model_profile, model.model, model.provider_profile
-            ));
-            values.push(model.model_profile.clone());
-        }
-        let selected = current.configured_profile().unwrap_or("");
-        ("Choose model", choices, values, selected.to_owned())
-    } else {
-        let values = [
-            "default", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-        let mut choices = values.clone();
+    let arguments = arguments.trim();
+    if name == "model" {
+        let choice = match arguments {
+            "default" => ModelCatalogSelection::RoleDefault,
+            profile if models.iter().any(|model| model.model_profile == profile) => {
+                ModelCatalogSelection::Configured(profile.to_owned())
+            }
+            _ => return Err("Use /model to choose an available value.".into()),
+        };
+        return Ok(Some(ModelOptionSelection::Model(choice)));
+    }
+
+    let values = [
+        "default", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ];
+    let value = if arguments.is_empty() {
+        let mut choices = values.map(str::to_owned);
         choices[0] = "Use model default".into();
         let selected = current
             .options
             .reasoning_effort
             .map_or("default", ReasoningEffort::as_str);
-        ("Choose reasoning effort", choices, values, selected.into())
-    };
-    let value = if arguments.trim().is_empty() {
         let (response, receiver) = oneshot::channel();
         events
             .send(HostEvent::Prompt(InteractivePrompt {
                 id: uuid::Uuid::now_v7().to_string(),
                 kind: InteractivePromptKind::ModelSelection,
-                title: title.into(),
+                title: "Choose reasoning effort".into(),
                 document: PresentationDocument::from_block(PresentationBlock::Text(
                     "Applies to the next turn in this session. Research keeps its own model roles."
                         .into(),
                 )),
-                initial_choice: values.iter().position(|value| value == &selected),
-                choices: choices.clone(),
+                initial_choice: values.iter().position(|&value| value == selected),
+                choices: choices.to_vec(),
                 allow_free_form: false,
                 response,
             }))
@@ -385,38 +379,29 @@ pub(super) async fn select_model_options(
             .map_err(|_| "terminal event loop disconnected")?;
         let response = tokio::time::timeout(INTERACTIVE_PROMPT_TIMEOUT, receiver)
             .await
-            .map_err(|_| "model picker timed out")?
-            .map_err(|_| "model picker was dropped")?;
+            .map_err(|_| "reasoning picker timed out")?
+            .map_err(|_| "reasoning picker was dropped")?;
         match response {
             PromptResponse::Cancelled => return Ok(None),
             PromptResponse::Answer(answer) => choices
                 .iter()
                 .position(|choice| choice == &answer)
-                .map(|index| values[index].clone())
-                .ok_or("invalid model picker selection")?,
+                .map(|index| values[index])
+                .ok_or("invalid reasoning picker selection")?,
         }
     } else {
-        if name == "model" && arguments.trim() == "default" {
-            String::new()
-        } else {
-            arguments.trim().to_owned()
-        }
+        arguments
     };
     if !values.contains(&value) {
-        return Err(format!("Use /{name} to choose an available value."));
-    }
-    if name == "model" {
-        let choice = if value.is_empty() {
-            ModelCatalogSelection::RoleDefault
-        } else {
-            ModelCatalogSelection::Configured(value)
-        };
-        return Ok(Some(ModelOptionSelection::Model(choice)));
+        return Err("Use /effort to choose an available value.".into());
     }
     let effort = if value == "default" {
         None
     } else {
-        Some(serde_json::from_value(Value::String(value)).map_err(|_| "invalid reasoning effort")?)
+        Some(
+            serde_json::from_value(Value::String(value.into()))
+                .map_err(|_| "invalid reasoning effort")?,
+        )
     };
     Ok(Some(ModelOptionSelection::Effort(effort)))
 }

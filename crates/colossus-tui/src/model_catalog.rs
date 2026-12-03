@@ -157,6 +157,19 @@ impl ModelCatalogState {
             .find(|card| &card.target == target)
     }
 
+    fn active_model_row(&self) -> Option<usize> {
+        let overview = self.overview.as_ref()?;
+        self.rows.iter().position(|row| match row {
+            Row::Configured(index) => {
+                overview.selected_profile.as_ref()
+                    == Some(&overview.configured[*index].model_profile)
+            }
+            Row::Saved(index) => selected_saved_card(overview, &overview.saved[*index]),
+            Row::CurrentConversation => true,
+            Row::RoleDefault | Row::Provider(_) | Row::Model { .. } => false,
+        })
+    }
+
     fn target(&self, row: &Row) -> Option<TerminalModelTarget> {
         let overview = self.overview.as_ref()?;
         match row {
@@ -312,6 +325,11 @@ impl ModelCatalogState {
                     .collect();
                 self.overview = Some(overview);
                 self.rebuild_rows();
+                if self.query.trim().is_empty()
+                    && let Some(active_model) = self.active_model_row()
+                {
+                    self.selected = active_model;
+                }
             }
             ModelCatalogUpdate::Overview(Err(error)) => self.error = Some(error),
             ModelCatalogUpdate::Provider { profile, result } => {

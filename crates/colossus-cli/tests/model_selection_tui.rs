@@ -195,24 +195,26 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         }
         let terminal = Terminal::start(command);
         terminal.wait("Enter sends");
-        open_picker(&terminal, "/model", "Choose model");
+        open_picker(&terminal, "/model", "Models · 2 configured");
         terminal.send(b"\x1b[200~deep\x1b[201~");
         // The unfiltered list already contains live-deep. Observe the pasted
         // query and its single match before resizing or applying a choice.
         terminal.wait_until("filtered model picker", |screen| {
-            screen.contains("Choose model · 1 choices")
+            screen.contains("Models · 2 configured")
                 && screen.contains("/ deep")
-                && !screen.contains("fast ·")
+                && screen.contains("› deep · live-deep")
+                && !screen.contains("fast · live-fast")
         });
         terminal.resize_frame(24, 55);
         // A clipped wide frame still contains the title. Require exactly one
         // leading column after the narrow redraw, allowing its session context.
         terminal.wait_until_visual_rows("narrow filtered model picker", |screen, rows| {
             screen.contains("/ deep")
+                && screen.contains("› deep · live-deep")
                 && rows.iter().any(|row| {
                     row.strip_prefix(' ').is_some_and(|header| {
                         !header.starts_with(char::is_whitespace)
-                            && header.contains("Choose model · 1 choices")
+                            && header.contains("Models · 2 configured")
                     })
                 })
         });
@@ -220,6 +222,10 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         terminal.wait("Enter sends");
         // Leave room for the complete reasoning footer beside the wider sidebar.
         terminal.resize(40, 180);
+        open_picker(&terminal, "/model", "Models · 2 configured");
+        terminal.wait("› deep · live-deep · selected");
+        terminal.send(b"\x1b");
+        terminal.wait("Enter sends");
         open_picker(&terminal, "/effort", "Choose reasoning effort");
         terminal.send(b"low");
         terminal.wait_until("filtered reasoning picker", |screen| {
