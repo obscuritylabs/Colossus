@@ -48,7 +48,7 @@ fn tui_model_catalog_embedded_exit_settles_a_dispatched_read() {
         respond_json(&mut stream, "200 OK", CATALOG);
     });
     let mut terminal = catalog_terminal(binary, &config, &home, false);
-    open_picker(&terminal);
+    open_picker(&terminal, "/model");
     expand_live(&terminal);
     received
         .recv_timeout(Duration::from_secs(5))
@@ -118,8 +118,8 @@ fn catalog_terminal(
     terminal
 }
 
-fn open_picker(terminal: &terminal_support::Terminal) {
-    terminal.send(b"/models\r");
+fn open_picker(terminal: &terminal_support::Terminal, command: &str) {
+    terminal.send(format!("{command}\r").as_bytes());
     terminal.wait("Models · 1 configured");
 }
 
@@ -231,7 +231,7 @@ fn tui_model_catalog_saves_and_reuses_the_full_card_after_both_hosts_restart() {
         };
         let mut worker = start_worker();
         let mut terminal = catalog_terminal(binary, &config, &home, with_worker);
-        open_picker(&terminal);
+        open_picker(&terminal, "/model");
         terminal.wait("live · terminal-model");
         terminal.wait("▸ unused");
         assert!(matches!(
@@ -246,7 +246,7 @@ fn tui_model_catalog_saves_and_reuses_the_full_card_after_both_hosts_restart() {
         terminal.wait("live · loading");
         terminal.send(b"\x1b");
         terminal.wait("Enter sends");
-        open_picker(&terminal);
+        open_picker(&terminal, "/models");
         expand_live(&terminal);
         terminal.wait("live · loading");
         release.send(()).unwrap();
@@ -267,7 +267,7 @@ fn tui_model_catalog_saves_and_reuses_the_full_card_after_both_hosts_restart() {
 
         let mut worker = start_worker();
         let mut terminal = catalog_terminal(binary, &config, &home, with_worker);
-        open_picker(&terminal);
+        open_picker(&terminal, "/model");
         terminal.wait("catalog-new · live · saved");
         terminal.send(b"\x1b[H\x1b[B\x1b[B");
         terminal.wait("› catalog-new · live · saved");

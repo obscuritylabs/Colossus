@@ -78,8 +78,7 @@ Enter a slash command in the composer. These are useful starting points:
 | `/help` | The command list for your running version |
 | `/session show` | The current session |
 | `/resume` | Searchable past sessions |
-| `/models` | Browse configured models and provider catalogs |
-| `/model` | Choose a configured model for the next turn |
+| `/model` | Browse and select configured, saved, and discovered models |
 | `/effort` | Choose the next turn's reasoning effort |
 | `/context status` | Current context budget and snapshot |
 | `/tools` | Tools available to the agent |
@@ -139,10 +138,10 @@ format.
 
 ## Write and review a turn
 
-Open `/models` to switch models in the current conversation. Configured profiles
-appear first. Move to a provider and press Enter to load its catalog. Type to
-filter by model name or ID. Provider requests run while you browse, and reopening
-a provider uses its latest successful catalog in this runtime when it is cached.
+Open `/model` to switch models in the current conversation. Configured profiles
+and saved models appear above the provider catalogs. Move to a provider and press
+Enter to load its catalog. Type to filter by model name or ID. Provider requests
+run while you browse. Reopening a provider uses its cached catalog when available.
 Press Ctrl-R on a provider or one of its models to refresh that catalog.
 
 Enter applies a configured or saved model. For a new discovery, Enter opens its
@@ -152,19 +151,18 @@ reasoning settings. Delete restores the highlighted field’s default. Ctrl-R
 restores all defaults in the editor.
 
 Choose **Save and use** to keep the overrides in the runtime’s journal and use
-them on the next turn. Saved discoveries appear in `/models` after restarting,
+them on the next turn. Saved discoveries appear in `/model` after restarting,
 before you open a provider catalog. You can choose the same saved model in
 another conversation using that runtime. The active choice applies to the
 current TUI conversation.
 
-Use `/model` and `/effort` to change the next turn without leaving the current
-conversation. Up/Down selects a choice, Enter applies it, and Esc keeps the current
-selection. You can also enter `/model PROFILE` or `/effort high` directly.
-`/model default` restores the configured role, and `/effort default` restores the
-selected model's saved reasoning setting. Changing models resets the reasoning
-override. Choices stay with this session for the current TUI process. Research
-keeps its independently configured model roles; `/reasoning` controls the display
-of safe reasoning summaries.
+Enter `/model PROFILE` to select a configured profile directly, or
+`/model default` to restore the configured role. Use `/effort` to choose a
+reasoning level, `/effort high` to set one directly, or `/effort default` to
+restore the selected model's saved reasoning setting. Changing models resets the
+reasoning override. Choices stay with this session for the current TUI process.
+Research keeps its independently configured model roles. Use `/reasoning` to
+control the display of safe reasoning summaries.
 
 Enter sends the current prompt. Shift-Enter adds a new line when your terminal
 reports that key combination. Ctrl-J also adds a new line, including in terminals
