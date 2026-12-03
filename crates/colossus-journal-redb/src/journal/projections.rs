@@ -60,6 +60,26 @@ impl ProjectionStore for RedbEventJournal {
             .transpose()
     }
 
+    fn get_many(
+        &self,
+        projection: &str,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Value>, StoreError> {
+        let read = self.database.begin_read().map_err(adapter_error)?;
+        let table = read.open_table(PROJECTION_RECORDS).map_err(adapter_error)?;
+        let mut records = std::collections::BTreeMap::new();
+        for key in keys {
+            let namespaced = projection_record_key(projection, key)?;
+            if let Some(value) = table.get(namespaced.as_str()).map_err(adapter_error)? {
+                records.insert(
+                    key.clone(),
+                    serde_json::from_slice(value.value()).map_err(adapter_error)?,
+                );
+            }
+        }
+        Ok(records)
+    }
+
     fn list(
         &self,
         projection: &str,

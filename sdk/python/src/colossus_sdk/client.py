@@ -68,6 +68,11 @@ class AgentRuns:
     async def list_runs(self, request: Any) -> Any:
         return await self._stub.ListRuns(request)
 
+    async def list_threads(self, request: Any) -> Any:
+        """List metadata for up to 100 threads owned by this application."""
+
+        return await self._stub.ListThreads(request)
+
     async def list_visible_runs(self, request: Any) -> Any:
         """Discover only runtime-authorized owned and explicitly shared runs."""
 

@@ -30,8 +30,54 @@ fn query(token: Option<String>) -> crate::ReadSessionTranscriptRequest {
     }
 }
 
+#[cfg(feature = "embedded")]
+#[test]
+fn thread_summary_timestamps_match_across_transports_at_fixed_instants() {
+    let mut core = colossus_api::ThreadSummary {
+        session_id: "session".into(),
+        latest_run_id: "run".into(),
+        title: "Fixed timestamps".into(),
+        title_revision: 0,
+        role: "primary".into(),
+        mode: colossus_api::RunMode::Execute,
+        status: colossus_api::RunStatus::Queued,
+        created_at: "2026-01-02T02:04:20.3578343+02:00".into(),
+        updated_at: "2026-01-02T00:04:21.000000000Z".into(),
+        last_sequence: 1,
+        pending_interaction_count: 0,
+        etag: "etag".into(),
+        archived: false,
+    };
+    let grpc = thread_summary_from_proto(proto::ThreadSummary {
+        session_id: core.session_id.clone(),
+        latest_run_id: core.latest_run_id.clone(),
+        title: core.title.clone(),
+        role: core.role.clone(),
+        mode: proto::RunMode::Execute as i32,
+        status: proto::RunStatus::Queued as i32,
+        created_at: Some(core.created_at.parse().unwrap()),
+        updated_at: Some(core.updated_at.parse().unwrap()),
+        last_sequence: core.last_sequence,
+        etag: core.etag.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    let embedded = crate::embedded_projection::thread_summary(core.clone()).unwrap();
+    assert_eq!(embedded, grpc);
+    assert_eq!(embedded.created_at, "2026-01-02T00:04:20.357834300Z");
+    assert_eq!(embedded.updated_at, "2026-01-02T00:04:21Z");
+
+    core.updated_at = "0000-01-01T00:00:00Z".into();
+    assert_eq!(
+        crate::embedded_projection::thread_summary(core)
+            .unwrap_err()
+            .reason,
+        ApiErrorReason::InternalInvariant
+    );
+}
+
 #[tokio::test]
-async fn live_tls_transcript_matches_direct_pages_with_read_only_authority() {
+async fn live_tls_thread_discovery_and_transcript_match_read_only_application_pages() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = RuntimeConfig::offline_template(directory.path().join("state.redb"));
     config.storage.adapter = StorageAdapter::Ephemeral;
@@ -190,6 +236,39 @@ async fn live_tls_transcript_matches_direct_pages_with_read_only_authority() {
     );
     assert!(!client.capabilities().contains("agent_runs.create"));
     assert!(!client.capabilities().contains("agent_runs.cancel"));
+    assert!(
+        client
+            .capabilities()
+            .contains(crate::THREAD_SUMMARIES_CAPABILITY)
+    );
+    let threads = client
+        .list_threads(crate::ListThreadsRequest::default())
+        .await
+        .unwrap();
+    let [thread] = threads.threads.as_slice() else {
+        panic!("expected one indexed thread");
+    };
+    assert_eq!(thread.latest_run_id, "transcript-source");
+    assert_eq!(thread.session_id, "transcript-session");
+    let detail = repository
+        .get_run(&direct_caller, &thread.latest_run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(thread.title, detail.title);
+    assert_eq!(thread.title_revision, detail.title_revision);
+    assert_eq!(thread.status, crate::RunStatus::Queued);
+    #[cfg(feature = "embedded")]
+    {
+        let embedded = crate::ContextBoundAgentRunClient::new(api.clone(), direct_caller.clone());
+        assert_eq!(
+            threads,
+            embedded
+                .list_threads(crate::ListThreadsRequest::default())
+                .await
+                .unwrap()
+        );
+    }
+    assert!(threads.page.unwrap().next_page_token.is_empty());
     let first = client.read_session_transcript(query(None)).await.unwrap();
     assert_eq!(first.messages.len(), 1);
     let direct_first = api

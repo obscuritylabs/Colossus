@@ -538,6 +538,58 @@ impl AgentRunService for AgentRunServiceAdapter {
         result
     }
 
+    async fn list_threads(
+        &self,
+        request: Request<colossus_api_proto::v1alpha1::ListThreadsRequest>,
+    ) -> Result<Response<colossus_api_proto::v1alpha1::ListThreadsResponse>, Status> {
+        use colossus_api_proto::v1alpha1::ListThreadsResponse;
+        let caller = caller_context(&request)?.clone();
+        let span = public_rpc_span(&request, &caller, "ListThreads");
+        let result = async {
+            let request = request.into_inner();
+            let (page_size, page_token) = request.page.map_or((0, None), |page| {
+                (
+                    page.page_size,
+                    (!page.page_token.is_empty()).then_some(page.page_token),
+                )
+            });
+            if let Some(token) = page_token.as_deref() {
+                validate_opaque(&caller, "page.page_token", token)?;
+            }
+            let request = colossus_api::ListThreadsRequest {
+                page_size,
+                page_token,
+                include_archived: request.include_archived,
+            };
+            request.validate().map_err(|error| {
+                api_status(error.with_correlation_id(caller.request_id().clone()))
+            })?;
+            let response = self
+                .api
+                .list_threads(&caller, request)
+                .await
+                .map_err(api_status)?;
+            if response.threads.len() > colossus_api::MAX_THREAD_PAGE_SIZE as usize {
+                return Err(projection_invariant());
+            }
+            let threads = response
+                .threads
+                .into_iter()
+                .map(proto_thread)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Response::new(ListThreadsResponse {
+                threads,
+                page: Some(PageResponse {
+                    next_page_token: response.next_page_token.unwrap_or_default(),
+                }),
+            }))
+        }
+        .instrument(span.clone())
+        .await;
+        record_rpc_result(&span, &result);
+        result
+    }
+
     async fn list_session_activity(
         &self,
         request: Request<ListSessionActivityRequest>,
@@ -1136,13 +1188,37 @@ fn validate_opaque(caller: &CallerContext, field: &'static str, value: &str) -> 
     }
 }
 
-fn proto_run(value: CoreRun) -> Result<Run, Status> {
-    let mode = match value.mode {
+fn proto_run_mode(mode: CoreRunMode) -> RunMode {
+    match mode {
         CoreRunMode::Execute => RunMode::Execute,
         CoreRunMode::Plan => RunMode::Plan,
         CoreRunMode::Research => RunMode::Research,
         CoreRunMode::Goal => RunMode::Goal,
-    };
+    }
+}
+
+fn proto_thread(
+    value: colossus_api::ThreadSummary,
+) -> Result<colossus_api_proto::v1alpha1::ThreadSummary, Status> {
+    Ok(colossus_api_proto::v1alpha1::ThreadSummary {
+        session_id: value.session_id,
+        latest_run_id: value.latest_run_id,
+        title: value.title,
+        title_revision: value.title_revision,
+        role: value.role,
+        mode: proto_run_mode(value.mode) as i32,
+        status: proto_run_status(value.status) as i32,
+        created_at: Some(parse_timestamp(&value.created_at)?),
+        updated_at: Some(parse_timestamp(&value.updated_at)?),
+        last_sequence: value.last_sequence,
+        pending_interaction_count: value.pending_interaction_count,
+        etag: value.etag,
+        archived: value.archived,
+    })
+}
+
+fn proto_run(value: CoreRun) -> Result<Run, Status> {
+    let mode = proto_run_mode(value.mode);
     let status = proto_run_status(value.status);
     let terminal = match value.status {
         CoreRunStatus::Completed => {

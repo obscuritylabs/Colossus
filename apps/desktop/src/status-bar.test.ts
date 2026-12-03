@@ -200,6 +200,24 @@ describe("background notification content", () => {
     }
   });
 
+  it("reads the released failure message when a background thread summary changes to failed", async () => {
+    const summary = run({ status: "failed" });
+    const loadRun = vi.fn().mockResolvedValue({
+      run: {
+        ...summary,
+        terminal: {
+          type: "failure",
+          failure: { message: "Connection closed." },
+        },
+      },
+    });
+    expect(
+      (await backgroundNotificationContent(summary, "Work", "", loadRun))
+        .outputPreview,
+    ).toBe("Connection closed.");
+    expect(loadRun).toHaveBeenCalledOnce();
+  });
+
   it("previews released waiting output and failure messages without loading prompts", async () => {
     const loadRun = vi.fn();
     expect(

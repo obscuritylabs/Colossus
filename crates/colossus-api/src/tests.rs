@@ -6,6 +6,7 @@ use colossus_contracts::{
 };
 use colossus_ports::{EventJournal, StoreError, VerificationReport};
 use colossus_testkit::InMemoryEventJournal;
+mod thread_catalog;
 use std::{
     collections::BTreeSet,
     sync::{

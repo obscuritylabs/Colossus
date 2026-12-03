@@ -187,6 +187,14 @@ pub trait AgentRunClient: Send + Sync {
     /// List caller-visible runs with stable pagination.
     async fn list_runs(&self, request: ListRunsRequest) -> ApiResult<ListRunsResponse>;
 
+    /// List indexed summary rows for the authenticated application's threads.
+    async fn list_threads(
+        &self,
+        _request: crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        Err(crate::thread_summaries_unavailable())
+    }
+
     /// Return caller-visible canonical session activity.
     async fn list_session_activity(
         &self,
@@ -483,6 +491,26 @@ impl AgentRunClient for ContextBoundAgentRunClient {
             )
             .await?;
         crate::embedded_projection::list_response(response)
+    }
+
+    async fn list_threads(
+        &self,
+        request: crate::ListThreadsRequest,
+    ) -> ApiResult<crate::ListThreadsResponse> {
+        let response = self
+            .api
+            .list_threads(&self.caller, request.into_core()?)
+            .await?;
+        Ok(crate::ListThreadsResponse {
+            threads: response
+                .threads
+                .into_iter()
+                .map(crate::embedded_projection::thread_summary)
+                .collect::<ApiResult<_>>()?,
+            page: Some(crate::PageResponse {
+                next_page_token: response.next_page_token.unwrap_or_default(),
+            }),
+        })
     }
 
     async fn list_session_activity(

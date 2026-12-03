@@ -108,6 +108,7 @@ pub struct Runtime {
     pub(super) recovery_reason: Option<String>,
     pub(super) projections: Arc<ProjectionWorker>,
     pub(super) session_catalog: Arc<crate::session_catalog::RuntimeSessionCatalog>,
+    pub(super) thread_catalog: crate::thread_catalog::RuntimeThreadCatalog,
     pub(super) session_activity: Arc<ProjectedSessionActivityReader>,
     pub(super) audit_exports: Arc<AuditExportService>,
     pub(super) telemetry: Arc<TelemetryService>,
@@ -428,6 +429,8 @@ impl Runtime {
             Arc::new(EventSourcedWorkRepository::new(Arc::clone(&journal)));
         let mut projection_handlers = default_handlers();
         projection_handlers.push(Arc::new(colossus_session::SessionCatalogProjection));
+        let thread_index = Arc::new(colossus_api::ThreadCatalog::new(Arc::clone(&keys))?);
+        projection_handlers.push(thread_index.clone());
         let projections = Arc::new(ProjectionWorker::new(
             Arc::clone(&journal),
             Arc::clone(&projection_store),
@@ -436,6 +439,10 @@ impl Runtime {
         let session_activity = Arc::new(ProjectedSessionActivityReader::new(Arc::clone(
             &projection_store,
         )));
+        let thread_catalog = crate::thread_catalog::RuntimeThreadCatalog::new(
+            thread_index,
+            Arc::clone(&projection_store),
+        );
         let telemetry = Arc::new(TelemetryService::new(Arc::clone(&journal)));
         let integrations: Arc<dyn IntegrationRepository> =
             Arc::new(EventSourcedIntegrationRepository::new(Arc::clone(&journal)));
@@ -1218,6 +1225,7 @@ impl Runtime {
             recovery_reason,
             projections,
             session_catalog,
+            thread_catalog,
             session_activity,
             audit_exports,
             telemetry,

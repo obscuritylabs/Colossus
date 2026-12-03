@@ -1576,6 +1576,23 @@ impl EventJournal for PostgresJournalCore {
 }
 
 impl ProjectionStore for PostgresJournalCore {
+    fn get_many(
+        &self,
+        projection: &str,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Value>, StoreError> {
+        validate_projection(projection)?;
+        for key in keys {
+            validate_record_key(key)?;
+        }
+        self.connect()?.query(
+            "SELECT record_key, value FROM projection_records WHERE runtime_namespace = current_setting('colossus.runtime_namespace') AND projection = $1 AND record_key = ANY($2::text[])",
+            &[&projection, &keys],
+        ).map_err(database_error)?.into_iter().map(|row| {
+            Ok((row.get(0), serde_json::from_slice(&row.get::<_, Vec<u8>>(1)).map_err(adapter_error)?))
+        }).collect()
+    }
+
     fn position(&self, projection: &str) -> Result<u64, StoreError> {
         validate_projection(projection)?;
         let mut client = self.connect()?;
