@@ -69,11 +69,8 @@ impl EventSourcedSessionRepository {
         if current.archived == archived {
             return Ok(current);
         }
-        if archived && self.pending_tool_turn(id)?.is_some() {
-            return Err(StoreError::Adapter(
-                "session has an unsettled tool turn; settle it before archiving".into(),
-            ));
-        }
+        // Native admission checks live work before this metadata write. Pending
+        // tool turns remain in the conversation stream for execution recovery.
         let state = SessionLifecycle {
             session_id: id.into(),
             archived,

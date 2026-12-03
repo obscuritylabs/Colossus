@@ -75,6 +75,14 @@ The web client uses its hosted runtime's configured storage. The offline develop
 credential rewrap tool accepts frozen redb sources. See the
 [storage configuration](../reference/configuration/storage.md#local-sqlite-with-platform-keys).
 
+The native session lifecycle lets the embedded TUI and the private worker archive
+idle conversations with an unsettled tool turn. The runtime restart regression
+covers active-run rejection, catalog membership and preservation of the recorded
+turn and messages through restoration on redb and SQLite. Desktop Managed Local
+inherits this behavior through its bundled TUI. Desktop thread management and
+Web Chat own their conversation archive metadata. See
+[Sessions](../use/sessions.md#archive-and-restore-a-conversation).
+
 Remote MCP Tasks first targets ordinary Execute runs through the local CLI and
 TUI with a local writer lease (redb or SQLite). Existing tool activity shows the call as pending
 and delivers its released terminal outcome. The `colossus-mcp` and runtime owners

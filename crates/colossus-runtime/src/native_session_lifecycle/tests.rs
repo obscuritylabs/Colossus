@@ -1,5 +1,6 @@
 use super::*;
 use crate::terminal_actor;
+use colossus_contracts::PendingSessionToolTurn;
 use colossus_testkit::InMemoryEventJournal;
 use colossus_work::CreateSubagentRequest;
 
@@ -397,6 +398,131 @@ async fn runtime_archived_history_is_readable_but_cannot_start_model_shell_goal_
         2
     );
     runtime.set_session_archived(&session.id, true).unwrap();
+}
+
+#[tokio::test]
+async fn idle_unsettled_session_can_be_archived_and_restored_after_restart() {
+    use crate::{Runtime, RuntimeConfig, RuntimeOpenOptions, StorageAdapter};
+
+    for (adapter, filename) in [
+        (StorageAdapter::Redb, "state.redb"),
+        (StorageAdapter::Sqlite, "state.sqlite"),
+    ] {
+        let directory = crate::test_support::private_tempdir();
+        let mut config = RuntimeConfig::offline_template(directory.path().join(filename));
+        config.storage.adapter = adapter;
+        let open = || {
+            Arc::new(
+                Runtime::open_with_options(
+                    &config,
+                    Arc::new(DenyApproval),
+                    None,
+                    RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+                )
+                .unwrap(),
+            )
+        };
+        let pending = PendingSessionToolTurn {
+            run_id: "interrupted".into(),
+            turn: 1,
+            call_ids: vec!["call".into()],
+        };
+        let original_stream = {
+            let runtime = open();
+            let sessions = runtime.session_repository();
+            sessions
+                .create_session("history", Some("Interrupted tool"), terminal_actor())
+                .unwrap();
+            sessions
+                .append_message(
+                    "history",
+                    &pending.run_id,
+                    ModelMessage {
+                        agent_message_origin: None,
+                        role: ModelMessageRole::User,
+                        content: "Keep my original prompt".into(),
+                        tool_call_id: None,
+                        tool_calls: Vec::new(),
+                    },
+                    terminal_actor(),
+                )
+                .unwrap();
+            runtime
+                .native_session_lifecycle
+                .begin_run(&context(&pending.run_id, "history"))
+                .unwrap();
+            sessions
+                .begin_tool_turn("history", pending.clone(), terminal_actor())
+                .unwrap();
+            assert!(
+                runtime
+                    .set_session_archived("history", true)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("active or waiting work")
+            );
+            runtime.native_session_lifecycle.finish_run(&pending.run_id);
+            runtime.journal().read_stream("session:history").unwrap()
+        };
+        {
+            let runtime = open();
+            assert_eq!(
+                runtime.terminal_session_catalog(false, 10).await.unwrap()[0].id,
+                "history"
+            );
+            assert!(matches!(
+                runtime
+                    .run_model_in_session("default", "", "Cannot continue yet", Some(1), "history")
+                    .await,
+                Err(crate::RuntimeError::Agent(
+                    AgentError::SessionIntegrity { .. }
+                ))
+            ));
+            runtime.set_session_archived("history", true).unwrap();
+            assert!(
+                runtime
+                    .terminal_session_catalog(false, 10)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let runtime = open();
+        assert_eq!(
+            runtime.terminal_session_catalog(true, 10).await.unwrap()[0].id,
+            "history"
+        );
+        let archived_messages = runtime.session_messages("history").unwrap();
+        assert_eq!(archived_messages.len(), 1);
+        assert_eq!(
+            archived_messages[0].message.content,
+            "Keep my original prompt"
+        );
+        runtime.set_session_archived("history", false).unwrap();
+        assert!(
+            runtime
+                .terminal_session_catalog(true, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            runtime.terminal_session_catalog(false, 10).await.unwrap()[0].id,
+            "history"
+        );
+        assert_eq!(
+            runtime
+                .session_repository()
+                .pending_tool_turn("history")
+                .unwrap(),
+            Some(pending)
+        );
+        assert_eq!(
+            runtime.journal().read_stream("session:history").unwrap(),
+            original_stream
+        );
+        runtime.journal().verify().unwrap();
+    }
 }
 
 struct IgnoreEvents;
