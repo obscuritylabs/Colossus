@@ -245,13 +245,13 @@ OPA decision may impose a stricter provider obligation.
 
 ### Automatic provider retries
 
-Colossus retries a provider request up to five times after a confirmed HTTP 500,
+Colossus retries a provider request up to ten times after a confirmed HTTP 500,
 502, 503, or 504 response received before model output for that request begins.
-The standard delays are 1, 2, 4, 8, and 16 seconds. A longer supported
-`Retry-After` takes precedence if it fits within the applicable deadline. All
-attempts share that deadline. If a qualifying status still prevents completion
-when retries end, Colossus reports `provider.temporarily_unavailable` with the
-final HTTP status as a recoverable failure.
+The standard delays start at 1, 2, 4, and 8 seconds and then stay at 16 seconds.
+A longer supported `Retry-After` takes precedence when it fits within the
+applicable deadline. All attempts share that deadline. If a qualifying status
+still prevents completion when retries end, Colossus reports
+`provider.temporarily_unavailable` with the final HTTP status as a recoverable failure.
 
 For an interrupted stream, timeout, or other transport error with an uncertain
 outcome, inspect the existing run before submitting more work.

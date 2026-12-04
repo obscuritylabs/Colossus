@@ -2026,8 +2026,7 @@ fn update_from_proto(value: proto::RunUpdate) -> ApiResult<RunUpdate> {
                 3 => colossus_api::ProviderRetryState::Recovered,
                 _ => return Err(protocol_error()),
             };
-            if retry.max_retries != 5
-                || !(1..=5).contains(&retry.attempt)
+            if !colossus_api::ProviderRetry::supports_attempt(retry.attempt, retry.max_retries)
                 || !colossus_api::ProviderRetry::supports_http_status(retry.http_status)
                 || (state == colossus_api::ProviderRetryState::Backoff) != retry.retry_at.is_some()
                 || retry.retry_at.as_ref().is_some_and(|value| {
@@ -3913,19 +3912,24 @@ mod tests {
             created_at: Some("2026-10-03T00:00:00Z".parse().expect("timestamp")),
             update: Some(run_update::Update::ProviderRetry(retry)),
         };
-        for status in [500, 502, 503, 504] {
-            let released = update_from_proto(update(proto::ProviderRetry {
-                http_status: status,
-                ..retry.clone()
-            }))
-            .expect("typed recovery");
-            assert!(
-                matches!(released.update, RunUpdateKind::ProviderRetry(progress)
-                if progress.attempt == 2
-                    && progress.http_status == status
-                    && progress.state == colossus_api::ProviderRetryState::Backoff
-                    && progress.retry_at.as_deref() == Some("2026-10-03T00:00:04Z"))
-            );
+        for (attempt, max_retries) in [(2, 5), (10, 10)] {
+            for status in [500, 502, 503, 504] {
+                let released = update_from_proto(update(proto::ProviderRetry {
+                    attempt,
+                    max_retries,
+                    http_status: status,
+                    ..retry.clone()
+                }))
+                .expect("typed recovery");
+                assert!(
+                    matches!(released.update, RunUpdateKind::ProviderRetry(progress)
+                    if progress.attempt == attempt
+                        && progress.max_retries == max_retries
+                        && progress.http_status == status
+                        && progress.state == colossus_api::ProviderRetryState::Backoff
+                        && progress.retry_at.as_deref() == Some("2026-10-03T00:00:04Z"))
+                );
+            }
         }
         for invalid in [
             proto::ProviderRetry {
@@ -3934,6 +3938,15 @@ mod tests {
             },
             proto::ProviderRetry {
                 max_retries: 6,
+                ..retry.clone()
+            },
+            proto::ProviderRetry {
+                attempt: 6,
+                ..retry.clone()
+            },
+            proto::ProviderRetry {
+                attempt: 11,
+                max_retries: 10,
                 ..retry.clone()
             },
             proto::ProviderRetry {

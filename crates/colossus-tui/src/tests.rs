@@ -4204,8 +4204,8 @@ fn provider_recovery_updates_the_activity_rail_without_transcript_noise() {
     state.control = Some(RunControl::default());
     let original_entries = state.transcript.len();
     let retry = colossus_contracts::ProviderRetry {
-        attempt: 2,
-        max_retries: 5,
+        attempt: 6,
+        max_retries: 10,
         http_status: 503,
         state: colossus_contracts::ProviderRetryState::Backoff,
         retry_at: Some(
@@ -4233,7 +4233,7 @@ fn provider_recovery_updates_the_activity_rail_without_transcript_noise() {
         .map(|cell| cell.symbol())
         .collect();
     assert!(rendered.contains("Reconnecting to provider"), "{rendered}");
-    assert!(rendered.contains("Retry 2 of 5"), "{rendered}");
+    assert!(rendered.contains("Retry 6 of 10"), "{rendered}");
     assert!(rendered.contains("next attempt in 4s"), "{rendered}");
     assert_eq!(state.transcript.len(), original_entries);
     handle_run_event(
