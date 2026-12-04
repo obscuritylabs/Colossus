@@ -1124,7 +1124,7 @@ fn released_updates_replay_in_sequence_and_reconstruct_after_restart() {
 }
 
 #[test]
-fn provider_http_500_progress_is_admitted_and_replayed() {
+fn provider_http_500_progress_is_admitted_and_replayed_for_both_retry_limits() {
     let (journal, repository, caller) = fixture();
     let request = create_request("provider-recovery", "Run");
     create_run(&repository, &caller, &request, "run-1", "session-1");
@@ -1159,15 +1159,36 @@ fn provider_http_500_progress_is_admitted_and_replayed() {
         )
         .expect_err("HTTP 501 remains outside bounded recovery");
     assert_eq!(error.violations[0].field, "update.provider_retry");
-    let update = repository
-        .append_update(&caller, "run-1", 2, RunUpdateKind::ProviderRetry { retry })
-        .expect("HTTP 500 progress");
+    let legacy_update = repository
+        .append_update(
+            &caller,
+            "run-1",
+            2,
+            RunUpdateKind::ProviderRetry {
+                retry: retry.clone(),
+            },
+        )
+        .expect("five-retry progress");
+    let current_update = repository
+        .append_update(
+            &caller,
+            "run-1",
+            3,
+            RunUpdateKind::ProviderRetry {
+                retry: ProviderRetry {
+                    attempt: 10,
+                    max_retries: 10,
+                    ..retry
+                },
+            },
+        )
+        .expect("ten-retry progress");
     let reopened = EventSourcedRunRepository::new(journal);
     assert_eq!(
         reopened
             .updates_after(&caller, "run-1", 2, 32)
             .expect("replay"),
-        [update]
+        [legacy_update, current_update]
     );
 }
 

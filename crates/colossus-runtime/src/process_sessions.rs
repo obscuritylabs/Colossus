@@ -41,6 +41,7 @@ pub(super) struct UnresolvedProcessOwner {
     pub(super) session_id: String,
     pub(super) subagent_id: Option<String>,
     pub(super) status: ProcessSessionStatus,
+    pub(super) terminal_write_failed: bool,
 }
 #[derive(Default)]
 struct Registry {
@@ -67,6 +68,7 @@ struct ManagedSession {
 struct SessionState {
     summary: ProcessSessionSummary,
     version: u64,
+    terminal_write_failed: bool,
     chunks: VecDeque<ProcessOutputChunk>,
     bytes: usize,
     stdout: LogDecoder,
@@ -128,6 +130,7 @@ impl ProcessSessions {
                         session_id: current.summary.session_id.clone(),
                         subagent_id: current.summary.subagent_id.clone(),
                         status: current.summary.status,
+                        terminal_write_failed: current.terminal_write_failed,
                     })
             })
             .collect()
@@ -630,6 +633,7 @@ impl ManagedSession {
             state: StdMutex::new(SessionState {
                 summary,
                 version: 0,
+                terminal_write_failed: false,
                 chunks: VecDeque::new(),
                 bytes: 0,
                 stdout: LogDecoder::default(),
@@ -702,7 +706,8 @@ impl ManagedSession {
                 );
             }
         }
-        if self.save(&mut current).is_err() {
+        current.terminal_write_failed = self.save(&mut current).is_err();
+        if current.terminal_write_failed {
             current.summary.status = ProcessSessionStatus::OutcomeUnknown;
             current.summary.reason = Some("Process lifecycle persistence failed".into());
         }

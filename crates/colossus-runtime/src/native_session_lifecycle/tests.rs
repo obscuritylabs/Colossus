@@ -197,19 +197,20 @@ fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_arc
         session_id: child.child_session_id.clone(),
         subagent_id: Some(child.id.clone()),
         status: ProcessSessionStatus::Running,
+        terminal_write_failed: false,
     };
     assert_eq!(child.status, SubagentStatus::Completed);
     assert!(
         lifecycle
-            .ensure_processes_idle("chat", std::slice::from_ref(&owner))
+            .ensure_processes_archivable("chat", std::slice::from_ref(&owner))
             .is_err()
     );
     assert!(
         lifecycle
-            .ensure_processes_idle("independent-chat", std::slice::from_ref(&owner))
+            .ensure_processes_archivable("independent-chat", std::slice::from_ref(&owner))
             .is_ok()
     );
-    assert!(lifecycle.ensure_processes_idle("chat", &[]).is_ok());
+    assert!(lifecycle.ensure_processes_archivable("chat", &[]).is_ok());
 
     // Imported canonical lineage can include an ancestor even though new nested
     // model delegation is disabled. Resolve its exact parent run, without scans.
@@ -236,39 +237,46 @@ fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_arc
         session_id: grandchild.child_session_id,
         subagent_id: Some(grandchild.id),
         status: ProcessSessionStatus::OutcomeUnknown,
+        terminal_write_failed: false,
     };
     assert!(
         lifecycle
-            .ensure_processes_idle("chat", std::slice::from_ref(&owner))
-            .is_err()
-    );
-    assert!(
-        lifecycle
-            .ensure_processes_idle("independent-chat", std::slice::from_ref(&owner))
+            .ensure_processes_archivable("chat", std::slice::from_ref(&owner))
             .is_ok()
     );
     assert!(
         lifecycle
-            .ensure_processes_idle(
+            .ensure_processes_archivable(
                 "chat",
                 &[UnresolvedProcessOwner {
                     session_id: "wrong-session".into(),
                     subagent_id: owner.subagent_id.clone(),
                     status: owner.status,
+                    terminal_write_failed: false,
                 }]
             )
             .is_err()
     );
     assert!(
         lifecycle
-            .ensure_processes_idle(
+            .ensure_processes_archivable(
                 "chat",
                 &[UnresolvedProcessOwner {
                     session_id: "unknown-session".into(),
                     subagent_id: Some("unknown-job".into()),
                     status: owner.status,
+                    terminal_write_failed: false,
                 }]
             )
+            .is_err()
+    );
+    let active_owner = UnresolvedProcessOwner {
+        status: ProcessSessionStatus::Running,
+        ..owner
+    };
+    assert!(
+        lifecycle
+            .ensure_processes_archivable("chat", &[active_owner])
             .is_err()
     );
 }

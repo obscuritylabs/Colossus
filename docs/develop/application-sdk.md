@@ -946,6 +946,9 @@ The existing `colossus.api.v1alpha1` field `ProviderRetry.http_status` accepts
 HTTP 500 alongside 502–504. When upgrading a runtime independently, update
 Rust SDK clients with the earlier status allowlist, including Desktop v0.12.2.
 Those clients reject an HTTP 500 retry event in live or replayed watches.
+The runtime emits a ten-retry limit for new requests. Current Rust SDK clients
+and API runtimes accept both ten-retry progress and five-retry history. Older
+Rust SDK clients and API runtimes reject progress with the ten-retry limit.
 Managed Local Desktop bundles matching runtime and decoder versions. Older API
 runtimes also reject affected run history when they read a journal containing
 these events. Before upgrading, make a

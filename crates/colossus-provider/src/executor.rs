@@ -1977,7 +1977,7 @@ async fn report_retry(
             ProviderStreamItem::Retry {
                 retry: ProviderRetry {
                     attempt,
-                    max_retries: 5,
+                    max_retries: ProviderRetry::MAX_RETRIES,
                     http_status,
                     state,
                     retry_at,

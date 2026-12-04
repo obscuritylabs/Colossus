@@ -2521,9 +2521,10 @@ fn validate_update(run: &Run, kind: &RunUpdateKind) -> ApiResult<()> {
         RunUpdateKind::Interaction { interaction } => validate_interaction(run, interaction)?,
         RunUpdateKind::Message { message } => validate_released_message(message)?,
         RunUpdateKind::ProviderRetry { retry } => {
-            if retry.max_retries != 5
-                || !(1..=5).contains(&retry.attempt)
-                || !colossus_contracts::ProviderRetry::supports_http_status(retry.http_status)
+            if !colossus_contracts::ProviderRetry::supports_attempt(
+                retry.attempt,
+                retry.max_retries,
+            ) || !colossus_contracts::ProviderRetry::supports_http_status(retry.http_status)
                 || (retry.state == colossus_contracts::ProviderRetryState::Backoff)
                     != retry.retry_at.is_some()
                 || retry.retry_at.as_ref().is_some_and(|value| {

@@ -140,6 +140,50 @@ fn native_session_lifecycle_accounts_for_background_and_unknown_process_work() {
 }
 
 #[tokio::test]
+async fn archive_blocks_when_the_shell_outcome_failed_to_persist() {
+    let directory = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(directory.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+    )
+    .unwrap();
+    runtime
+        .sessions
+        .create_session("chat-1", None, terminal_actor())
+        .unwrap();
+    let shell = add(
+        &runtime.process_sessions,
+        ProcessLifetime::Workspace,
+        ProcessSessionStatus::Running,
+    );
+    let process_stream = {
+        let mut current = state(&shell);
+        // A stale expected revision forces the terminal append to fail its CAS.
+        current.version = 0;
+        format!("process-session:{}", current.summary.id)
+    };
+    shell.complete(Err(GatewayError::OutcomeUnknown(
+        "cleanup unconfirmed".into(),
+    )));
+    assert_eq!(
+        state(&shell).summary.status,
+        ProcessSessionStatus::OutcomeUnknown
+    );
+    let canonical = runtime.journal.read_stream(&process_stream).unwrap();
+    assert_eq!(canonical.len(), 1);
+    let persisted: ProcessSessionSummary =
+        serde_json::from_value(runtime.journal.decrypt_payload(&canonical[0]).unwrap()).unwrap();
+    assert_eq!(persisted.status, ProcessSessionStatus::Running);
+    let error = runtime.set_session_archived("chat-1", true).unwrap_err();
+    assert!(error.to_string().contains("failed journal write"));
+    assert!(runtime.list_archived_sessions(10).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn session_recovery_does_not_block_a_healthy_send_with_a_live_workspace_shell() {
     let directory = crate::test_support::private_tempdir();
     let mut config = RuntimeConfig::offline_template(directory.path().join("journal"));
@@ -235,6 +279,12 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
         runtime.journal.as_ref(),
     )
     .unwrap();
+    let archive_error = runtime.set_session_archived(&source, true).unwrap_err();
+    assert!(
+        archive_error
+            .to_string()
+            .contains("active managed shell work")
+    );
     let error = runtime
         .recover_session(&source, inspect.clone())
         .unwrap_err();
@@ -260,6 +310,25 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
     let original = runtime.session_messages(&source).unwrap();
     let process_stream = format!("process-session:{process_id}");
     let recorded = runtime.journal.read_stream(&process_stream).unwrap();
+    assert!(
+        runtime
+            .set_session_archived(&source, true)
+            .unwrap()
+            .archived
+    );
+    assert_eq!(runtime.list_archived_sessions(10).unwrap()[0].id, source);
+    assert_eq!(runtime.session_messages(&source).unwrap(), original);
+    assert_eq!(
+        runtime.journal.read_stream(&process_stream).unwrap(),
+        recorded
+    );
+    assert!(
+        !runtime
+            .set_session_archived(&source, false)
+            .unwrap()
+            .archived
+    );
+
     let before_inspect = runtime.journal.head().unwrap();
     let crate::SessionRecoveryStatus::Link {
         confirmation,
@@ -303,12 +372,6 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
     assert_eq!(
         runtime.journal.read_stream(&process_stream).unwrap(),
         recorded
-    );
-    assert!(
-        runtime
-            .native_session_lifecycle
-            .set_archived(&source, true, actor)
-            .is_err()
     );
     assert_eq!(
         runtime.recover_session(&link.session_id, inspect).unwrap(),

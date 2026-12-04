@@ -116,11 +116,14 @@ fn retry_profile(base_url: String, kind: ProviderKind) -> ProviderProfile {
 #[test]
 fn retry_policy_is_bounded_and_respects_server_backoff() {
     for status in [500, 502, 503, 504] {
-        let delays = (0..5)
+        let delays = (0..10)
             .map(|attempt| super::super::retry::retry_delay(status, attempt, None).expect("retry"))
             .collect::<Vec<_>>();
-        assert_eq!(delays, [1, 2, 4, 8, 16].map(Duration::from_secs));
-        assert!(super::super::retry::retry_delay(status, 5, None).is_none());
+        assert_eq!(
+            delays,
+            [1, 2, 4, 8, 16, 16, 16, 16, 16, 16].map(Duration::from_secs)
+        );
+        assert!(super::super::retry::retry_delay(status, 10, None).is_none());
     }
     for status in [400, 401, 403, 408, 429, 501, 505] {
         assert!(super::super::retry::retry_delay(status, 0, None).is_none());
@@ -132,6 +135,10 @@ fn retry_policy_is_bounded_and_respects_server_backoff() {
     assert_eq!(
         super::super::retry::retry_delay(503, 2, Some(1_000)),
         Some(Duration::from_secs(4))
+    );
+    assert_eq!(
+        super::super::retry::retry_delay(503, 9, Some(30_000)),
+        Some(Duration::from_secs(30))
     );
 }
 
@@ -183,7 +190,8 @@ async fn streaming_generation_retries_mixed_gateway_errors_with_incrementing_bac
     for ((pair, attempt), status) in progress[..6].chunks(2).zip(1..=3).zip([500, 503, 504]) {
         assert_eq!(pair[0].attempt, attempt);
         assert_eq!(pair[1].attempt, attempt);
-        assert_eq!(pair[0].max_retries, 5);
+        assert_eq!(pair[0].max_retries, 10);
+        assert_eq!(pair[1].max_retries, 10);
         assert_eq!(pair[0].http_status, status);
         assert_eq!(pair[1].http_status, status);
         assert_eq!(
@@ -238,12 +246,19 @@ async fn non_streaming_generation_retries_both_provider_protocols() {
 #[tokio::test]
 async fn exhausted_retries_preserve_the_last_recoverable_http_status() {
     let server = sequence_server(
-        [500, 502, 503, 504, 502, 500]
+        [500, 502, 503, 504, 502, 503, 504, 502, 504, 503, 504]
             .map(|status| Reply::Status(status, Some("0")))
             .into(),
     )
     .await;
-    let profile = retry_profile(server.base_url, ProviderKind::OpenAiCompatible);
+    let profile = ProviderProfile::new(
+        "retry-provider",
+        ProviderKind::OpenAiCompatible,
+        Some(server.base_url),
+        None,
+        180_000,
+    )
+    .expect("profile");
     let executor = ProviderExecutor::new(profile.clone());
     let error = retry_gateway(&profile)
         .execute(provider_request(&profile), &executor)
@@ -254,14 +269,14 @@ async fn exhausted_retries_preserve_the_last_recoverable_http_status() {
         GatewayError::RecoverableExecution {
             code,
             message,
-            http_status: Some(500),
+            http_status: Some(504),
             retry_after_ms: Some(0),
         } if code == "provider.temporarily_unavailable"
-            && message == "provider endpoint returned HTTP 500; retry after the endpoint reports ready"
+            && message == "provider endpoint returned HTTP 504; retry after the endpoint reports ready"
     ));
     server.task.await.expect("server");
     let requests = server.requests.lock().expect("requests");
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 11);
     assert!(
         requests
             .iter()

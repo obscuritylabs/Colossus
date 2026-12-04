@@ -31,6 +31,15 @@ pub struct ProviderRetry {
 }
 
 impl ProviderRetry {
+    /// Retry allowance for new provider requests.
+    pub const MAX_RETRIES: u32 = 10;
+
+    /// Valid progress counters for current requests and replayed five-retry requests.
+    #[must_use]
+    pub const fn supports_attempt(attempt: u32, max_retries: u32) -> bool {
+        matches!(max_retries, 5 | Self::MAX_RETRIES) && attempt > 0 && attempt <= max_retries
+    }
+
     /// Confirmed upstream statuses eligible for bounded retry before model output.
     #[must_use]
     pub const fn supports_http_status(status: u32) -> bool {
