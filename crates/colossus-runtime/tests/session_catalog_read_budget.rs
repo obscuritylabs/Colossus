@@ -134,6 +134,7 @@ fn session_reads_respect_the_budget<J: EventJournal + ProjectionStore + 'static>
     // Exercise the same metadata fallback used on upgrade with a durable legacy
     // summary projection and a missing ordered catalog.
     reopened.reset(SESSION_CATALOG_PROJECTION).unwrap();
+    let summary_through = reopened.position(SESSION_SUMMARY_PROJECTION).unwrap();
     for (include_archived, limit, mut expected) in [
         (false, 2, recent.clone()),
         (false, 1, vec![latest.clone().unwrap()]),
@@ -147,10 +148,12 @@ fn session_reads_respect_the_budget<J: EventJournal + ProjectionStore + 'static>
                 .recent_from_projected_summaries(
                     journal.as_ref(),
                     SESSION_SUMMARY_PROJECTION,
+                    summary_through,
                     include_archived,
                     limit,
                     None,
                 )
+                .unwrap()
                 .unwrap()
         });
         assert_eq!(fallback, expected);

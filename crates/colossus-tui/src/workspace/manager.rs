@@ -80,6 +80,11 @@ impl Workspace {
             return;
         }
         let tab = self.active.workspace_manager.tab;
+        self.active.workspace_manager.catalog_error = match tab {
+            SessionTab::History => self.catalog_errors[0].clone(),
+            SessionTab::Archived => self.catalog_errors[1].clone(),
+            SessionTab::Open | SessionTab::Agents => None,
+        };
         let summaries = match tab {
             SessionTab::Open => self
                 .order

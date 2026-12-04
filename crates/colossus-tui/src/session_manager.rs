@@ -65,6 +65,7 @@ pub(super) struct SessionManagerState {
     pub(super) query: String,
     pub(super) searching: bool,
     pub(super) entries: Vec<ManagerEntry>,
+    pub(super) catalog_error: Option<String>,
     pub(super) selected: Option<String>,
     pub(super) preview: ManagerPreview,
     pub(super) preview_area: Option<Rect>,

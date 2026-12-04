@@ -36,25 +36,27 @@ impl LegacySummary {
 impl IndexedSessionCatalog {
     /// List from existing summary rows while the ordered catalog is being rebuilt.
     ///
-    /// The host checks the summary watermark and guards the read against projection
-    /// resets. This reads at most one page plus the requested number of summaries
-    /// into memory and consults canonical lifecycle metadata for archive membership.
+    /// The host supplies the summary watermark and guards the read against
+    /// projection resets and advances. A lifecycle beyond that watermark
+    /// returns `None` so the caller can retry at a consistent point. This
+    /// holds at most one page plus the requested number of summaries in memory.
     pub fn recent_from_projected_summaries(
         &self,
         journal: &dyn EventJournal,
         projection: &str,
+        through: u64,
         archived: bool,
         limit: usize,
         control: Option<&RunControl>,
-    ) -> Result<Vec<SessionSummary>, StoreError> {
+    ) -> Result<Option<Vec<SessionSummary>>, StoreError> {
         if limit == 0 {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let has_lifecycles = !journal
             .list_stream_ids(lifecycle::LIFECYCLE_STREAM_PREFIX, None, 1)?
             .is_empty();
         if archived && !has_lifecycles {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let check_cancelled = || {
             if control.is_some_and(RunControl::is_cancelled) {
@@ -88,10 +90,14 @@ impl IndexedSessionCatalog {
                 {
                     continue;
                 }
-                if has_lifecycles
-                    && lifecycle::read_lifecycle_tail(journal, &id)?.archived != archived
-                {
-                    continue;
+                if has_lifecycles {
+                    let tail = lifecycle::read_lifecycle_tail(journal, &id)?;
+                    if tail.global_sequence > through {
+                        return Ok(None);
+                    }
+                    if tail.state.archived != archived {
+                        continue;
+                    }
                 }
                 most_recent.insert(key, summary);
                 if most_recent.len() > limit {
@@ -115,7 +121,7 @@ impl IndexedSessionCatalog {
                 }
             }
         }
-        Ok(most_recent.into_values().collect())
+        Ok(Some(most_recent.into_values().collect()))
     }
 }
 
@@ -164,10 +170,12 @@ mod tests {
             .recent_from_projected_summaries(
                 &InMemoryEventJournal::default(),
                 projection,
+                1,
                 false,
                 2,
                 None,
             )
+            .unwrap()
             .unwrap();
         assert_eq!(summaries[0].id, format!("session-{SUMMARY_PAGE_SIZE:04}"));
         assert_eq!(

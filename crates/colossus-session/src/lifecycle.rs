@@ -4,6 +4,11 @@ use super::*;
 
 pub(super) const LIFECYCLE_STREAM_PREFIX: &str = "session-lifecycle:";
 
+pub(super) struct SessionLifecycleTail {
+    pub(super) state: SessionLifecycle,
+    pub(super) global_sequence: u64,
+}
+
 impl EventSourcedSessionRepository {
     pub(super) fn list_catalog(
         &self,
@@ -24,7 +29,10 @@ impl EventSourcedSessionRepository {
                 ))
             })?;
             if let Some(summary) = self.get_session(id)?
-                && read_lifecycle_tail(self.journal.as_ref(), id)?.archived == archived
+                && read_lifecycle_tail(self.journal.as_ref(), id)?
+                    .state
+                    .archived
+                    == archived
             {
                 sessions.push(summary);
             }
@@ -45,7 +53,7 @@ impl EventSourcedSessionRepository {
                 "session {id} has no creation event"
             )));
         }
-        read_lifecycle_tail(self.journal.as_ref(), id).map(Some)
+        read_lifecycle_tail(self.journal.as_ref(), id).map(|tail| Some(tail.state))
     }
 
     pub(super) fn write_lifecycle(
@@ -105,17 +113,23 @@ impl EventSourcedSessionRepository {
 pub(super) fn read_lifecycle_tail(
     journal: &dyn EventJournal,
     id: &str,
-) -> Result<SessionLifecycle, StoreError> {
+) -> Result<SessionLifecycleTail, StoreError> {
     let events =
         journal.read_stream_backwards(&format!("{LIFECYCLE_STREAM_PREFIX}{id}"), None, 1)?;
     let Some(event) = events.first() else {
-        return Ok(SessionLifecycle {
-            session_id: id.into(),
-            archived: false,
-            revision: 0,
+        return Ok(SessionLifecycleTail {
+            state: SessionLifecycle {
+                session_id: id.into(),
+                archived: false,
+                revision: 0,
+            },
+            global_sequence: 0,
         });
     };
-    decode_lifecycle(id, event, &journal.decrypt_payload(event)?)
+    Ok(SessionLifecycleTail {
+        state: decode_lifecycle(id, event, &journal.decrypt_payload(event)?)?,
+        global_sequence: event.global_sequence,
+    })
 }
 
 pub(super) fn decode_lifecycle(

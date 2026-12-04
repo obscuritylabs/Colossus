@@ -75,7 +75,7 @@ pub(super) struct Workspace {
     open_task: Option<tokio::task::JoinHandle<()>>,
     catalog_read: Option<tokio::task::JoinHandle<()>>,
     last_catalog: Option<Instant>,
-    catalog_failed: [bool; 2],
+    catalog_errors: [Option<String>; 2],
     catalog_generation: u64,
     preview_read: manager::PreviewRead,
     archive_task: Option<tokio::task::JoinHandle<()>>,
@@ -129,7 +129,7 @@ impl Workspace {
             open_task: None,
             catalog_read: None,
             last_catalog: None,
-            catalog_failed: [false; 2],
+            catalog_errors: [None, None],
             catalog_generation: 0,
             preview_read: manager::PreviewRead::default(),
             archive_task: None,
@@ -404,15 +404,11 @@ impl Workspace {
                         } else {
                             self.catalog = sessions;
                         }
-                        self.catalog_failed[partition] = false;
+                        self.catalog_errors[partition] = None;
                     }
                     Err(error) => {
-                        if !self.catalog_failed[partition] {
-                            self.active.append_entry(error_entry(&format!(
-                                "Session list unavailable: {error}"
-                            )));
-                        }
-                        self.catalog_failed[partition] = true;
+                        self.catalog_errors[partition] =
+                            Some(sanitize_approval_field(&error).chars().take(240).collect());
                     }
                 }
             }

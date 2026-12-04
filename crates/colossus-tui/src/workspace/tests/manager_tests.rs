@@ -497,6 +497,15 @@ async fn stale_preview_and_catalog_replies_cannot_cross_selection_or_tab_generat
     );
     assert!(workspace.archived_catalog.is_empty());
     assert!(workspace.workspace_manager.entries.is_empty());
+    workspace.receive(
+        WorkspaceEvent::Catalog {
+            generation: old_catalog,
+            archived: true,
+            result: Err("stale archive refresh".into()),
+        },
+        host(),
+    );
+    assert!(workspace.workspace_manager.catalog_error.is_none());
     workspace.receive_preview(
         "beta",
         old,
@@ -536,57 +545,67 @@ async fn selected_open_preview_tracks_background_released_stream_updates() {
 }
 
 #[tokio::test]
-async fn healthy_history_does_not_repeat_an_unavailable_archive_error() {
+async fn catalog_errors_stay_in_the_affected_tab_and_keep_cached_sessions() {
     let (mut workspace, _) = Workspace::new(
         ScreenMode::Alternate,
         TuiState::from_snapshot(source("alpha")),
     );
-    for _ in 0..3 {
+    let transcript = text(&workspace);
+    workspace.open_manager(SessionTab::History);
+    let refresh = |workspace: &mut Workspace, archived, result| {
         workspace.receive(
             WorkspaceEvent::Catalog {
                 generation: workspace.catalog_generation,
-                archived: false,
-                result: Ok(vec![summary("alpha", "Alpha")]),
+                archived,
+                result,
             },
             host(),
-        );
-        workspace.receive(
-            WorkspaceEvent::Catalog {
-                generation: workspace.catalog_generation,
-                archived: true,
-                result: Err("archive temporarily offline".into()),
-            },
-            host(),
-        );
-    }
-    assert_eq!(
-        text(&workspace)
-            .matches("archive temporarily offline")
-            .count(),
-        1
+        )
+    };
+    refresh(&mut workspace, false, Ok(vec![summary("alpha", "Alpha")]));
+    refresh(
+        &mut workspace,
+        true,
+        Err("archive temporarily offline".into()),
     );
-    workspace.receive(
-        WorkspaceEvent::Catalog {
-            generation: workspace.catalog_generation,
-            archived: true,
-            result: Ok(vec![]),
-        },
-        host(),
-    );
-    workspace.receive(
-        WorkspaceEvent::Catalog {
-            generation: workspace.catalog_generation,
-            archived: true,
-            result: Err("archive temporarily offline".into()),
-        },
-        host(),
+    assert!(workspace.workspace_manager.catalog_error.is_none());
+
+    refresh(
+        &mut workspace,
+        false,
+        Err("session catalog is still rebuilding".into()),
     );
     assert_eq!(
-        text(&workspace)
-            .matches("archive temporarily offline")
-            .count(),
-        2
+        workspace.workspace_manager.catalog_error.as_deref(),
+        Some("session catalog is still rebuilding")
     );
+    assert_eq!(workspace.workspace_manager.entries[0].summary.id, "alpha");
+    let rendered = draw(&mut workspace);
+    assert!(rendered.contains("Session refresh failed."), "{rendered}");
+    assert!(rendered.contains("Alpha"), "{rendered}");
+    let mut terminal = Terminal::new(TestBackend::new(120, 10)).expect("terminal");
+    terminal
+        .draw(|frame| crate::render::render(frame, &mut workspace, 0, ScreenMode::Alternate))
+        .expect("draw compact browser");
+    let compact = terminal.backend().to_string();
+    assert!(compact.contains("Session refresh failed."), "{compact}");
+    assert!(compact.contains("Alpha"), "{compact}");
+
+    workspace.open_manager(SessionTab::Archived);
+    assert_eq!(
+        workspace.workspace_manager.catalog_error.as_deref(),
+        Some("archive temporarily offline")
+    );
+    refresh(&mut workspace, true, Ok(vec![]));
+    assert!(workspace.workspace_manager.catalog_error.is_none());
+
+    workspace.open_manager(SessionTab::History);
+    assert!(workspace.workspace_manager.catalog_error.is_some());
+    refresh(&mut workspace, false, Ok(vec![summary("beta", "Beta")]));
+    assert!(workspace.workspace_manager.catalog_error.is_none());
+    assert_eq!(workspace.workspace_manager.entries[0].summary.id, "beta");
+    assert!(!draw(&mut workspace).contains("Session refresh failed."));
+    assert_eq!(text(&workspace), transcript);
 }
 
 #[tokio::test]

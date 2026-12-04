@@ -157,20 +157,34 @@ fn draw_list(
     area: Rect,
 ) {
     let muted = ratatui_style(palette.meta_style());
-    let headers = columns(heading);
-    for (label, column) in ["Session", "Updated", "Msgs"]
-        .into_iter()
-        .zip(headers.iter())
-    {
-        frame.render_widget(
-            Paragraph::new(label).style(muted.add_modifier(Modifier::BOLD)),
-            *column,
-        );
-    }
     let manager = &state.workspace_manager;
+    if let Some(error) = &manager.catalog_error {
+        let label = format!("Session refresh failed. {error}");
+        frame.render_widget(
+            Paragraph::new(truncate_width_with_ellipsis(
+                &label,
+                usize::from(heading.width),
+            ))
+            .style(ratatui_style(palette.warning_style())),
+            heading,
+        );
+    } else {
+        let headers = columns(heading);
+        for (label, column) in ["Session", "Updated", "Msgs"]
+            .into_iter()
+            .zip(headers.iter())
+        {
+            frame.render_widget(
+                Paragraph::new(label).style(muted.add_modifier(Modifier::BOLD)),
+                *column,
+            );
+        }
+    }
     let choices = manager.filtered();
     if choices.is_empty() {
-        frame.render_widget(Paragraph::new("No matching sessions").style(muted), area);
+        if manager.catalog_error.is_none() {
+            frame.render_widget(Paragraph::new("No matching sessions").style(muted), area);
+        }
         return;
     }
     let visible = usize::from(area.height);
