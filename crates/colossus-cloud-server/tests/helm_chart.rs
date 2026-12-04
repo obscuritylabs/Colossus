@@ -103,6 +103,20 @@ fn operator_eks_example_matches_chart_routing_and_connector_identity() {
             backend["port"]["number"],
             service["spec"]["ports"][0]["port"]
         );
+
+        let deployment = &resource(&chart, "Deployment", component)["spec"];
+        assert_eq!(deployment["replicas"], 2);
+        assert_eq!(
+            deployment["strategy"]["rollingUpdate"],
+            json!({"maxUnavailable": 0, "maxSurge": 1})
+        );
+        let spread = &deployment["template"]["spec"]["topologySpreadConstraints"][0];
+        assert_eq!(spread["minDomains"], 2);
+        assert_eq!(spread["matchLabelKeys"], json!(["pod-template-hash"]));
+        assert_eq!(
+            spread["labelSelector"]["matchLabels"],
+            deployment["selector"]["matchLabels"]
+        );
     }
 
     let connector = named(&routing, "Service", "colossus-connector");

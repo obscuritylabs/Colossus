@@ -77,6 +77,8 @@ topologySpreadConstraints:
     labelSelector:
       matchLabels:
         {{- include "cp.componentSelector" . | nindent 8 }}
+    matchLabelKeys:
+      - pod-template-hash
 {{- end }}
 {{- end -}}
 {{- define "cp.meshLabels" -}}
