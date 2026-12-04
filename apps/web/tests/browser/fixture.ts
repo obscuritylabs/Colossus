@@ -114,6 +114,7 @@ export async function browserFixture(
     administer?: boolean;
     terminal?: boolean;
     globalAdmin?: boolean;
+    emptyProjects?: boolean;
     running?: boolean;
     plan?: boolean;
     projectName?: string;
@@ -131,18 +132,22 @@ export async function browserFixture(
   const identity = {
     ...me,
     user: { ...me.user, is_admin: Boolean(options.globalAdmin) },
-    memberships: me.memberships.map((membership) => ({
-      ...membership,
-      permissions:
-        options.permissions ??
-        (options.terminal
-          ? [...membership.permissions, "terminal" as const]
-          : membership.permissions),
-    })),
-    projects: me.projects.map((project) => ({
-      ...project,
-      name: options.projectName ?? project.name,
-    })),
+    memberships: options.emptyProjects
+      ? []
+      : me.memberships.map((membership) => ({
+          ...membership,
+          permissions:
+            options.permissions ??
+            (options.terminal
+              ? [...membership.permissions, "terminal" as const]
+              : membership.permissions),
+        })),
+    projects: options.emptyProjects
+      ? []
+      : me.projects.map((project) => ({
+          ...project,
+          name: options.projectName ?? project.name,
+        })),
   };
   const host = options.hostLabel
     ? {
@@ -506,6 +511,18 @@ export async function browserFixture(
           },
           auth: { local_enabled: true, oidc_label: null },
         });
+      if (path === "/api/admin/projects" && options.globalAdmin)
+        return json({ projects: identity.projects, next_cursor: null });
+      const newProjectInventory = options.emptyProjects
+        ? /^\/api\/projects\/([^/]+)\/(nodes|tasks|hosts)$/u.exec(path)
+        : null;
+      if (
+        newProjectInventory &&
+        identity.projects.some(
+          (project) => project.id === newProjectInventory[1],
+        )
+      )
+        return json({ [newProjectInventory[2]!]: [], next_cursor: null });
       if (path === "/api/settings")
         return json({
           classification: {
@@ -519,7 +536,7 @@ export async function browserFixture(
         return json({
           generated_at: timestamp,
           counts: {
-            projects: 1,
+            projects: identity.projects.length,
             hosts: host ? 1 : 0,
             agents: 1,
             online_agents: 1,
