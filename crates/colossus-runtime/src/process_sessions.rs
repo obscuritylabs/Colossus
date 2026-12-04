@@ -37,9 +37,10 @@ pub(super) struct ProcessSessions {
     registry: StdMutex<Registry>,
 }
 
-pub(super) struct ActiveProcessOwner {
+pub(super) struct UnresolvedProcessOwner {
     pub(super) session_id: String,
     pub(super) subagent_id: Option<String>,
+    pub(super) status: ProcessSessionStatus,
 }
 #[derive(Default)]
 struct Registry {
@@ -115,7 +116,7 @@ impl ProcessSessions {
 
     /// Snapshot only owners from the bounded managed-process registry. Do not hold
     /// the process lock while the caller resolves canonical delegated ancestry.
-    pub(super) fn active_session_owners(&self) -> Vec<ActiveProcessOwner> {
+    pub(super) fn unresolved_session_owners(&self) -> Vec<UnresolvedProcessOwner> {
         self.registry()
             .sessions
             .values()
@@ -123,9 +124,10 @@ impl ProcessSessions {
                 let current = state(session);
                 (current.summary.status.is_active()
                     || current.summary.status == ProcessSessionStatus::OutcomeUnknown)
-                    .then(|| ActiveProcessOwner {
+                    .then(|| UnresolvedProcessOwner {
                         session_id: current.summary.session_id.clone(),
                         subagent_id: current.summary.subagent_id.clone(),
+                        status: current.summary.status,
                     })
             })
             .collect()

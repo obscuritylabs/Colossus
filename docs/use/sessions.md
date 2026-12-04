@@ -116,7 +116,10 @@ session.
 If a tool turn was interrupted before its results reached the transcript, open the
 saved session in the TUI and run `/session recover`. Do this once the session is
 idle. Restore an archived session before recovering it. Recovery reads the
-local journal and shows a confirmation for the available action.
+local journal and shows a confirmation for the available action. If a managed shell
+is still active, wait for it to finish or stop it first. If Colossus could not confirm
+a shell's outcome or cleanup, it offers a linked conversation and preserves the process
+record for review.
 
 1. Use the displayed `/session recover apply CONFIRMATION` command. Colossus
    settles the original turn when the saved provider exchange and every outcome
@@ -128,7 +131,8 @@ local journal and shows a confirmation for the available action.
    history. Run `/session recover open` to switch to it. The source retains its
    history, attachments, recorded tool outcomes, work records, and audit trail.
 3. In the linked conversation, you can send a new prompt with agent tools paused.
-   Inspect the source and verify any effects that may have occurred. Run
+   Inspect the source and verify effects that may have occurred, including any
+   managed shell with an unconfirmed outcome. Run
    `/session recover review-effects` in the continuation when you are ready for
    ordinary tool permissions to apply again.
 

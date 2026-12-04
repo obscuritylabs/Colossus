@@ -78,6 +78,7 @@ pub(super) fn present(result: &mut HostCommandResult, status: SessionRecoverySta
 }
 
 fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
+    let process_review = "Check the source conversation and audit records for unconfirmed effects, including managed shell work.";
     let origin = match (&evidence.run_id, evidence.turn) {
         (Some(run), Some(turn)) => format!("Run {run}, turn {turn}. "),
         (Some(run), None) => format!("Run {run}. "),
@@ -85,9 +86,7 @@ fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
         (None, None) => String::new(),
     };
     if evidence.calls.is_empty() {
-        return format!(
-            "{origin}Review the source conversation and audit records for effects that may have occurred."
-        );
+        return format!("{origin}{process_review}");
     }
     let calls = evidence
         .calls
@@ -98,5 +97,5 @@ fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    format!("{origin}Review the possible effects of {calls}.")
+    format!("{origin}Review the possible effects of {calls}. {process_review}")
 }

@@ -156,7 +156,10 @@ async fn command(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
-    use colossus_contracts::{Actor, EventClassification, ExecutionContext, NewEvent};
+    use colossus_contracts::{
+        Actor, EventClassification, ExecutionContext, NewEvent, ProcessLifetime,
+        ProcessSessionStatus, ProcessSessionSummary,
+    };
     use colossus_journal_redb::{DisabledCheckpointSigner, PlaintextKeyProvider, RedbEventJournal};
     use colossus_ports::EventJournal;
     use colossus_presentation::TerminalDocumentRenderer;
@@ -225,6 +228,60 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
                 })
                 .unwrap();
         }
+        // An older managed shell may need review in addition to the pending call.
+        let process_id = uuid::Uuid::now_v7().to_string();
+        let older_run = "older-shell-run";
+        let summary = ProcessSessionSummary {
+            id: process_id.clone(),
+            session_id: source.into(),
+            run_id: older_run.into(),
+            owner: Actor {
+                actor_type: ActorType::User,
+                id: "terminal-user".into(),
+            },
+            subagent_id: None,
+            lifetime: ProcessLifetime::Workspace,
+            status: ProcessSessionStatus::OutcomeUnknown,
+            command: "fixture command".into(),
+            cwd: ".".into(),
+            created_at_ms: 0,
+            deadline_ms: None,
+            exit_code: None,
+            reason: Some("Process cleanup could not be confirmed".into()),
+            truncated: false,
+            output_sequence: 0,
+        };
+        journal
+            .append_batch(vec![
+                NewEvent {
+                    event_version: 1,
+                    stream_id: format!("process-session:{process_id}"),
+                    expected_stream_version: 0,
+                    classification: EventClassification::Domain,
+                    event_type: "process_session.changed".into(),
+                    actor: summary.owner.clone(),
+                    context: ExecutionContext {
+                        session_id: Some(source.into()),
+                        run_id: Some(older_run.into()),
+                        ..Default::default()
+                    },
+                    payload: json!(summary),
+                },
+                NewEvent {
+                    event_version: 1,
+                    stream_id: "process-session-catalog".into(),
+                    expected_stream_version: 0,
+                    classification: EventClassification::System,
+                    event_type: "process_session.catalog".into(),
+                    actor: Actor {
+                        actor_type: ActorType::System,
+                        id: "process-sessions".into(),
+                    },
+                    context: ExecutionContext::default(),
+                    payload: json!({"ids":[process_id]}),
+                },
+            ])
+            .unwrap();
         drop(journal);
         let fixture = if worker {
             Some(WorkerFixture::open_with_config(directory.path(), &config).await)
@@ -239,6 +296,7 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
         assert!(!inspect.continue_queue);
         let text = rendered(&inspect);
         assert!(text.contains("missing-outcome"));
+        assert!(text.contains("including managed shell work"));
         let token = text
             .split_once("/session recover apply ")
             .unwrap()
@@ -267,6 +325,7 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
         assert!(text.contains("agent tools paused"));
         assert!(text.contains(source));
         assert!(text.contains("missing-outcome"));
+        assert!(text.contains("including managed shell work"));
         let reviewed = command(host.as_ref(), &linked, "session", "recover review-effects").await;
         assert!(rendered(&reviewed).contains("Effect review recorded"));
         drop(host);

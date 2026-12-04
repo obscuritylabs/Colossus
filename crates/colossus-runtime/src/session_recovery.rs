@@ -91,14 +91,19 @@ impl Runtime {
         session_id: &str,
         action: SessionRecoveryAction,
     ) -> Result<SessionRecoveryStatus, RuntimeError> {
-        self.native_session_lifecycle
-            .with_recovery_admission(session_id, || self.recover_idle_session(session_id, action))
+        self.native_session_lifecycle.with_recovery_admission(
+            session_id,
+            |unconfirmed_process_work| {
+                self.recover_idle_session(session_id, action, unconfirmed_process_work)
+            },
+        )
     }
 
     fn recover_idle_session(
         &self,
         session_id: &str,
         action: SessionRecoveryAction,
+        unconfirmed_process_work: bool,
     ) -> Result<SessionRecoveryStatus, RuntimeError> {
         if !matches!(action, SessionRecoveryAction::Inspect {}) && self.journal.is_recovery_mode() {
             return Err(StoreError::RecoveryMode.into());
@@ -126,7 +131,7 @@ impl Runtime {
             .recovery_provider
             .snapshots
             .activation_epoch(session_id)?;
-        let Some(plan) = self.assess_session_recovery(session_id)? else {
+        let Some(plan) = self.assess_session_recovery(session_id, unconfirmed_process_work)? else {
             return Ok(SessionRecoveryStatus::Healthy);
         };
         if self.recovery_source_tail(session_id)?.record_hash != tail.record_hash
@@ -140,6 +145,7 @@ impl Runtime {
         }
         let mode = match &plan {
             Recovery::Settle { .. } => "settle",
+            Recovery::Link { .. } if unconfirmed_process_work => "link-with-unconfirmed-process",
             Recovery::Link { .. } => "link",
         };
         let confirmation = hex::encode(Sha256::digest(format!(
@@ -221,7 +227,11 @@ impl Runtime {
             .ok_or_else(|| StoreError::NotFound("recovery source session".into()))
     }
 
-    fn assess_session_recovery(&self, session_id: &str) -> Result<Option<Recovery>, RuntimeError> {
+    fn assess_session_recovery(
+        &self,
+        session_id: &str,
+        unconfirmed_process_work: bool,
+    ) -> Result<Option<Recovery>, RuntimeError> {
         let pending = self.sessions.pending_tool_turn(session_id)?;
         let records = self.sessions.list_messages(session_id)?;
         let mut canonical = records
@@ -231,10 +241,17 @@ impl Runtime {
         match validate_model_transcript(&canonical) {
             Ok(()) => {
                 let Some(pending) = pending else {
+                    if unconfirmed_process_work {
+                        return Ok(Some(link_plan(
+                            &records,
+                            SessionRecoveryEvidence::default(),
+                        )));
+                    }
                     return self.link_unfinished_replay(session_id, &records);
                 };
-                if let Some(recovered) =
-                    self.verified_settlement(session_id, &pending, &mut canonical)?
+                if !unconfirmed_process_work
+                    && let Some(recovered) =
+                        self.verified_settlement(session_id, &pending, &mut canonical)?
                 {
                     return Ok(Some(recovered));
                 }
