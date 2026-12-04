@@ -13,6 +13,48 @@ pub(super) fn is_command(arguments: &str) -> bool {
     arguments.split_whitespace().next() == Some("recover")
 }
 
+pub(super) async fn prepare_send(
+    host: &dyn InteractiveHost,
+    source_id: &str,
+    status: SessionRecoveryStatus,
+    selection: model_selection::ModelSelection,
+) -> Result<SendPreparation, String> {
+    match status {
+        SessionRecoveryStatus::Healthy => Ok(SendPreparation::Ready),
+        SessionRecoveryStatus::Settled => {
+            let snapshot = recovery_snapshot(host, source_id).await?;
+            Ok(SendPreparation::Settled(snapshot.transcript))
+        }
+        SessionRecoveryStatus::Linked { link }
+            if link.source_session_id == source_id && link.session_id != source_id =>
+        {
+            let model = selection.for_linked_send()?;
+            let snapshot = recovery_snapshot(host, &link.session_id).await?;
+            Ok(SendPreparation::Linked {
+                snapshot: Box::new(snapshot),
+                model,
+            })
+        }
+        _ => Err("Recovery could not prepare this message. Run /session recover to inspect the conversation.".into()),
+    }
+}
+
+async fn recovery_snapshot(
+    host: &dyn InteractiveHost,
+    session_id: &str,
+) -> Result<InteractiveSnapshot, String> {
+    let snapshot = host
+        .bootstrap(BootstrapRequest {
+            session_id: Some(session_id.into()),
+            resume_latest: false,
+        })
+        .await?;
+    if snapshot.session_id != session_id || !snapshot.session_saved {
+        return Err("The host returned a different conversation from recovery.".into());
+    }
+    Ok(snapshot)
+}
+
 pub(super) fn parse(arguments: &str) -> Result<Command, String> {
     let parts = arguments.split_whitespace().collect::<Vec<_>>();
     let (action, open_link) = match parts.as_slice() {

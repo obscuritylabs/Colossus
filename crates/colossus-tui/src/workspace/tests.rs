@@ -2,6 +2,7 @@ use super::*;
 mod companion_tests;
 mod manager_tests;
 mod preferences_tests;
+mod recovery_tests;
 mod roster_tests;
 mod usage_tests;
 
@@ -133,7 +134,8 @@ async fn clearing_inline_view_discards_an_in_flight_history_page() {
         Workspace::new(ScreenMode::Inline, TuiState::from_snapshot(source("alpha")));
     workspace.before_sequence = Some(101);
     workspace.has_more = true;
-    workspace.loading_older = true;
+    let transcript_epoch = workspace.transcript_epoch;
+    workspace.loading_older = Some(transcript_epoch);
     let mut clear = HostCommandResult::document(PresentationDocument::new());
     clear.clear_transcript = true;
     workspace.receive(
@@ -148,13 +150,54 @@ async fn clearing_inline_view_discards_an_in_flight_history_page() {
     workspace.receive(
         WorkspaceEvent::Session {
             id: "alpha".into(),
-            event: Box::new(HostEvent::OlderPage(Err("late page".into()))),
+            event: Box::new(HostEvent::OlderPage {
+                before_sequence: 101,
+                transcript_epoch,
+                result: Err("late page".into()),
+            }),
         },
         host(),
     );
     assert_eq!(workspace.before_sequence, None);
-    assert!(!workspace.has_more && !workspace.loading_older);
+    assert!(!workspace.has_more && workspace.loading_older.is_none());
     assert!(!text(&workspace).contains("late page"));
+}
+
+#[test]
+fn a_page_requested_before_recovery_cannot_replace_the_refreshed_cursor() {
+    let mut state = TuiState::from_snapshot(crate::tests::snapshot());
+    let old_epoch = state.transcript_epoch;
+    let cursor = state.before_sequence.unwrap();
+    state.loading_older = Some(old_epoch);
+    state.replace_transcript_page(crate::tests::snapshot().transcript);
+    let new_epoch = state.transcript_epoch;
+    state.loading_older = Some(new_epoch);
+    crate::app::handle_host_event(
+        &mut state,
+        HostEvent::OlderPage {
+            before_sequence: cursor,
+            transcript_epoch: old_epoch,
+            result: Err("old page".into()),
+        },
+    );
+    assert_eq!(state.loading_older, Some(new_epoch));
+    assert_eq!(state.before_sequence, Some(cursor));
+    assert!(!text(&state).contains("old page"));
+    crate::app::handle_host_event(
+        &mut state,
+        HostEvent::OlderPage {
+            before_sequence: cursor,
+            transcript_epoch: new_epoch,
+            result: Ok(SessionMessagePage {
+                messages: Vec::new(),
+                before_sequence: None,
+                has_more: false,
+            }),
+        },
+    );
+    assert!(state.loading_older.is_none());
+    assert_eq!(state.before_sequence, None);
+    assert!(!state.has_more);
 }
 
 fn delta(id: &str, text: &str) -> HostEvent {

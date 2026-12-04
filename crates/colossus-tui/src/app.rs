@@ -218,7 +218,13 @@ pub(super) fn advance_session(
         return;
     }
     if let Some(command) = state.pending_setting_command.take() {
-        start_input(state, command.into(), false, host, event_tx);
+        start_input(
+            state,
+            command.into(),
+            SubmissionKind::Internal,
+            host,
+            event_tx,
+        );
     } else if let Some(command) = state.pending_plan_command.take() {
         handle_plan_command(state, command, host, event_tx);
     } else if let Some(request) = state.pending_plan_execution.take() {
@@ -326,12 +332,12 @@ fn schedule_visible_previews(
     }
 }
 
-fn start_sandbox_boundary_acknowledgement(
+pub(super) fn start_sandbox_boundary_acknowledgement(
     state: &mut TuiState,
     host: Arc<dyn InteractiveHost>,
     event_tx: mpsc::Sender<HostEvent>,
 ) {
-    if state.sandbox_boundary_acknowledgement_in_progress {
+    if state.operation.is_some() || state.sandbox_boundary_acknowledgement_in_progress {
         return;
     }
     let Some(mode) = state.pending_sandbox_boundary_acknowledgement.take() else {
@@ -413,7 +419,7 @@ fn continue_native_history_preload(
     event_tx: mpsc::Sender<HostEvent>,
     screen_mode: ScreenMode,
 ) {
-    if screen_mode != ScreenMode::Inline || !state.has_more || state.loading_older {
+    if screen_mode != ScreenMode::Inline || !state.has_more || state.loading_older.is_some() {
         return;
     }
     if state.older_page_failed {
@@ -672,9 +678,18 @@ pub(super) fn apply_provider_recovery_action(
     if !provider_recovery_visible(state) {
         return;
     }
-    state.provider_recovery = None;
+    let model = state
+        .provider_recovery
+        .take()
+        .and_then(|recovery| recovery.model);
     if action == ProviderRecoveryAction::Retry {
-        submit_line(state, "Continue".into(), host, event_tx);
+        submit_input(
+            state,
+            "Continue".into(),
+            SubmissionKind::ProviderRetry(model),
+            host,
+            event_tx,
+        );
     }
 }
 
@@ -1149,14 +1164,15 @@ pub(super) fn request_older_page(
     host: Arc<dyn InteractiveHost>,
     event_tx: mpsc::Sender<HostEvent>,
 ) {
-    if state.loading_older || !state.has_more {
+    if state.loading_older.is_some() || !state.has_more {
         return;
     }
     let Some(before_sequence) = state.before_sequence else {
         return;
     };
     state.older_page_failed = false;
-    state.loading_older = true;
+    let transcript_epoch = state.transcript_epoch;
+    state.loading_older = Some(transcript_epoch);
     let session_id = state.session_id.clone();
     tokio::spawn(async move {
         let result = host
@@ -1175,7 +1191,13 @@ pub(super) fn request_older_page(
                 }
                 Ok(page)
             });
-        let _ = event_tx.send(HostEvent::OlderPage(result)).await;
+        let _ = event_tx
+            .send(HostEvent::OlderPage {
+                before_sequence,
+                transcript_epoch,
+                result,
+            })
+            .await;
     });
 }
 
@@ -1243,6 +1265,22 @@ pub(super) fn submit_line(
     host: Arc<dyn InteractiveHost>,
     event_tx: mpsc::Sender<HostEvent>,
 ) {
+    submit_input(state, line, SubmissionKind::Send, host, event_tx);
+}
+
+enum SubmissionKind {
+    Send,
+    ProviderRetry(Option<RecoverySendModel>),
+    Internal,
+}
+
+fn submit_input(
+    state: &mut TuiState,
+    line: String,
+    kind: SubmissionKind,
+    host: Arc<dyn InteractiveHost>,
+    event_tx: mpsc::Sender<HostEvent>,
+) {
     let line = crate::contract::normalized_interactive_input(&line).to_owned();
     if line.is_empty() {
         return;
@@ -1295,7 +1333,7 @@ pub(super) fn submit_line(
         }
         return;
     }
-    start_line(state, line, host, event_tx);
+    start_input(state, line, kind, host, event_tx);
 }
 
 fn persist_display_input(
@@ -1330,13 +1368,13 @@ pub(super) fn start_line(
     host: Arc<dyn InteractiveHost>,
     event_tx: mpsc::Sender<HostEvent>,
 ) {
-    start_input(state, line, true, host, event_tx);
+    start_input(state, line, SubmissionKind::Send, host, event_tx);
 }
 
 fn start_input(
     state: &mut TuiState,
     line: String,
-    submitted: bool,
+    kind: SubmissionKind,
     host: Arc<dyn InteractiveHost>,
     event_tx: mpsc::Sender<HostEvent>,
 ) {
@@ -1345,7 +1383,8 @@ fn start_input(
         return;
     }
     let command = parse_interactive_command(&line);
-    let submitted_input = (submitted && starts_work(&command)).then_some(line);
+    let submitted_input =
+        (!matches!(kind, SubmissionKind::Internal) && starts_work(&command)).then_some(line);
     match command {
         InteractiveCommand::Empty => {}
         InteractiveCommand::Local(command) => handle_local_command(state, command, host, event_tx),
@@ -1380,30 +1419,65 @@ fn start_input(
                 }
             };
             request.submitted_input = submitted_input;
-            state.append_entry(user_entry_with_images(
-                &prompt,
-                &state.pending_images,
-                TranscriptKind::User,
-            ));
-            state.provider_recovery = None;
-            state.operation = Some(OperationKind::Run);
-            state.begin_run_usage(true);
-            state.started_at = Some(Instant::now());
-            state.activity = Some("waiting for model".into());
+            let is_send = matches!(kind, SubmissionKind::Send);
+            if let SubmissionKind::ProviderRetry(model) = kind {
+                request.recovery_model = model;
+            }
             let control = RunControl::interruptible();
-            state.control = Some(control.clone());
-            let task_tx = event_tx.clone();
-            tokio::spawn(async move {
-                let result = host
-                    .run_turn(request, task_tx.clone(), control)
-                    .await
-                    .map(OperationResult::Run);
-                let _ = task_tx
-                    .send(HostEvent::OperationFinished(Box::new(result)))
-                    .await;
-            });
+            if state.session_saved && is_send && request.mode == AgentRunMode::Execute {
+                state.provider_recovery = None;
+                state.operation = Some(OperationKind::PreparingSend);
+                state.control = Some(control.clone());
+                state.activity = Some("checking conversation".into());
+                tokio::spawn(async move {
+                    let result = if control.is_cancelled() {
+                        Err("Send cancelled before it started.".into())
+                    } else {
+                        host.prepare_send(&request).await
+                    };
+                    let _ = event_tx
+                        .send(HostEvent::SendPrepared {
+                            request: Box::new(request),
+                            control,
+                            result,
+                        })
+                        .await;
+                });
+            } else {
+                start_prepared_run(state, request, host, event_tx, control);
+            }
         }
     }
+}
+
+pub(super) fn start_prepared_run(
+    state: &mut TuiState,
+    request: InteractiveRunRequest,
+    host: Arc<dyn InteractiveHost>,
+    event_tx: mpsc::Sender<HostEvent>,
+    control: RunControl,
+) {
+    state.append_entry(user_entry_with_images(
+        &request.prompt,
+        &request.images,
+        TranscriptKind::User,
+    ));
+    state.provider_recovery = None;
+    state.run_recovery_model.clone_from(&request.recovery_model);
+    state.operation = Some(OperationKind::Run);
+    state.begin_run_usage(true);
+    state.started_at = Some(Instant::now());
+    state.activity = Some("waiting for model".into());
+    state.control = Some(control.clone());
+    tokio::spawn(async move {
+        let result = host
+            .run_turn(request, event_tx.clone(), control)
+            .await
+            .map(OperationResult::Run);
+        let _ = event_tx
+            .send(HostEvent::OperationFinished(Box::new(result)))
+            .await;
+    });
 }
 
 fn start_host_command(
@@ -1961,19 +2035,25 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
                 state.overlay = Some(Overlay::ThemePicker(picker));
             }
         }
-        HostEvent::SkillCompletionsChanged => {}
+        HostEvent::SkillCompletionsChanged | HostEvent::SendPrepared { .. } => {}
         HostEvent::HistoryWarning(error) => {
             state.append_entry(error_entry(&format!("History was not persisted: {error}")))
         }
-        HostEvent::OlderPage(result) => {
-            if !state.loading_older {
+        HostEvent::OlderPage {
+            before_sequence,
+            transcript_epoch,
+            result,
+        } => {
+            if state.loading_older != Some(transcript_epoch)
+                || state.before_sequence != Some(before_sequence)
+            {
                 return;
             }
             if matches!(state.overlay, Some(Overlay::ToolDetails(_))) {
                 state.overlay = None;
             }
             state.tool_click = None;
-            state.loading_older = false;
+            state.loading_older = None;
             match result {
                 Ok(page) => {
                     state.older_page_failed = false;
@@ -1989,6 +2069,7 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
         }
         HostEvent::SandboxBoundaryAcknowledgement(result) => {
             state.sandbox_boundary_acknowledgement_in_progress = false;
+            state.pending_sandbox_boundary_acknowledgement = None;
             match result {
                 Ok(Some(mode)) => state.append_entry(TranscriptEntry {
                     sequence: None,
@@ -2021,6 +2102,7 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
             let result = *result;
             let failed_run = state.operation == Some(OperationKind::Run) && result.is_err();
             finish_provider_failure(state, failed_run);
+            state.run_recovery_model = None;
             state.operation = None;
             let stop_requested = state
                 .control
@@ -2462,6 +2544,7 @@ pub(super) fn apply_command_result(state: &mut TuiState, result: HostCommandResu
         state.security_posture_entry = None;
         state.transcript_epoch = state.transcript_epoch.wrapping_add(1);
         state.native_history_pages_loaded = 0;
+        state.loading_older = None;
         state.older_page_failed = false;
         state.end();
     }
@@ -2476,8 +2559,6 @@ pub(super) fn apply_command_result(state: &mut TuiState, result: HostCommandResu
     if let Some((session_id, page, pending_sandbox_boundary_acknowledgement)) = result.session {
         state.session_saved = true;
         state.sidebar = crate::sidebar::SidebarState::default();
-        state.text_selection.clear();
-        state.selecting_text = false;
         if state.session_id != session_id {
             state.next_prompt.clear();
             state.sticky_skills.clear();
@@ -2493,18 +2574,7 @@ pub(super) fn apply_command_result(state: &mut TuiState, result: HostCommandResu
         state.provider_recovery = None;
         state.pending_sandbox_boundary_acknowledgement = pending_sandbox_boundary_acknowledgement;
         state.selected_plan = None;
-        let (transcript, transcript_sources) =
-            transcript_from_messages(page.messages, &state.preferences);
-        *state.transcript_mut() = transcript;
-        state.transcript_sources = transcript_sources;
-        state.transcript_epoch = state.transcript_epoch.wrapping_add(1);
-        state.native_history_pages_loaded = 0;
-        state.older_page_failed = false;
-        state.before_sequence = page.before_sequence;
-        state.has_more = page.has_more;
-        state.welcome_visible = false;
-        state.security_posture_entry = None;
-        state.end();
+        state.replace_transcript_page(page);
     }
     if let Some(preferences) = result.preferences {
         state.set_preferences(preferences);

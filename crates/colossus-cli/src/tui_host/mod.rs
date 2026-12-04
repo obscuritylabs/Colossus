@@ -31,8 +31,8 @@ use colossus_tui::{
     InteractiveRunRequest, InteractiveSessionBrowser, InteractiveSessionBrowserEntry,
     InteractiveSessionBrowserMessage, InteractiveSnapshot, InteractiveThemePicker,
     InteractiveThemePickerEntry, ModelCatalogApplied, ModelCatalogSelection, PlanHostCommand,
-    PlanSelectionUpdate, PromptResponse, RuntimeCommand, SkillCompletionRefresh,
-    sandbox_boundary_acknowledgement_choice, sandbox_boundary_prompt,
+    PlanSelectionUpdate, PromptResponse, RecoverySendModel, RuntimeCommand, SendPreparation,
+    SkillCompletionRefresh, sandbox_boundary_acknowledgement_choice, sandbox_boundary_prompt,
 };
 use colossus_worker::{
     InteractiveWorkerRequest, SandboxBoundaryAcknowledgement, WorkerApprovalMode, WorkerClient,
@@ -57,6 +57,17 @@ use session_drafts::{SessionDrafts, empty_transcript, empty_work};
 
 const INTERACTIVE_PROMPT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const APPROVAL_CONTENT_PREVIEW_CHARACTERS: usize = 64 * 1024;
+
+fn resolve_turn_prompt(
+    prompt: &str,
+    skill_names: &[String],
+) -> Result<(String, Vec<String>), String> {
+    let (prompt, skills) = crate::resolve_skill_mentions(prompt, skill_names);
+    if prompt.trim().is_empty() {
+        return Err("add a message after the qualified @PLUGIN/SKILL name".into());
+    }
+    Ok((prompt, skills))
+}
 
 fn interactive_model_content(prompt: String, images: Vec<ModelImageReference>) -> ModelContent {
     if images.is_empty() {

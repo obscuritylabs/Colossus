@@ -1,7 +1,7 @@
 use super::*;
 use colossus_contracts::{
     ModelRoute, ProviderModelInfo, SavedTerminalModelRef, TerminalModelCard,
-    TerminalModelCardUpdate, TerminalModelProfile, TerminalModelTarget,
+    TerminalModelCardUpdate, TerminalModelProfile, TerminalModelTarget, WorkflowAgentOptions,
 };
 
 /// TUI startup and terminal-ownership failure.
@@ -116,6 +116,8 @@ pub struct InteractiveRunRequest {
     pub session_id: String,
     /// Original submitted input, persisted only after the host admits the work.
     pub submitted_input: Option<String>,
+    /// Host-confirmed model selection for the one message redirected by recovery.
+    pub recovery_model: Option<RecoverySendModel>,
     /// Complete user prompt after local skill-mention parsing.
     pub prompt: String,
     /// Ordered verified encrypted image references queued for this submission.
@@ -128,6 +130,30 @@ pub struct InteractiveRunRequest {
     pub sticky_skills: Vec<String>,
     /// Include explicitly released provider response evidence on a failed turn.
     pub include_provider_response_diagnostics: bool,
+}
+
+/// Portable model selection from the conversation where the operator pressed Send.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RecoverySendModel {
+    /// Selected configured model and reasoning effort, or the runtime defaults.
+    pub options: WorkflowAgentOptions,
+    /// Selected durable model card, including its provider binding.
+    pub saved_model: Option<SavedTerminalModelRef>,
+}
+
+/// The trusted host's recovery decision for a submitted Execute prompt.
+pub enum SendPreparation {
+    /// Continue in the selected conversation.
+    Ready,
+    /// Continue in the selected conversation after restoring a verified tool turn.
+    Settled(SessionMessagePage),
+    /// Install the linked conversation before running the submitted prompt.
+    Linked {
+        /// The exact continuation returned by the runtime.
+        snapshot: Box<InteractiveSnapshot>,
+        /// The selection to use for the redirected message.
+        model: RecoverySendModel,
+    },
 }
 
 /// Process-local terminal behavior. This is intentionally not a persisted preference.
@@ -832,6 +858,15 @@ pub struct InteractivePrompt {
 
 /// Typed background event consumed by the sole terminal owner.
 pub enum HostEvent {
+    /// Recovery preparation completed before the submitted prompt entered a run.
+    SendPrepared {
+        /// Original prompt and its attachments, still owned by the originating tab.
+        request: Box<InteractiveRunRequest>,
+        /// Stop signal of the exact operation that requested preparation.
+        control: RunControl,
+        /// Trusted recovery decision or a failure before dispatch.
+        result: Result<SendPreparation, String>,
+    },
     /// User activity materialized the exact local conversation.
     SessionSaved {
         /// The stable draft identifier now backed by a canonical session.
@@ -912,7 +947,14 @@ pub enum HostEvent {
     /// Non-fatal history persistence failed after the requested operation began.
     HistoryWarning(String),
     /// An asynchronously requested older transcript page completed.
-    OlderPage(Result<SessionMessagePage, String>),
+    OlderPage {
+        /// Exclusive sequence bound captured when the request began.
+        before_sequence: u64,
+        /// Transcript epoch captured when the request began.
+        transcript_epoch: u64,
+        /// The bounded page or its read error.
+        result: Result<SessionMessagePage, String>,
+    },
     /// Active-session direct-execution acknowledgement reached a terminal result.
     SandboxBoundaryAcknowledgement(Result<Option<SandboxBoundaryMode>, String>),
     /// A requested encrypted image import completed.
@@ -1022,6 +1064,14 @@ pub trait InteractiveHost: Send + Sync {
 
     /// Resolve session, transcript, preferences, history, completions, and footer.
     async fn bootstrap(&self, request: BootstrapRequest) -> Result<InteractiveSnapshot, String>;
+
+    /// Reconcile a saved conversation for an explicit Execute Send before admitting the prompt.
+    async fn prepare_send(
+        &self,
+        _request: &InteractiveRunRequest,
+    ) -> Result<SendPreparation, String> {
+        Ok(SendPreparation::Ready)
+    }
 
     /// Whether to refresh skill suggestions in the background at this open boundary.
     fn refreshes_skill_completions(&self, _refresh: SkillCompletionRefresh) -> bool {

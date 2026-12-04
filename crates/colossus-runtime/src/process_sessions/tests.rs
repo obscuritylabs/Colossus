@@ -140,6 +140,35 @@ fn native_session_lifecycle_accounts_for_background_and_unknown_process_work() {
 }
 
 #[tokio::test]
+async fn session_recovery_does_not_block_a_healthy_send_with_a_live_workspace_shell() {
+    let directory = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(directory.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+    )
+    .unwrap();
+    runtime
+        .sessions
+        .create_session("chat-1", None, terminal_actor())
+        .unwrap();
+    let _shell = add(
+        &runtime.process_sessions,
+        ProcessLifetime::Workspace,
+        ProcessSessionStatus::Running,
+    );
+    assert_eq!(
+        runtime
+            .recover_session("chat-1", crate::SessionRecoveryAction::PrepareSend {})
+            .unwrap(),
+        crate::SessionRecoveryStatus::Healthy,
+    );
+}
+
+#[tokio::test]
 async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() {
     let directory = crate::test_support::private_tempdir();
     let config = RuntimeConfig::offline_template(directory.path().join("journal"));
@@ -212,6 +241,11 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
     assert!(error.to_string().contains("active"));
     assert!(
         runtime
+            .recover_session(&source, crate::SessionRecoveryAction::PrepareSend {})
+            .is_err()
+    );
+    assert!(
+        runtime
             .recover_session(&source, stale_apply.clone())
             .is_err()
     );
@@ -242,15 +276,25 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
     assert_eq!(through_sequence, 1);
     assert_eq!(evidence.run_id.as_deref(), Some(run_id));
     assert_eq!(evidence.calls[0].id, call_id);
-    let crate::SessionRecoveryStatus::Linked { link } = runtime
-        .recover_session(
-            &source,
-            crate::SessionRecoveryAction::Apply { confirmation },
-        )
-        .unwrap()
+    let prepare = crate::SessionRecoveryAction::PrepareSend {};
+    let crate::SessionRecoveryStatus::Linked { link } =
+        runtime.recover_session(&source, prepare.clone()).unwrap()
     else {
         panic!("recovery must record a link without settling the uncertain turn");
     };
+    assert_eq!(
+        runtime
+            .recover_session(
+                &source,
+                crate::SessionRecoveryAction::Apply { confirmation }
+            )
+            .unwrap(),
+        crate::SessionRecoveryStatus::Linked { link: link.clone() },
+    );
+    assert_eq!(
+        runtime.recover_session(&source, prepare.clone()).unwrap(),
+        crate::SessionRecoveryStatus::Linked { link: link.clone() },
+    );
     assert_eq!(runtime.session_messages(&source).unwrap(), original);
     assert_eq!(
         runtime.sessions.pending_tool_turn(&source).unwrap(),
@@ -268,8 +312,18 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
     );
     assert_eq!(
         runtime.recover_session(&link.session_id, inspect).unwrap(),
-        crate::SessionRecoveryStatus::ReviewRequired { link },
+        crate::SessionRecoveryStatus::ReviewRequired { link: link.clone() },
     );
+    assert_eq!(
+        runtime
+            .recover_session(
+                &link.session_id,
+                crate::SessionRecoveryAction::ReviewEffects {}
+            )
+            .unwrap(),
+        crate::SessionRecoveryStatus::Reviewed,
+    );
+    assert!(runtime.recover_session(&source, prepare).is_err());
 }
 
 #[test]

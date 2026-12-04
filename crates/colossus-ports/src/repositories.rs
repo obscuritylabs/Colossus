@@ -39,6 +39,14 @@ pub struct SessionMessagePosition {
     pub stream_version: u64,
 }
 
+/// History needed to admit a new turn into an existing conversation.
+pub enum SessionTurnHistory {
+    /// Canonical messages in their persisted order.
+    Messages(Vec<SessionMessage>),
+    /// A prior tool turn requires recovery before another prompt can be admitted.
+    PendingToolTurn(PendingSessionToolTurn),
+}
+
 /// Canonical event-sourced session and append-only message repository.
 pub trait SessionRepository: Send + Sync {
     /// Create an empty durable session with a caller-supplied stable id.
@@ -225,6 +233,16 @@ pub trait SessionRepository: Send + Sync {
 
     /// Reconstruct every append-only message in sequence order.
     fn list_messages(&self, session_id: &str) -> Result<Vec<SessionMessage>, StoreError>;
+
+    /// Read the pending tool-turn marker or the conversation messages for admission.
+    fn turn_history(&self, session_id: &str) -> Result<SessionTurnHistory, StoreError> {
+        match self.pending_tool_turn(session_id)? {
+            Some(pending) => Ok(SessionTurnHistory::PendingToolTurn(pending)),
+            None => self
+                .list_messages(session_id)
+                .map(SessionTurnHistory::Messages),
+        }
+    }
 
     /// Return a bounded chronological page ending before an optional sequence.
     fn list_messages_page(

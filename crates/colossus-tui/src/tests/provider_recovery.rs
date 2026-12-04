@@ -482,6 +482,7 @@ async fn provider_failure_retry_submits_continue_once_in_the_same_session_and_ca
     assert_eq!(requests[0].session_id, "019f-test");
     assert_eq!(requests[0].prompt, "Continue");
     assert!(requests[0].images.is_empty());
+    assert!(requests[0].recovery_model.is_none());
     assert_eq!(requests[0].mode, AgentRunMode::Execute);
     drop(requests);
     assert!(
@@ -501,4 +502,34 @@ async fn provider_failure_retry_submits_continue_once_in_the_same_session_and_ca
     assert!(state.overlay.is_none());
     assert_eq!(state.draft(), "draft for later");
     assert_eq!(host.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn provider_recovery_retry_keeps_the_model_of_a_redirected_send() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    let model = RecoverySendModel {
+        options: colossus_contracts::WorkflowAgentOptions {
+            model_profile: Some("selected-local-model".into()),
+            reasoning_effort: Some(colossus_contracts::ReasoningEffort::High),
+        },
+        saved_model: None,
+    };
+    state.run_recovery_model = Some(model.clone());
+    finish_failure(&mut state, "provider.failed", Some(503));
+    let host = Arc::new(RecoveryHost::default());
+    let (events, mut receiver) = mpsc::channel(16);
+    apply_provider_recovery_action(
+        &mut state,
+        ProviderRecoveryAction::Retry,
+        host.clone(),
+        events,
+    );
+    tokio::time::timeout(Duration::from_secs(1), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let requests = host.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].session_id, state.session_id);
+    assert_eq!(requests[0].recovery_model, Some(model));
 }

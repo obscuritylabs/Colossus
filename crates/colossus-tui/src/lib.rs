@@ -139,9 +139,9 @@ pub use contract::{
     InteractiveSessionBrowserEntry, InteractiveSessionBrowserMessage, InteractiveSnapshot,
     InteractiveThemePicker, InteractiveThemePickerEntry, LocalCommand, ModelCatalogApplied,
     ModelCatalogSelection, ModelCatalogUpdate, OperationResult, PlanCommand, PlanHostCommand,
-    PlanSelectionUpdate, PromptResponse, ResearchCommand, RuntimeCommand, ScreenMode,
-    SidebarSnapshot, SkillCompletionRefresh, TranscriptEntry, TranscriptKind, TuiError, TuiOptions,
-    parse_interactive_command,
+    PlanSelectionUpdate, PromptResponse, RecoverySendModel, ResearchCommand, RuntimeCommand,
+    ScreenMode, SendPreparation, SidebarSnapshot, SkillCompletionRefresh, TranscriptEntry,
+    TranscriptKind, TuiError, TuiOptions, parse_interactive_command,
 };
 pub use state::TuiState;
 

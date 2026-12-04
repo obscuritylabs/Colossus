@@ -352,20 +352,21 @@ impl AgentService {
         // Embedded agents without lifecycle adapters still own their provider
         // candidates once registration has succeeded. A rejected duplicate never does.
         owns_run.store(true, Ordering::Release);
-        if let Some(pending) = self.sessions.pending_tool_turn(&session_id)? {
-            return Err(AgentError::SessionIntegrity {
-                session_id: session_id.clone(),
-                message: format!(
-                    "run {} turn {} may have executed tool calls [{}] without committing their provider transcript. Open /session recover in the TUI to inspect recovery options.",
-                    pending.run_id,
-                    pending.turn,
-                    pending.call_ids.join(", ")
-                ),
-            });
-        }
-        let mut messages = self
-            .sessions
-            .list_messages(&session_id)?
+        let records = match self.sessions.turn_history(&session_id)? {
+            colossus_ports::SessionTurnHistory::Messages(records) => records,
+            colossus_ports::SessionTurnHistory::PendingToolTurn(pending) => {
+                return Err(AgentError::SessionIntegrity {
+                    session_id: session_id.clone(),
+                    message: format!(
+                        "run {} turn {} may have executed tool calls [{}] without committing their provider transcript. Open /session recover in the TUI to inspect recovery options.",
+                        pending.run_id,
+                        pending.turn,
+                        pending.call_ids.join(", ")
+                    ),
+                });
+            }
+        };
+        let mut messages = records
             .into_iter()
             .map(|record| record.message)
             .collect::<Vec<_>>();

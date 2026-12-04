@@ -1,4 +1,5 @@
 use super::*;
+use colossus_ports::SessionTurnHistory;
 
 /// Journal-backed canonical session repository.
 pub struct EventSourcedSessionRepository {
@@ -540,6 +541,26 @@ impl SessionRepository for EventSourcedSessionRepository {
             .filter(|event| event.event_type == MESSAGE_EVENT)
             .map(|event| message_from_event(self.journal.as_ref(), session_id, event))
             .collect()
+    }
+
+    fn turn_history(&self, session_id: &str) -> Result<SessionTurnHistory, StoreError> {
+        validate_session_id(session_id)?;
+        let events = self.journal.read_stream(&Self::stream(session_id))?;
+        if events
+            .first()
+            .is_none_or(|event| event.event_type != SESSION_EVENT)
+        {
+            return Err(StoreError::NotFound(format!("session {session_id}")));
+        }
+        if let Some(pending) = pending_tool_turn_from_events(self.journal.as_ref(), &events)? {
+            return Ok(SessionTurnHistory::PendingToolTurn(pending));
+        }
+        events
+            .iter()
+            .filter(|event| event.event_type == MESSAGE_EVENT)
+            .map(|event| message_from_event(self.journal.as_ref(), session_id, event))
+            .collect::<Result<_, _>>()
+            .map(SessionTurnHistory::Messages)
     }
 
     fn list_messages_page(

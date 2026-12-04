@@ -115,7 +115,7 @@ impl OwnedTerminal {
             return Ok(());
         }
         self.leave_inline_transient_screen()?;
-        let transcript_start = if state.has_more || state.loading_older {
+        let transcript_start = if state.has_more || state.loading_older.is_some() {
             self.committed_entries
         } else {
             committable_transcript_end(&state.transcript, self.committed_entries)

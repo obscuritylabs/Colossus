@@ -456,8 +456,13 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
         panic!("protected admitted candidate and released result should support settlement");
     };
     let apply = SessionRecoveryAction::Apply { confirmation };
+    let settlement = if oversized {
+        SessionRecoveryAction::PrepareSend {}
+    } else {
+        apply.clone()
+    };
     assert_eq!(
-        runtime.recover_session(&session, apply.clone()).unwrap(),
+        runtime.recover_session(&session, settlement).unwrap(),
         SessionRecoveryStatus::Settled
     );
     assert!(runtime.recover_session(&session, apply).is_err());
@@ -489,6 +494,13 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
     let visible = serde_json::to_string(&settled).unwrap();
     assert!(!visible.contains("PRIVATE_RECOVERY_THOUGHT"));
     assert!(!visible.contains("EXACT_RECOVERY_SIGNATURE"));
+    assert_eq!(
+        runtime
+            .recover_session(&session, SessionRecoveryAction::PrepareSend {})
+            .unwrap(),
+        SessionRecoveryStatus::Healthy,
+        "Send preserves the runtime's existing provider replay path"
+    );
     let mut replay = request;
     replay.messages.clone_from(&settled);
     let resumed = ExecutionContext {

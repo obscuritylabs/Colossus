@@ -147,7 +147,7 @@ fn empty_snapshot() -> InteractiveSnapshot {
     source
 }
 
-fn image_reference(index: usize) -> ModelImageReference {
+pub(super) fn image_reference(index: usize) -> ModelImageReference {
     ModelImageReference {
         artifact_id: format!("artifact-{:064x}", index + 1),
         file_name: format!("image-{index}.png"),
@@ -590,6 +590,7 @@ fn direct_execution_acknowledgement_is_process_local_tui_state() {
         HostEvent::SandboxBoundaryAcknowledgement(Ok(Some(SandboxBoundaryMode::External))),
     );
     assert!(!state.sandbox_boundary_acknowledgement_in_progress);
+    assert!(state.pending_sandbox_boundary_acknowledgement.is_none());
     assert!(matches!(
         state
             .transcript

@@ -1,4 +1,4 @@
-//! Explicit operator recovery of an incomplete conversation from durable evidence.
+//! Native terminal recovery of an incomplete conversation from durable evidence.
 
 use super::*;
 use colossus_contracts::{
@@ -15,6 +15,8 @@ const MAX_COPIED_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionRecoveryAction {
+    /// Reconcile blocked tool history before sending a new operator-submitted Execute turn.
+    PrepareSend {},
     /// Show available recovery and the exact confirmation bound to this assessment.
     Inspect {},
     /// Apply the inspected recovery to the same canonical state.
@@ -82,15 +84,21 @@ enum Recovery {
 }
 
 impl Runtime {
-    /// Inspect or recover an idle native conversation using saved data alone.
+    /// Inspect or recover a native conversation using saved data alone.
     ///
-    /// Both mutations require the local operator and preserve the canonical record.
+    /// Mutations require the local operator and an idle conversation. A new prompt
+    /// authorizes preparation without a separate confirmation; it dispatches no effects here.
     /// A linked conversation remains tool-free until the operator reviews the effects.
     pub fn recover_session(
         &self,
         session_id: &str,
         action: SessionRecoveryAction,
     ) -> Result<SessionRecoveryStatus, RuntimeError> {
+        if matches!(action, SessionRecoveryAction::PrepareSend {})
+            && !self.terminal_send_requires_recovery(session_id)?
+        {
+            return Ok(SessionRecoveryStatus::Healthy);
+        }
         self.native_session_lifecycle.with_recovery_admission(
             session_id,
             |unconfirmed_process_work| {
@@ -99,12 +107,29 @@ impl Runtime {
         )
     }
 
+    fn terminal_send_requires_recovery(&self, session_id: &str) -> Result<bool, RuntimeError> {
+        match self.sessions.turn_history(session_id)? {
+            colossus_ports::SessionTurnHistory::PendingToolTurn(_) => Ok(true),
+            colossus_ports::SessionTurnHistory::Messages(records) => {
+                let messages = records
+                    .into_iter()
+                    .map(|record| record.message)
+                    .collect::<Vec<_>>();
+                Ok(validate_model_transcript(&messages).is_err()
+                    || self
+                        .native_session_lifecycle
+                        .has_unconfirmed_process_work(session_id)?)
+            }
+        }
+    }
+
     fn recover_idle_session(
         &self,
         session_id: &str,
         action: SessionRecoveryAction,
         unconfirmed_process_work: bool,
     ) -> Result<SessionRecoveryStatus, RuntimeError> {
+        let preparing_send = matches!(action, SessionRecoveryAction::PrepareSend {});
         if !matches!(action, SessionRecoveryAction::Inspect {}) && self.journal.is_recovery_mode() {
             return Err(StoreError::RecoveryMode.into());
         }
@@ -121,6 +146,17 @@ impl Runtime {
             .sessions
             .recovery_continuation(session_id, tail.stream_version)?
         {
+            if preparing_send
+                && unconfirmed_process_work
+                && self
+                    .sessions
+                    .pending_recovery_review(&link.session_id)?
+                    .is_none()
+            {
+                return Err(StoreError::Adapter(
+                    "the linked conversation has already restored tool access; check the unconfirmed shell work before opening it with /session recover open".into(),
+                ).into());
+            }
             return Ok(SessionRecoveryStatus::Linked { link });
         }
         if let Some(link) = self.sessions.pending_recovery_review(session_id)? {
@@ -131,7 +167,9 @@ impl Runtime {
             .recovery_provider
             .snapshots
             .activation_epoch(session_id)?;
-        let Some(plan) = self.assess_session_recovery(session_id, unconfirmed_process_work)? else {
+        let Some(plan) =
+            self.assess_session_recovery(session_id, unconfirmed_process_work, preparing_send)?
+        else {
             return Ok(SessionRecoveryStatus::Healthy);
         };
         if self.recovery_source_tail(session_id)?.record_hash != tail.record_hash
@@ -154,68 +192,68 @@ impl Runtime {
         )));
         let confirmation = &confirmation[..16];
         match action {
-            SessionRecoveryAction::Inspect {} => Ok(match plan {
-                Recovery::Settle { pending, .. } => SessionRecoveryStatus::Settle {
-                    run_id: pending.run_id,
-                    turn: pending.turn,
-                    confirmation: confirmation.into(),
-                },
-                Recovery::Link {
-                    through_sequence,
-                    messages,
-                    evidence,
-                } => SessionRecoveryStatus::Link {
-                    through_sequence,
-                    copied_messages: messages.len(),
-                    evidence,
-                    confirmation: confirmation.into(),
-                },
-            }),
-            SessionRecoveryAction::Apply {
-                confirmation: supplied,
-            } if supplied == confirmation => match plan {
-                Recovery::Settle {
-                    pending,
-                    messages,
-                    settlement,
-                } => {
-                    self.sessions.complete_tool_turn_with_events(
-                        session_id,
-                        &pending,
+            SessionRecoveryAction::Inspect {} => {
+                return Ok(match plan {
+                    Recovery::Settle { pending, .. } => SessionRecoveryStatus::Settle {
+                        run_id: pending.run_id,
+                        turn: pending.turn,
+                        confirmation: confirmation.into(),
+                    },
+                    Recovery::Link {
+                        through_sequence,
                         messages,
-                        terminal_actor(),
-                        settlement,
-                    )?;
-                    Ok(SessionRecoveryStatus::Settled)
-                }
-                Recovery::Link {
-                    through_sequence,
-                    messages,
-                    evidence,
-                } => {
-                    let link = SessionRecoveryLink {
-                        source_session_id: session_id.into(),
-                        source_revision: tail.stream_version,
-                        session_id: format!(
-                            "{}{}",
-                            SessionRecoveryLink::SESSION_PREFIX,
-                            Uuid::now_v7()
-                        ),
+                        evidence,
+                    } => SessionRecoveryStatus::Link {
                         through_sequence,
                         copied_messages: messages.len(),
                         evidence,
-                    };
-                    self.sessions.create_recovery_continuation(
-                        &link,
-                        messages,
-                        terminal_actor(),
-                    )?;
-                    Ok(SessionRecoveryStatus::Linked { link })
-                }
-            },
-            SessionRecoveryAction::Apply { .. } => Err(recovery_revision_changed()),
+                        confirmation: confirmation.into(),
+                    },
+                });
+            }
+            SessionRecoveryAction::Apply {
+                confirmation: supplied,
+            } if supplied != confirmation => return Err(recovery_revision_changed()),
+            SessionRecoveryAction::Apply { .. } | SessionRecoveryAction::PrepareSend {} => {}
             SessionRecoveryAction::ReviewEffects {} => {
                 unreachable!("handled before recovery assessment")
+            }
+        }
+        match plan {
+            Recovery::Settle {
+                pending,
+                messages,
+                settlement,
+            } => {
+                self.sessions.complete_tool_turn_with_events(
+                    session_id,
+                    &pending,
+                    messages,
+                    terminal_actor(),
+                    settlement,
+                )?;
+                Ok(SessionRecoveryStatus::Settled)
+            }
+            Recovery::Link {
+                through_sequence,
+                messages,
+                evidence,
+            } => {
+                let link = SessionRecoveryLink {
+                    source_session_id: session_id.into(),
+                    source_revision: tail.stream_version,
+                    session_id: format!(
+                        "{}{}",
+                        SessionRecoveryLink::SESSION_PREFIX,
+                        Uuid::now_v7()
+                    ),
+                    through_sequence,
+                    copied_messages: messages.len(),
+                    evidence,
+                };
+                self.sessions
+                    .create_recovery_continuation(&link, messages, terminal_actor())?;
+                Ok(SessionRecoveryStatus::Linked { link })
             }
         }
     }
@@ -231,6 +269,7 @@ impl Runtime {
         &self,
         session_id: &str,
         unconfirmed_process_work: bool,
+        preparing_send: bool,
     ) -> Result<Option<Recovery>, RuntimeError> {
         let pending = self.sessions.pending_tool_turn(session_id)?;
         let records = self.sessions.list_messages(session_id)?;
@@ -246,6 +285,9 @@ impl Runtime {
                             &records,
                             SessionRecoveryEvidence::default(),
                         )));
+                    }
+                    if preparing_send {
+                        return Ok(None);
                     }
                     return self.link_unfinished_replay(session_id, &records);
                 };

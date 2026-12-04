@@ -164,6 +164,21 @@ impl NativeSessionLifecycle {
         }
     }
 
+    /// Detect unresolved shell outcomes before attempting to reserve a recovery transaction.
+    pub(super) fn has_unconfirmed_process_work(
+        &self,
+        session_id: &str,
+    ) -> Result<bool, StoreError> {
+        if let Some(processes) = &self.processes {
+            for owner in processes.unresolved_session_owners() {
+                if !owner.status.is_active() && self.process_owner_is_related(session_id, &owner)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Keep the source conversation idle throughout recovery and report prior uncertainty.
     pub(super) fn with_recovery_admission<T>(
         &self,

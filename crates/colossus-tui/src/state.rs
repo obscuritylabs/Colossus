@@ -460,6 +460,7 @@ pub(super) enum Overlay {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum OperationKind {
     Command,
+    PreparingSend,
     Run,
 }
 
@@ -532,6 +533,7 @@ pub struct TuiState {
     pub(super) activity: Option<String>,
     pub(super) provider_retry: Option<colossus_contracts::ProviderRetry>,
     pub(super) provider_recovery: Option<ProviderRecovery>,
+    pub(super) run_recovery_model: Option<RecoverySendModel>,
     pub(super) started_at: Option<Instant>,
     pub(super) scroll_from_bottom: usize,
     pub(super) new_items: usize,
@@ -540,7 +542,7 @@ pub struct TuiState {
     /// Freeze the rendered view and release captured mouse input for terminal-native selection.
     pub(super) selecting_text: bool,
     pub(super) text_selection: crate::selection::TextSelection,
-    pub(super) loading_older: bool,
+    pub(super) loading_older: Option<u64>,
     pub(super) older_page_failed: bool,
     pub(super) native_history_pages_loaded: usize,
     pub(super) transcript_epoch: u64,
@@ -654,6 +656,7 @@ impl TuiState {
             activity: None,
             provider_retry: None,
             provider_recovery: None,
+            run_recovery_model: None,
             started_at: None,
             scroll_from_bottom: 0,
             new_items: 0,
@@ -661,7 +664,7 @@ impl TuiState {
             transcript_width: 80,
             selecting_text: false,
             text_selection: crate::selection::TextSelection::default(),
-            loading_older: false,
+            loading_older: None,
             older_page_failed: false,
             native_history_pages_loaded: 0,
             transcript_epoch: 0,
@@ -784,6 +787,7 @@ impl TuiState {
         Ok(InteractiveRunRequest {
             session_id: self.session_id.clone(),
             submitted_input: None,
+            recovery_model: None,
             prompt,
             images: self.pending_images.clone(),
             mode,
@@ -921,6 +925,23 @@ impl TuiState {
     pub(super) fn transcript_mut(&mut self) -> &mut Vec<TranscriptEntry> {
         self.transcript_layout = None;
         &mut self.transcript
+    }
+
+    pub(super) fn replace_transcript_page(&mut self, page: SessionMessagePage) {
+        let (transcript, sources) = transcript_from_messages(page.messages, &self.preferences);
+        *self.transcript_mut() = transcript;
+        self.transcript_sources = sources;
+        self.text_selection.clear();
+        self.selecting_text = false;
+        self.transcript_epoch = self.transcript_epoch.wrapping_add(1);
+        self.native_history_pages_loaded = 0;
+        self.loading_older = None;
+        self.older_page_failed = false;
+        self.before_sequence = page.before_sequence;
+        self.has_more = page.has_more;
+        self.welcome_visible = false;
+        self.security_posture_entry = None;
+        self.end();
     }
 
     pub(super) fn append_entry_with_source(
