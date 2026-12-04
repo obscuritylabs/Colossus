@@ -87,12 +87,12 @@ Open Sessions, highlight a saved, idle conversation, and press `a` to archive it
 running or waiting work first, and resolve unsent drafts or queued turns before
 archiving an open session. Archiving the current session switches to another open
 conversation or opens a new draft when needed. You can also archive old empty entries
-and idle conversations whose interrupted tool turn blocks continuation.
+and idle conversations with an interrupted tool turn or a recorded unknown shell outcome.
 
 Archived sessions leave Open and History and retain their messages, pending tool
-state, plans, tasks, and other durable work. The archive state survives restarting
-Colossus. In **Archived**, select a conversation to preview it and press `u` to
-restore it to History. Press Enter to open it again.
+state, shell outcomes, plans, tasks, and other durable work. The archive state
+survives restarting Colossus. In **Archived**, select a conversation to preview
+it and press `u` to restore it to History. Press Enter to open it again.
 
 Archive and restore apply to the selected runtime's saved state. Choose the same
 workspace and configuration to find these conversations later.

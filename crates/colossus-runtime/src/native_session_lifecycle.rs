@@ -286,7 +286,10 @@ impl NativeSessionLifecycle {
             .ok_or_else(|| StoreError::NotFound(format!("session {session_id}")))?;
         if archived {
             if let Some(processes) = &self.processes {
-                self.ensure_processes_idle(session_id, &processes.unresolved_session_owners())?;
+                self.ensure_processes_archivable(
+                    session_id,
+                    &processes.unresolved_session_owners(),
+                )?;
             }
             if activities
                 .values()
@@ -321,15 +324,28 @@ impl NativeSessionLifecycle {
             .set_session_archived(session_id, archived, current.revision, actor)
     }
 
-    fn ensure_processes_idle(
+    fn ensure_processes_archivable(
         &self,
         session_id: &str,
         owners: &[UnresolvedProcessOwner],
     ) -> Result<(), StoreError> {
-        if self.process_work(session_id, owners)? != ProcessWork::Idle {
-            return Err(StoreError::Adapter(
-                "session has active or unconfirmed process work".into(),
-            ));
+        for owner in owners {
+            if !self.process_owner_is_related(session_id, owner)? {
+                continue;
+            }
+            if owner.status.is_active() {
+                return Err(StoreError::Adapter(
+                    "session has active managed shell work; wait for it to finish or stop it before archiving"
+                        .into(),
+                ));
+            }
+            // Archive may preserve a recorded unknown outcome. A failed terminal
+            // write can leave the canonical process record active.
+            if owner.terminal_write_failed {
+                return Err(StoreError::Adapter(
+                    "session has a managed shell outcome with a failed journal write".into(),
+                ));
+            }
         }
         Ok(())
     }

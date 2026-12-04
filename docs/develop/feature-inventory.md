@@ -78,11 +78,12 @@ credential rewrap tool accepts frozen redb sources. See the
 [storage configuration](../reference/configuration/storage.md#local-sqlite-with-platform-keys).
 
 The native session lifecycle lets the embedded TUI and the private worker archive
-idle conversations with an unsettled tool turn. The runtime restart regression
-covers active-run rejection, catalog membership and preservation of the recorded
-turn and messages through restoration on redb and SQLite. Desktop Managed Local
-inherits this behavior through its bundled TUI. Desktop thread management and
-Web Chat own their conversation archive metadata. See
+idle conversations with an unsettled tool turn or an unconfirmed shell outcome.
+Runtime regressions cover active-run and active-shell rejection, catalog membership,
+and preservation of messages and process evidence through archive and restore.
+The unsettled-turn regression runs on redb and SQLite. Desktop Managed Local inherits
+this behavior through its bundled TUI. Desktop thread management and Web Chat own
+their conversation archive metadata. See
 [Sessions](../use/sessions.md#archive-and-restore-a-conversation).
 
 Remote MCP Tasks first targets ordinary Execute runs through the local CLI and
