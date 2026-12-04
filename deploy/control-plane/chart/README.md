@@ -151,11 +151,16 @@ backups and initialization. Recalculate `maxReplicas * (maxConnections + 1)` plu
 before increasing either limit.
 
 Server and documentation pods use a hard zone-spread constraint (skew 1, minimum three
-domains). Three replicas distribute across three eligible zones. Set the minimum replica
-count at least to your number of zones if there are more than three. Without three
-eligible zones, some pods stay pending; consciously override `topologySpread.minDomains`
-and replica minima for a smaller cluster. Storage volume placement/reattachment is owned
-by the StorageClass. A disruption budget permits one unavailable pod per application.
+domains). The scheduler counts pods from the same Deployment revision, so each revision
+spreads across zones during a rolling upgrade. Allow each Deployment to schedule one surge
+pod in whichever eligible zone it needs. If that zone lacks capacity, the Deployment waits
+for the new pod to become available before scaling down another available old pod.
+
+Three replicas distribute across three eligible zones. Set the minimum replica count at
+least to your number of zones if there are more than three. For a smaller cluster, set
+`topologySpread.minDomains` and replica minima to match its eligible zones. The StorageClass
+controls volume placement and reattachment. A disruption budget permits one unavailable
+pod per application.
 
 Migrations run at application startup under a schema-specific advisory lock. There is
 no migration hook or job. Migration checksums fail closed; rollback of application
