@@ -1583,7 +1583,7 @@
         "crates/colossus-cloud-server/src/tls.rs": "59f203018001a74176e2c9e139541a252c82ccc6cacfa0783920529abb5a8767",
         "crates/colossus-cloud-server/src/transcript_export.rs": "c68dd87728dd05c98f8089448e4376f69213e7440fd5e3d15a95d0fbc41d63a5",
         "crates/colossus-cloud-server/src/transcript_export/tests.rs": "dd5db8c57a8b1219efd03729bac102bce15fa07137f4d0cafed1ed96b3091378",
-        "crates/colossus-cloud-server/tests/helm_chart.rs": "15b6554b0f302ade9b0ed93acd12c072f66c88544a197261a322f31da0f6080a"
+        "crates/colossus-cloud-server/tests/helm_chart.rs": "6a09c95a33c02d2952773dc30aba0b9b63abd3c940c8d6d97df24c425fd9c554"
       },
       "references": [
         "crates/colossus-cloud-server/src/auth.rs"
