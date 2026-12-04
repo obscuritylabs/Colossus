@@ -32,6 +32,12 @@ impl RunControl {
         self.allows_interrupt
     }
 
+    /// Check whether a completion belongs to this operation's stop signal.
+    #[must_use]
+    pub fn same_run(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     /// Request cancellation at the next safe application boundary.
     pub fn cancel(&self) {
         self.shared.stage.fetch_max(CANCEL, Ordering::AcqRel);

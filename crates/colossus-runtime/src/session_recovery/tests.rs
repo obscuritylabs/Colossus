@@ -86,7 +86,11 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
                 )
                 .is_err()
         );
-        let request = SessionRecoveryAction::Apply { confirmation };
+        let request = if adapter == StorageAdapter::Sqlite {
+            SessionRecoveryAction::PrepareSend {}
+        } else {
+            SessionRecoveryAction::Apply { confirmation }
+        };
         let SessionRecoveryStatus::Linked { link } =
             runtime.recover_session(&source, request.clone()).unwrap()
         else {

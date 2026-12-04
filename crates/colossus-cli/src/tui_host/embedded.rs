@@ -182,14 +182,14 @@ impl EmbeddedInteractiveHost {
     async fn with_selected_model<F, T>(
         &self,
         session_id: &str,
-        selection: ModelSelection,
+        selection: TurnModelSelection,
         future: F,
     ) -> Result<T, String>
     where
         F: std::future::Future<Output = Result<T, RuntimeError>>,
     {
         let result = match selection.terminal {
-            Some((TerminalSelection::Discovered(profile), _)) => {
+            Some(TerminalSelection::Discovered(profile)) => {
                 self.runtime
                     .with_terminal_model_selection(
                         "primary",
@@ -201,7 +201,7 @@ impl EmbeddedInteractiveHost {
                     .map_err(|error| error.to_string())?
                     .await
             }
-            Some((TerminalSelection::Saved(target), _)) => {
+            Some(TerminalSelection::Saved(target)) => {
                 self.runtime
                     .with_saved_terminal_model(
                         "primary",
@@ -592,7 +592,7 @@ impl EmbeddedInteractiveHost {
                 let outcome = self
                     .with_selected_model(
                         session_id,
-                        self.model_selections.get(session_id)?,
+                        self.model_selections.get(session_id)?.into(),
                         self.runtime.resume_goal_stream_controlled(
                             "primary",
                             session_id,
@@ -1885,6 +1885,27 @@ impl InteractiveHost for EmbeddedInteractiveHost {
             .await
     }
 
+    async fn prepare_send(
+        &self,
+        request: &InteractiveRunRequest,
+    ) -> Result<SendPreparation, String> {
+        let _operation = self.operations.enter(false).await?;
+        let session_id = &request.session_id;
+        let selection = self.model_selections.get(session_id)?;
+        let prompt = request.prompt.trim_start();
+        if prompt.is_empty() || prompt.starts_with('@') {
+            resolve_turn_prompt(prompt, &self.live_skill_ids()?)?;
+        }
+        let status = self
+            .runtime
+            .recover_session(
+                session_id,
+                colossus_runtime::SessionRecoveryAction::PrepareSend {},
+            )
+            .map_err(|error| error.to_string())?;
+        session_recovery::prepare_send(self, session_id, status, selection).await
+    }
+
     async fn run_turn(
         &self,
         mut request: InteractiveRunRequest,
@@ -1893,11 +1914,7 @@ impl InteractiveHost for EmbeddedInteractiveHost {
     ) -> Result<HostRunResult, String> {
         let _operation = self.operations.enter(false).await?;
         let skill_names = self.live_skill_ids()?;
-        let (prompt, explicit_skills) =
-            crate::resolve_skill_mentions(&request.prompt, &skill_names);
-        if prompt.trim().is_empty() {
-            return Err("add a message after the qualified @PLUGIN/SKILL name".into());
-        }
+        let (prompt, explicit_skills) = resolve_turn_prompt(&request.prompt, &skill_names)?;
         request.prompt = prompt;
         request.explicit_skills =
             colossus_contracts::merge_plugin_selections(&explicit_skills, &request.explicit_skills);
@@ -1905,11 +1922,11 @@ impl InteractiveHost for EmbeddedInteractiveHost {
         let mut observer = ChannelRunObserver {
             sender: events.clone(),
         };
-        let selection = self.model_selections.get(&request.session_id)?;
+        let selection = self.model_selections.for_turn(&mut request)?;
         self.resolve_model_choice(
             &request.session_id,
             &selection.options,
-            selection.terminal_choice(),
+            selection.terminal.as_ref(),
             true,
         )?;
         self.prepare_draft_for_work(&request.session_id, &events, &control)
@@ -1997,7 +2014,7 @@ impl InteractiveHost for EmbeddedInteractiveHost {
                 events,
                 self.with_selected_model(
                     &request.session_id,
-                    selection,
+                    selection.into(),
                     self.runtime.execute_plan_stream_controlled(
                         "primary",
                         &request.session_id,

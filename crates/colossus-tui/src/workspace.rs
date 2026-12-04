@@ -9,6 +9,7 @@ use crate::workspace_view::{WorkspaceAction, WorkspaceSessionRow, WorkspaceSessi
 use std::ops::{Deref, DerefMut};
 mod manager;
 mod preferences;
+mod recovery;
 mod skill_completions;
 
 const MAX_OPEN_SESSIONS: usize = 8;
@@ -205,11 +206,23 @@ impl Workspace {
     pub(super) fn receive(&mut self, event: WorkspaceEvent, host: Arc<dyn InteractiveHost>) {
         match event {
             WorkspaceEvent::Session { id, event } => {
-                if matches!(event.as_ref(), HostEvent::SkillCompletionsChanged) {
+                let event = match *event {
+                    HostEvent::SendPrepared {
+                        request,
+                        control,
+                        result,
+                    } => {
+                        self.receive_send_preparation(&id, *request, control, result, host);
+                        self.sync_rows();
+                        return;
+                    }
+                    event => event,
+                };
+                if matches!(&event, HostEvent::SkillCompletionsChanged) {
                     self.refresh_skill_completions(host);
                     return;
                 }
-                if matches!(event.as_ref(), HostEvent::Run(envelope) if envelope.session_id != id) {
+                if matches!(&event, HostEvent::Run(envelope) if envelope.session_id != id) {
                     return;
                 }
                 let visible = id == self.active.session_id;
@@ -220,15 +233,15 @@ impl Workspace {
                 };
                 if let Some(state) = state {
                     let activity = matches!(
-                        event.as_ref(),
+                        &event,
                         HostEvent::Run(_) | HostEvent::Prompt(_) | HostEvent::OperationFinished(_)
                     ) || matches!(
-                        event.as_ref(),
+                        &event,
                         HostEvent::ControlledPrompt { control, .. } if !control.is_cancelled()
                     );
                     // Legacy host commands may return a session selection. Keep
                     // that navigation out of the origin session's reducer.
-                    let mut event = *event;
+                    let mut event = event;
                     if let HostEvent::Prompt(request)
                     | HostEvent::ControlledPrompt { request, .. } = &mut event
                     {
@@ -269,7 +282,7 @@ impl Workspace {
                                     // An older page may still be in flight when the user clears the view.
                                     state.has_more = false;
                                     state.before_sequence = None;
-                                    state.loading_older = false;
+                                    state.loading_older = None;
                                 }
                                 let selection = result.session.take().map(|session| session.0);
                                 if selection
@@ -342,18 +355,7 @@ impl Workspace {
                                 self.switch(&id);
                             }
                         } else if self.channels.len() < MAX_OPEN_SESSIONS {
-                            let mut next = TuiState::from_snapshot(snapshot);
-                            self.epoch = self.epoch.wrapping_add(1);
-                            next.transcript_epoch = self.epoch;
-                            self.inherit_preferences(&mut next);
-                            self.inherit_skill_completions(&mut next);
-                            next.footer.approval_mode.clone_from(&self.approval_mode);
-                            next.footer.approval_mode_revision = self.approval_mode_revision;
-                            next.dictation.port = self.active.dictation.port.clone();
-                            next.preview_cache.set_picker(Picker::halfblocks());
-                            self.add_channel(id.clone());
-                            self.order.push(id.clone());
-                            self.background.insert(id.clone(), next);
+                            self.retain_snapshot(snapshot);
                             if focus {
                                 self.switch(&id);
                             }
@@ -426,6 +428,22 @@ impl Workspace {
             } => self.receive_archive(&id, archived, *result, host),
         }
         self.sync_rows();
+    }
+
+    fn retain_snapshot(&mut self, snapshot: InteractiveSnapshot) {
+        let id = snapshot.session_id.clone();
+        let mut next = TuiState::from_snapshot(snapshot);
+        self.epoch = self.epoch.wrapping_add(1);
+        next.transcript_epoch = self.epoch;
+        self.inherit_preferences(&mut next);
+        self.inherit_skill_completions(&mut next);
+        next.footer.approval_mode.clone_from(&self.approval_mode);
+        next.footer.approval_mode_revision = self.approval_mode_revision;
+        next.dictation.port = self.active.dictation.port.clone();
+        next.preview_cache.set_picker(Picker::halfblocks());
+        self.add_channel(id.clone());
+        self.order.push(id.clone());
+        self.background.insert(id, next);
     }
 
     fn observe_approval_mode(&mut self, mode: String, revision: u64) {

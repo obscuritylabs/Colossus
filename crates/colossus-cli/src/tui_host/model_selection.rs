@@ -26,6 +26,17 @@ pub(super) struct ModelSelection {
 }
 
 impl ModelSelection {
+    pub(super) fn for_linked_send(self) -> Result<RecoverySendModel, String> {
+        if self.transient_model().is_some() {
+            return Err("This model selection is specific to the original conversation. Run /session recover open and select the model there before sending.".into());
+        }
+        let saved_model = self.saved_model();
+        Ok(RecoverySendModel {
+            options: self.options,
+            saved_model,
+        })
+    }
+
     /// Omit defaults so an ordinary turn keeps the legacy authenticated wire shape.
     pub(super) fn request_options(&self) -> Option<WorkflowAgentOptions> {
         (self.options != WorkflowAgentOptions::default()).then(|| self.options.clone())
@@ -152,7 +163,34 @@ struct ModelSelectionState {
 #[derive(Default)]
 pub(super) struct ModelSelections(Mutex<ModelSelectionState>);
 
+pub(super) struct TurnModelSelection {
+    pub(super) options: WorkflowAgentOptions,
+    pub(super) terminal: Option<TerminalSelection>,
+}
+
+impl From<ModelSelection> for TurnModelSelection {
+    fn from(selection: ModelSelection) -> Self {
+        Self {
+            options: selection.options,
+            terminal: selection.terminal.map(|(choice, _)| choice),
+        }
+    }
+}
+
 impl ModelSelections {
+    pub(super) fn for_turn(
+        &self,
+        request: &mut InteractiveRunRequest,
+    ) -> Result<TurnModelSelection, String> {
+        if let Some(model) = request.recovery_model.take() {
+            return Ok(TurnModelSelection {
+                options: model.options,
+                terminal: model.saved_model.map(TerminalSelection::Saved),
+            });
+        }
+        Ok(self.get(&request.session_id)?.into())
+    }
+
     pub(super) fn get(&self, session: &str) -> Result<ModelSelection, String> {
         let state = self
             .0

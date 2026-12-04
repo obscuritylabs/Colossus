@@ -113,10 +113,25 @@ session.
 
 ### Recover an incomplete tool turn
 
-If a tool turn was interrupted before its results reached the transcript, open the
-saved session in the TUI and run `/session recover`. Do this once the session is
-idle. Restore an archived session before recovering it. Recovery reads the
-local journal and shows a confirmation for the available action.
+Open the saved session and send your next message in TUI Execute mode. If an
+interrupted tool turn has verified results, Colossus restores them and continues
+in the same conversation. When recovery needs a linked conversation, the TUI
+switches to it and sends your message there. A background send stays in the
+background. The link starts with the last validated history and retains access to
+the source records for review. The redirected message and its Retry action use
+the original model selection and the linked conversation's sandbox settings.
+If the model selection is tied to the original conversation, the message stays
+in the composer. Use
+`/session recover open` and select the model there before sending.
+
+Agent tools stay paused in the linked conversation while effects need review.
+Check the source conversation and audit records, including managed shells with
+unconfirmed outcomes. Then run `/session recover review-effects` in the linked
+conversation to restore ordinary tool permissions.
+
+Use `/session recover` to inspect recovery before sending or to recover explicitly.
+Restore an archived session first. If recovery is waiting on a managed shell, let
+it finish or stop the shell before retrying.
 
 1. Use the displayed `/session recover apply CONFIRMATION` command. Colossus
    settles the original turn when the saved provider exchange and every outcome
@@ -127,10 +142,6 @@ local journal and shows a confirmation for the available action.
    conversation with bounded user and assistant text from the last validated
    history. Run `/session recover open` to switch to it. The source retains its
    history, attachments, recorded tool outcomes, work records, and audit trail.
-3. In the linked conversation, you can send a new prompt with agent tools paused.
-   Inspect the source and verify any effects that may have occurred. Run
-   `/session recover review-effects` in the continuation when you are ready for
-   ordinary tool permissions to apply again.
 
 The inspection and recovery actions work offline. Sending the next prompt uses
 the configured provider. Restoring conversation history leaves external effects

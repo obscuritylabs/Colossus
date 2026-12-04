@@ -1,6 +1,7 @@
 //! Serialize native archive transitions with runtime-owned execution admission.
 
 use crate::prelude::*;
+use crate::process_sessions::UnresolvedProcessOwner;
 use colossus_contracts::SessionLifecycle;
 use std::sync::Mutex;
 
@@ -22,6 +23,13 @@ enum ActivityKind {
     Run,
     Operation,
     Recovery,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ProcessWork {
+    Idle,
+    Unconfirmed,
+    Active,
 }
 
 struct RecoveryAdmission<'a> {
@@ -156,11 +164,26 @@ impl NativeSessionLifecycle {
         }
     }
 
-    /// Keep the source conversation idle throughout an explicit recovery transaction.
+    /// Detect unresolved shell outcomes before attempting to reserve a recovery transaction.
+    pub(super) fn has_unconfirmed_process_work(
+        &self,
+        session_id: &str,
+    ) -> Result<bool, StoreError> {
+        if let Some(processes) = &self.processes {
+            for owner in processes.unresolved_session_owners() {
+                if !owner.status.is_active() && self.process_owner_is_related(session_id, &owner)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Keep the source conversation idle throughout recovery and report prior uncertainty.
     pub(super) fn with_recovery_admission<T>(
         &self,
         session_id: &str,
-        recover: impl FnOnce() -> Result<T, crate::RuntimeError>,
+        recover: impl FnOnce(bool) -> Result<T, crate::RuntimeError>,
     ) -> Result<T, crate::RuntimeError> {
         let mut activities = self
             .activities
@@ -175,8 +198,16 @@ impl NativeSessionLifecycle {
                 StoreError::Adapter("restore this session before recovering it".into()).into(),
             );
         }
-        if let Some(processes) = &self.processes {
-            self.ensure_processes_idle(session_id, &processes.active_session_owners())?;
+        let process_work = match &self.processes {
+            Some(processes) => {
+                self.process_work(session_id, &processes.unresolved_session_owners())?
+            }
+            None => ProcessWork::Idle,
+        };
+        if process_work == ProcessWork::Active {
+            return Err(StoreError::Adapter(
+                "session has active managed shell work; wait for it to finish or stop it before recovery".into(),
+            ).into());
         }
         if activities
             .values()
@@ -206,7 +237,7 @@ impl NativeSessionLifecycle {
         );
         drop(activities);
         let _admission = RecoveryAdmission { owner: self, id };
-        recover()
+        recover(process_work == ProcessWork::Unconfirmed)
     }
 
     /// A dropped in-flight future retains its fence: cancellation is not confirmed cleanup.
@@ -255,7 +286,7 @@ impl NativeSessionLifecycle {
             .ok_or_else(|| StoreError::NotFound(format!("session {session_id}")))?;
         if archived {
             if let Some(processes) = &self.processes {
-                self.ensure_processes_idle(session_id, &processes.active_session_owners())?;
+                self.ensure_processes_idle(session_id, &processes.unresolved_session_owners())?;
             }
             if activities
                 .values()
@@ -293,22 +324,37 @@ impl NativeSessionLifecycle {
     fn ensure_processes_idle(
         &self,
         session_id: &str,
-        owners: &[crate::process_sessions::ActiveProcessOwner],
+        owners: &[UnresolvedProcessOwner],
     ) -> Result<(), StoreError> {
-        for owner in owners {
-            if self.process_owner_is_related(session_id, owner)? {
-                return Err(StoreError::Adapter(
-                    "session has active or unconfirmed process work".into(),
-                ));
-            }
+        if self.process_work(session_id, owners)? != ProcessWork::Idle {
+            return Err(StoreError::Adapter(
+                "session has active or unconfirmed process work".into(),
+            ));
         }
         Ok(())
+    }
+
+    fn process_work(
+        &self,
+        session_id: &str,
+        owners: &[UnresolvedProcessOwner],
+    ) -> Result<ProcessWork, StoreError> {
+        let mut work = ProcessWork::Idle;
+        for owner in owners {
+            if self.process_owner_is_related(session_id, owner)? {
+                if owner.status.is_active() {
+                    return Ok(ProcessWork::Active);
+                }
+                work = ProcessWork::Unconfirmed;
+            }
+        }
+        Ok(work)
     }
 
     fn process_owner_is_related(
         &self,
         session_id: &str,
-        owner: &crate::process_sessions::ActiveProcessOwner,
+        owner: &UnresolvedProcessOwner,
     ) -> Result<bool, StoreError> {
         if owner.session_id == session_id {
             return Ok(true);

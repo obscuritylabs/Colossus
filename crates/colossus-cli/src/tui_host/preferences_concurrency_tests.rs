@@ -155,8 +155,11 @@ async fn command(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
-    use colossus_contracts::{Actor, EventClassification, ExecutionContext, NewEvent};
+async fn session_recovery_prepares_send_and_routes_commands_in_both_terminal_hosts() {
+    use colossus_contracts::{
+        Actor, EventClassification, ExecutionContext, NewEvent, ProcessLifetime,
+        ProcessSessionStatus, ProcessSessionSummary,
+    };
     use colossus_journal_redb::{DisabledCheckpointSigner, PlaintextKeyProvider, RedbEventJournal};
     use colossus_ports::EventJournal;
     use colossus_presentation::TerminalDocumentRenderer;
@@ -175,6 +178,17 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
         let directory = tempfile::tempdir().unwrap();
         let mut config = fixture_config(directory.path());
         config.storage.adapter = StorageAdapter::Redb;
+        let original_provider = config.providers.profiles["echo"].clone();
+        config
+            .providers
+            .profiles
+            .insert("original-provider".into(), original_provider);
+        let mut original_model = config.models.profiles["echo"].clone();
+        original_model.provider_profile = "original-provider".into();
+        config
+            .models
+            .profiles
+            .insert("original-model".into(), original_model);
         let journal = RedbEventJournal::open(
             &config.storage.path,
             Arc::new(PlaintextKeyProvider),
@@ -225,6 +239,60 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
                 })
                 .unwrap();
         }
+        // An older managed shell may need review in addition to the pending call.
+        let process_id = uuid::Uuid::now_v7().to_string();
+        let older_run = "older-shell-run";
+        let summary = ProcessSessionSummary {
+            id: process_id.clone(),
+            session_id: source.into(),
+            run_id: older_run.into(),
+            owner: Actor {
+                actor_type: ActorType::User,
+                id: "terminal-user".into(),
+            },
+            subagent_id: None,
+            lifetime: ProcessLifetime::Workspace,
+            status: ProcessSessionStatus::OutcomeUnknown,
+            command: "fixture command".into(),
+            cwd: ".".into(),
+            created_at_ms: 0,
+            deadline_ms: None,
+            exit_code: None,
+            reason: Some("Process cleanup could not be confirmed".into()),
+            truncated: false,
+            output_sequence: 0,
+        };
+        journal
+            .append_batch(vec![
+                NewEvent {
+                    event_version: 1,
+                    stream_id: format!("process-session:{process_id}"),
+                    expected_stream_version: 0,
+                    classification: EventClassification::Domain,
+                    event_type: "process_session.changed".into(),
+                    actor: summary.owner.clone(),
+                    context: ExecutionContext {
+                        session_id: Some(source.into()),
+                        run_id: Some(older_run.into()),
+                        ..Default::default()
+                    },
+                    payload: json!(summary),
+                },
+                NewEvent {
+                    event_version: 1,
+                    stream_id: "process-session-catalog".into(),
+                    expected_stream_version: 0,
+                    classification: EventClassification::System,
+                    event_type: "process_session.catalog".into(),
+                    actor: Actor {
+                        actor_type: ActorType::System,
+                        id: "process-sessions".into(),
+                    },
+                    context: ExecutionContext::default(),
+                    payload: json!({"ids":[process_id]}),
+                },
+            ])
+            .unwrap();
         drop(journal);
         let fixture = if worker {
             Some(WorkerFixture::open_with_config(directory.path(), &config).await)
@@ -239,6 +307,7 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
         assert!(!inspect.continue_queue);
         let text = rendered(&inspect);
         assert!(text.contains("missing-outcome"));
+        assert!(text.contains("including managed shell work"));
         let token = text
             .split_once("/session recover apply ")
             .unwrap()
@@ -246,6 +315,44 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
             .split_whitespace()
             .next()
             .unwrap();
+        let (events, _run_events) = mpsc::channel(128);
+        host.select_catalog_model(
+            source,
+            ModelCatalogSelection::Configured("original-model".into()),
+            events.clone(),
+            RunControl::default(),
+        )
+        .await
+        .unwrap();
+        let message = "Continue after recovery";
+        let mut request = InteractiveRunRequest {
+            session_id: source.into(),
+            submitted_input: Some(message.into()),
+            recovery_model: None,
+            prompt: message.into(),
+            images: Vec::new(),
+            mode: AgentRunMode::Execute,
+            explicit_skills: Vec::new(),
+            sticky_skills: Vec::new(),
+            include_provider_response_diagnostics: false,
+        };
+        let mut empty_request = request.clone();
+        empty_request.prompt = " ".into();
+        assert!(host.prepare_send(&empty_request).await.is_err());
+        assert!(
+            rendered(&command(host.as_ref(), source, "session", "recover").await)
+                .contains("recover apply")
+        );
+        let SendPreparation::Linked {
+            snapshot: prepared,
+            model,
+        } = host.prepare_send(&request).await.unwrap()
+        else {
+            panic!("Send should automatically prepare a linked continuation");
+        };
+        assert_ne!(prepared.session_id, source);
+        assert_eq!(prepared.transcript.messages.len(), 1);
+        assert!(prepared.footer.route.ends_with(" via echo"));
         let applied = command(
             host.as_ref(),
             source,
@@ -257,7 +364,7 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
         assert!(!applied.continue_queue);
         let opened = command(host.as_ref(), source, "session", "recover open").await;
         let (linked, page, _) = opened.session.unwrap();
-        assert_ne!(linked, source);
+        assert_eq!(linked, prepared.session_id);
         assert_eq!(
             page.messages[0].message.content.plain_text(),
             "Question before interruption"
@@ -267,6 +374,33 @@ async fn session_recovery_routes_explicit_commands_in_both_terminal_hosts() {
         assert!(text.contains("agent tools paused"));
         assert!(text.contains(source));
         assert!(text.contains("missing-outcome"));
+        assert!(text.contains("including managed shell work"));
+        request.session_id.clone_from(&linked);
+        request.recovery_model = Some(model);
+        let result = tokio::time::timeout(
+            Duration::from_secs(20),
+            host.run_turn(request, events, RunControl::default()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let AgentRunOutcome::Completed { result } = result.outcome else {
+            panic!("the first prompt in the continuation should finish");
+        };
+        assert_eq!(result.session_id.as_deref(), Some(linked.as_str()));
+        assert_eq!(result.output, message);
+        assert_eq!(result.model_profile, "original-model");
+        assert_eq!(result.provider_profile, "original-provider");
+        for (session, message_count) in [(source, 1), (&linked, 3)] {
+            let snapshot = host
+                .bootstrap(BootstrapRequest {
+                    session_id: Some(session.into()),
+                    resume_latest: false,
+                })
+                .await
+                .unwrap();
+            assert_eq!(snapshot.transcript.messages.len(), message_count);
+        }
         let reviewed = command(host.as_ref(), &linked, "session", "recover review-effects").await;
         assert!(rendered(&reviewed).contains("Effect review recorded"));
         drop(host);
@@ -356,6 +490,7 @@ async fn fixture_turn(
     let (events, mut receiver) = mpsc::channel(8);
     let request = InteractiveRunRequest {
         submitted_input: None,
+        recovery_model: None,
         session_id: session_id.into(),
         prompt: prompt.into(),
         images: Vec::new(),
@@ -729,6 +864,7 @@ async fn assert_full_access_draft_presentation_and_retry(host: Arc<dyn Interacti
             let request = InteractiveRunRequest {
                 session_id: draft.session_id.clone(),
                 submitted_input: Some(line.into()),
+                recovery_model: None,
                 prompt: line.into(),
                 images: Vec::new(),
                 mode: AgentRunMode::Execute,

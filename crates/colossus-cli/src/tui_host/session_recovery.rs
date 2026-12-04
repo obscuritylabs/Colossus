@@ -13,6 +13,48 @@ pub(super) fn is_command(arguments: &str) -> bool {
     arguments.split_whitespace().next() == Some("recover")
 }
 
+pub(super) async fn prepare_send(
+    host: &dyn InteractiveHost,
+    source_id: &str,
+    status: SessionRecoveryStatus,
+    selection: model_selection::ModelSelection,
+) -> Result<SendPreparation, String> {
+    match status {
+        SessionRecoveryStatus::Healthy => Ok(SendPreparation::Ready),
+        SessionRecoveryStatus::Settled => {
+            let snapshot = recovery_snapshot(host, source_id).await?;
+            Ok(SendPreparation::Settled(snapshot.transcript))
+        }
+        SessionRecoveryStatus::Linked { link }
+            if link.source_session_id == source_id && link.session_id != source_id =>
+        {
+            let model = selection.for_linked_send()?;
+            let snapshot = recovery_snapshot(host, &link.session_id).await?;
+            Ok(SendPreparation::Linked {
+                snapshot: Box::new(snapshot),
+                model,
+            })
+        }
+        _ => Err("Recovery could not prepare this message. Run /session recover to inspect the conversation.".into()),
+    }
+}
+
+async fn recovery_snapshot(
+    host: &dyn InteractiveHost,
+    session_id: &str,
+) -> Result<InteractiveSnapshot, String> {
+    let snapshot = host
+        .bootstrap(BootstrapRequest {
+            session_id: Some(session_id.into()),
+            resume_latest: false,
+        })
+        .await?;
+    if snapshot.session_id != session_id || !snapshot.session_saved {
+        return Err("The host returned a different conversation from recovery.".into());
+    }
+    Ok(snapshot)
+}
+
 pub(super) fn parse(arguments: &str) -> Result<Command, String> {
     let parts = arguments.split_whitespace().collect::<Vec<_>>();
     let (action, open_link) = match parts.as_slice() {
@@ -78,6 +120,7 @@ pub(super) fn present(result: &mut HostCommandResult, status: SessionRecoverySta
 }
 
 fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
+    let process_review = "Check the source conversation and audit records for unconfirmed effects, including managed shell work.";
     let origin = match (&evidence.run_id, evidence.turn) {
         (Some(run), Some(turn)) => format!("Run {run}, turn {turn}. "),
         (Some(run), None) => format!("Run {run}. "),
@@ -85,9 +128,7 @@ fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
         (None, None) => String::new(),
     };
     if evidence.calls.is_empty() {
-        return format!(
-            "{origin}Review the source conversation and audit records for effects that may have occurred."
-        );
+        return format!("{origin}{process_review}");
     }
     let calls = evidence
         .calls
@@ -98,5 +139,5 @@ fn review_call_guidance(evidence: &SessionRecoveryEvidence) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    format!("{origin}Review the possible effects of {calls}.")
+    format!("{origin}Review the possible effects of {calls}. {process_review}")
 }

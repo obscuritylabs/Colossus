@@ -2404,6 +2404,28 @@ impl InteractiveHost for WorkerInteractiveHost {
         }
     }
 
+    async fn prepare_send(
+        &self,
+        request: &InteractiveRunRequest,
+    ) -> Result<SendPreparation, String> {
+        let _operation = self.operations.enter(false).await?;
+        let session_id = &request.session_id;
+        let selection = self.model_selections.get(session_id)?;
+        let prompt = request.prompt.trim_start();
+        if prompt.is_empty() || prompt.starts_with('@') {
+            resolve_turn_prompt(prompt, &self.live_skill_ids().await?)?;
+        }
+        let status = serde_json::from_value(
+            self.value(WorkerOperation::SessionRecovery {
+                session_id: session_id.clone(),
+                recovery: colossus_runtime::SessionRecoveryAction::PrepareSend {},
+            })
+            .await?,
+        )
+        .map_err(|error| error.to_string())?;
+        session_recovery::prepare_send(self, session_id, status, selection).await
+    }
+
     async fn run_turn(
         &self,
         mut request: InteractiveRunRequest,
@@ -2411,13 +2433,9 @@ impl InteractiveHost for WorkerInteractiveHost {
         control: RunControl,
     ) -> Result<HostRunResult, String> {
         let _operation = self.operations.enter(false).await?;
-        let model = self.model_selections.get(&request.session_id)?;
+        let model = self.model_selections.for_turn(&mut request)?;
         let skill_names = self.live_skill_ids().await?;
-        let (prompt, explicit_skills) =
-            crate::resolve_skill_mentions(&request.prompt, &skill_names);
-        if prompt.trim().is_empty() {
-            return Err("add a message after the qualified @PLUGIN/SKILL name".into());
-        }
+        let (prompt, explicit_skills) = resolve_turn_prompt(&request.prompt, &skill_names)?;
         request.prompt = prompt;
         request.explicit_skills =
             colossus_contracts::merge_plugin_selections(&explicit_skills, &request.explicit_skills);
@@ -2433,13 +2451,19 @@ impl InteractiveHost for WorkerInteractiveHost {
         let mut observer = WorkerChannelObserver {
             sender: events.clone(),
         };
+        let (terminal_model, saved_terminal_model) = match model.terminal {
+            Some(TerminalSelection::Discovered(profile)) => (Some(profile), None),
+            Some(TerminalSelection::Saved(model)) => (None, Some(Box::new(model))),
+            None => (None, None),
+        };
         let prompts = TuiWorkerPromptHandler { sender: events };
         let outcome = self
             .call_worker_interactive::<AgentRunOutcome>(
                 WorkerOperation::RunInteractive {
-                    model_options: model.request_options(),
-                    terminal_model: model.transient_model(),
-                    saved_terminal_model: model.saved_model().map(Box::new),
+                    model_options: (model.options != WorkflowAgentOptions::default())
+                        .then_some(model.options),
+                    terminal_model,
+                    saved_terminal_model,
                     request: InteractiveWorkerRequest::Run {
                         mode: request.mode,
                         role: "primary".into(),

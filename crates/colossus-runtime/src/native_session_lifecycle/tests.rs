@@ -70,7 +70,8 @@ fn session_recovery_reserves_only_its_source_and_releases_on_error() {
     sessions
         .create_session("independent", None, terminal_actor())
         .unwrap();
-    let outcome = lifecycle.with_recovery_admission("chat", || {
+    let outcome = lifecycle.with_recovery_admission("chat", |unconfirmed| {
+        assert!(!unconfirmed);
         let (sent, received) = std::sync::mpsc::channel();
         let other = lifecycle.clone();
         let thread = std::thread::spawn(move || {
@@ -168,7 +169,7 @@ fn queued_children_and_cancelled_children_still_cleaning_up_block_parent_archive
 
 #[test]
 fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_archive() {
-    use crate::process_sessions::ActiveProcessOwner;
+    use colossus_contracts::ProcessSessionStatus;
     let (lifecycle, sessions, work) = fixture();
     let service = WorkService::new(Arc::clone(&work), sessions);
     let completed = |session: &str, parent_run: &str, run: &str| {
@@ -192,9 +193,10 @@ fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_arc
             .unwrap()
     };
     let child = completed("chat", "parent-run", "child-run");
-    let owner = ActiveProcessOwner {
+    let owner = UnresolvedProcessOwner {
         session_id: child.child_session_id.clone(),
         subagent_id: Some(child.id.clone()),
+        status: ProcessSessionStatus::Running,
     };
     assert_eq!(child.status, SubagentStatus::Completed);
     assert!(
@@ -230,9 +232,10 @@ fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_arc
             payload: json!({}),
         })
         .unwrap();
-    let owner = ActiveProcessOwner {
+    let owner = UnresolvedProcessOwner {
         session_id: grandchild.child_session_id,
         subagent_id: Some(grandchild.id),
+        status: ProcessSessionStatus::OutcomeUnknown,
     };
     assert!(
         lifecycle
@@ -248,9 +251,10 @@ fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_arc
         lifecycle
             .ensure_processes_idle(
                 "chat",
-                &[ActiveProcessOwner {
+                &[UnresolvedProcessOwner {
                     session_id: "wrong-session".into(),
-                    subagent_id: owner.subagent_id.clone()
+                    subagent_id: owner.subagent_id.clone(),
+                    status: owner.status,
                 }]
             )
             .is_err()
@@ -259,9 +263,10 @@ fn completed_child_background_process_blocks_exact_parent_and_known_ancestor_arc
         lifecycle
             .ensure_processes_idle(
                 "chat",
-                &[ActiveProcessOwner {
+                &[UnresolvedProcessOwner {
                     session_id: "unknown-session".into(),
-                    subagent_id: Some("unknown-job".into())
+                    subagent_id: Some("unknown-job".into()),
+                    status: owner.status,
                 }]
             )
             .is_err()
