@@ -180,7 +180,7 @@ export function AuthenticatedApp({
     [taskPages, setTaskPages] = useState(1),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
-    [deniedProject, setDeniedProject] = useState(""),
+    [deniedProject, setDeniedProject] = useState<string | null>(null),
     [node, setNode] = useState(""),
     [busy, setBusy] = useState(false),
     [taskComposer, setTaskComposer] = useState(false);
@@ -381,7 +381,7 @@ export function AuthenticatedApp({
             result.reason instanceof ApiFailure &&
             [401, 403].includes(result.reason.status),
         );
-        setDeniedProject(denied ? project : "");
+        setDeniedProject(denied ? project : null);
         setError(
           failures.length
             ? "Some project data could not be refreshed. Available hosts and workspaces are shown."
@@ -439,7 +439,7 @@ export function AuthenticatedApp({
     setBusy(false);
     setTaskComposer(false);
     setError("");
-    setDeniedProject("");
+    setDeniedProject(null);
   }, [project]);
   useEffect(() => {
     if (

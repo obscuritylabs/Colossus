@@ -14,7 +14,8 @@ and execution remain private to their owners, including from global administrato
 
 ## Create a project and grant access
 
-1. Open **Control Plane Admin → Projects** and choose **New project**.
+1. Open **Control Plane Admin**. On narrow screens, use **Toggle administration
+   navigation** to show its sections. Open **Projects** and choose **Create project**.
 2. Create the project, then open its **Access** view.
 3. Add each member with the role needed for their work.
 
