@@ -8,6 +8,35 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-04
+
+### Highlights
+
+- Sending a message in TUI Execute mode now recovers interrupted tool work.
+  Colossus restores verified results in place or opens a linked conversation.
+  Tools stay paused in the linked conversation while uncertain effects need
+  review.
+- Web, Desktop, and VS Code use DOMPurify 3.5.0. [DOMPurify advisory](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
+
+### Upgrade notes
+
+- Restart running local workspace workers after upgrading so the terminal and
+  worker use the same protocol version.
+
+<!-- colossus:release-notes base=v0.15.0 -->
+
+### Merged changes
+
+#### Fixed
+
+- **tui:** recover interrupted sessions on send ([#440](https://github.com/obscuritylabs/Colossus/pull/440))
+
+**Source:** [5d95b84](https://github.com/obscuritylabs/Colossus/commit/5d95b849021bcb606ae03d81473e5006dfe685b6)
+
+**Full changelog:** [v0.15.0...v0.15.1](https://github.com/obscuritylabs/Colossus/compare/v0.15.0...v0.15.1)
+
+<!-- /colossus:release-notes -->
+
 ## [0.15.0] - 2026-12-03
 
 ### Highlights
