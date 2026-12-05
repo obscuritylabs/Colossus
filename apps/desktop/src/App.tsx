@@ -107,6 +107,7 @@ import { useDictation } from "./use-dictation";
 import { invoke } from "@tauri-apps/api/core";
 import { useNextPrompt } from "@colossus/ui/conversation";
 import type { NextPromptPrediction } from "@colossus/ui/conversation";
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import "@colossus/ui/styles/next-prompt.css";
 import { useDesktopPreferences } from "./DesktopPreferencesProvider";
 import { useAppshots } from "./useAppshots";
@@ -500,6 +501,7 @@ const INITIAL_DESKTOP: DesktopStatus = {
     artifacts: FIXTURE_MODE,
     planContinuation: FIXTURE_MODE,
     modelSelection: FIXTURE_MODE,
+    codeMode: FIXTURE_MODE && FIXTURE_QUERY.has("codeMode"),
     sessionActivity: FIXTURE_MODE,
     conversationExport:
       FIXTURE_MODE && FIXTURE_QUERY.get("exportUnsupported") !== "1",
@@ -509,6 +511,24 @@ const INITIAL_DESKTOP: DesktopStatus = {
     attachments:
       FIXTURE_MODE && FIXTURE_QUERY.get("fixtureAttachments") === "1",
   },
+  toolInterfaceProfiles:
+    FIXTURE_MODE &&
+    FIXTURE_QUERY.has("codeMode") &&
+    FIXTURE_QUERY.get("codeMode") !== "missing-profiles"
+      ? [
+          {
+            role: "primary",
+            defaultInterface:
+              FIXTURE_QUERY.get("codeMode") === "restricted"
+                ? "hybrid"
+                : "direct",
+            allowedInterfaces:
+              FIXTURE_QUERY.get("codeMode") === "restricted"
+                ? ["direct", "hybrid"]
+                : ["direct", "hybrid", "code_only"],
+          },
+        ]
+      : [],
 };
 
 const INITIAL_RELEASE_METADATA: DesktopReleaseMetadata = {
@@ -930,6 +950,7 @@ interface PlanRevisionTarget {
 
 interface RunSubmission {
   modelSelection?: import("./composer-model").ComposerModelSelection;
+  toolInterface?: ToolInterface;
   prompt: string;
   executionPrompt?: string;
   pluginSkillIds?: readonly string[];
@@ -1053,6 +1074,11 @@ export default function App() {
     Record<string, import("./composer-model").ComposerModelSelection>
   >({});
   const modelSelection = conversationModels[selectionKey] ?? {};
+  const [toolInterfaceChoice, setToolInterfaceChoice] = useState<{
+    key: string;
+    role: string;
+    value: ToolInterface;
+  } | null>(null);
   const [storedThreadPins, setStoredThreadPins] = useState(() => {
     const fixtureSessionId =
       FIXTURE_MODE && chat.activeRunId !== null
@@ -1215,6 +1241,18 @@ export default function App() {
   const [planRevision, setPlanRevision] = useState<PlanRevisionTarget | null>(
     null,
   );
+  const toolInterfaceRole =
+    mode === "research" && planRevision === null
+      ? "research_worker"
+      : role.trim();
+  const toolInterfaceProfile = desktop.toolInterfaceProfiles?.find(
+    (profile) => profile.role === toolInterfaceRole,
+  );
+  const toolInterface =
+    toolInterfaceChoice?.key === selectionKey &&
+    toolInterfaceChoice.role === toolInterfaceRole
+      ? toolInterfaceChoice.value
+      : undefined;
   const [maxTurns, setMaxTurns] = useState(USE_CONFIGURED_MAX_TURNS);
   const [submitting, setSubmitting] = useState(false);
   const [approvalModeChanging, setApprovalModeChanging] = useState(false);
@@ -2683,6 +2721,7 @@ export default function App() {
     setBlankDraftEpoch((epoch) => epoch + 1);
     setWorkNavigationOpen(false);
     setBrowserConversation(null);
+    setToolInterfaceChoice(null);
     setConversationSkills((current) => ({
       ...current,
       [pluginSelectionKey(desktop.selectedTargetId, undefined)]: [],
@@ -2768,6 +2807,9 @@ export default function App() {
           (attachment) => attachment.artifactId,
         ),
         ...(submission.mode === "research" ? {} : submission.modelSelection),
+        ...(submission.toolInterface === undefined
+          ? {}
+          : { toolInterface: submission.toolInterface }),
         role: submission.role,
         mode: submission.mode,
         ...(submission.mode === "goal"
@@ -2816,6 +2858,9 @@ export default function App() {
             title: safeDisplayLabel(submission.prompt, "Untitled work", 80),
             role: submission.role,
             mode: submission.mode,
+            ...(request.toolInterface === undefined
+              ? {}
+              : { toolInterface: request.toolInterface }),
             status: "completed",
             createdAt: now,
             updatedAt: now,
@@ -2869,11 +2914,20 @@ export default function App() {
         }
         targetRoutes.current.bindRun(run.runId, route);
         if (submission.mode === "execute") {
+          const retryToolInterface =
+            desktopRef.current.capabilities.codeMode === true ||
+            run.toolInterface === "hybrid" ||
+            run.toolInterface === "code_only"
+              ? (run.toolInterface ?? request.toolInterface)
+              : request.toolInterface;
           providerRetryRequests.current.rememberAccepted(
             route.targetId,
             run.runId,
             {
               modelSelection: submission.modelSelection ?? {},
+              ...(retryToolInterface === undefined
+                ? {}
+                : { toolInterface: retryToolInterface }),
               // Queue submissions already include resolved mentions. CreateRun
               // returns no receipt for mentions it resolves inside the command.
               pluginSkillIds: request.pluginSkillIds ?? [],
@@ -2960,11 +3014,20 @@ export default function App() {
     }
 
     const selection = pluginSelectionKey(route.targetId, source.sessionId);
+    const retryToolInterface =
+      desktopRef.current.capabilities.codeMode === true ||
+      source.toolInterface === "hybrid" ||
+      source.toolInterface === "code_only"
+        ? source.toolInterface
+        : undefined;
     const request = providerRetryRequests.current.prepare(
       route.targetId,
       source,
       {
         modelSelection: conversationModels[selection] ?? {},
+        ...(retryToolInterface === undefined
+          ? {}
+          : { toolInterface: retryToolInterface }),
         pluginSkillIds: conversationSkills[selection] ?? [],
       },
     );
@@ -3105,6 +3168,7 @@ export default function App() {
       pluginSkillIds: resolved?.pluginSkillIds ?? [...pluginSelections],
       conversationSkillIds: [...pluginSelections],
       modelSelection: { ...modelSelection },
+      ...(toolInterface === undefined ? {} : { toolInterface }),
       role: cleanRole,
       mode,
       researchDepth,
@@ -3134,6 +3198,7 @@ export default function App() {
       return null;
     }
     commitQueuedMessages(result.messages);
+    setToolInterfaceChoice(null);
     setPrompt("");
     setAttachments([]);
     setComposerError(null);
@@ -3408,6 +3473,7 @@ export default function App() {
       cleanRole,
       modelSelection.modelProfile ?? "",
       modelSelection.reasoningEffort ?? "",
+      toolInterface ?? "",
       effectiveMode,
       ...(effectiveMode === "goal" ? [goalMaxIterations] : []),
       ...(effectiveMode === "research"
@@ -3436,6 +3502,7 @@ export default function App() {
         pluginSkillIds: [...pluginSelections],
         attachments: [...attachments],
         modelSelection: { ...modelSelection },
+        ...(toolInterface === undefined ? {} : { toolInterface }),
         role: cleanRole,
         mode: effectiveMode,
         ...(effectiveMode === "goal" ? { goalMaxIterations } : {}),
@@ -3483,8 +3550,11 @@ export default function App() {
       createAttempt.current = null;
       setPrompt("");
       setPlanRevision(null);
+      setToolInterfaceChoice(null);
       setAttachments([]);
     } else if (result.type === "failed") {
+      if (result.error.code === "tool_interface_unavailable")
+        setToolInterfaceChoice(null);
       setComposerError(result.error);
     }
   }
@@ -3512,6 +3582,9 @@ export default function App() {
             pluginSkillIds: message.pluginSkillIds ?? [],
             attachments: message.attachments,
             modelSelection: message.modelSelection ?? {},
+            ...(message.toolInterface === undefined
+              ? {}
+              : { toolInterface: message.toolInterface }),
             role: message.role,
             mode: message.mode,
             ...(message.mode === "goal"
@@ -3751,10 +3824,16 @@ export default function App() {
       strategy.type === "direct"
         ? `Approve and execute Plan revision ${revision} once.`
         : `Approve and run Plan revision ${revision} as a bounded Goal with ${strategy.maxIterations} iterations.`;
+    const toolInterface =
+      toolInterfaceChoice?.key === selectionKey &&
+      toolInterfaceChoice.role === source.run.role
+        ? toolInterfaceChoice.value
+        : undefined;
     const fingerprint = operationFingerprint([
       actionPrompt,
       modelSelection.modelProfile ?? "",
       modelSelection.reasoningEffort ?? "",
+      toolInterface ?? "",
       route.targetId,
       sourceRunId,
       planId,
@@ -3778,6 +3857,7 @@ export default function App() {
     };
     const request: CreateRunRequest = {
       ...modelSelection,
+      ...(toolInterface === undefined ? {} : { toolInterface }),
       prompt: actionPrompt,
       pluginSkillIds: [...pluginSelections],
       sessionId: source.run.sessionId,
@@ -3808,6 +3888,7 @@ export default function App() {
           title: actionPrompt,
           role: source.run.role,
           mode: "execute",
+          ...(toolInterface === undefined ? {} : { toolInterface }),
           status: "completed",
           createdAt: now,
           updatedAt: now,
@@ -3856,6 +3937,7 @@ export default function App() {
       }
       createAttempt.current = null;
       setPlanRevision(null);
+      setToolInterfaceChoice(null);
       setMode("execute");
       targetRoutes.current.bindRun(run.runId, route);
       dispatch({ type: "upsert_run", run });
@@ -6282,6 +6364,18 @@ export default function App() {
         configuration: desktop.managedModelConfiguration,
       }}
       modelSelection={modelSelection}
+      toolInterface={toolInterface}
+      toolInterfaceProfile={toolInterfaceProfile}
+      onToolInterfaceChange={
+        desktop.capabilities.codeMode === true
+          ? (value) =>
+              setToolInterfaceChoice(
+                value === ""
+                  ? null
+                  : { key: selectionKey, role: toolInterfaceRole, value },
+              )
+          : undefined
+      }
       onModelSelectionChange={
         desktop.capabilities.modelSelection === true
           ? (selection) =>

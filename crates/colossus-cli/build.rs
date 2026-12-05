@@ -6,6 +6,10 @@ use std::{env, error::Error, fs, io::Read as _, path::Path};
 mod manifest;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // The restricted worker compares live Mach-O code-directory hashes before resume.
+    if env::var("TARGET")? == "x86_64-apple-darwin" {
+        println!("cargo:rustc-link-arg-bins=-Wl,-adhoc_codesign");
+    }
     println!("cargo:rerun-if-env-changed=COLOSSUS_CLI_BROWSER_MANIFEST");
     let bytes = if let Some(path) = env::var_os("COLOSSUS_CLI_BROWSER_MANIFEST") {
         if env::var("TARGET")? != manifest::TARGET {

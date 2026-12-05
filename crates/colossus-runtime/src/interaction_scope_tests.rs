@@ -18,6 +18,7 @@ async fn child_context_follows_its_exact_parent_instead_of_the_draining_task() {
         RunInteractionContext::default()
             .with(Arc::new(parent.to_owned()))
             .scope(observer.observe(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: parent.into(),
                 session_id: format!("session-{parent}"),

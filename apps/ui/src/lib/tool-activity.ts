@@ -1,4 +1,28 @@
 const MAX_LABEL_CHARACTERS = 320;
+
+/** Group released child rows under their cell, preserving rows from partial histories. */
+export function groupCellCalls<T>(
+  rows: readonly T[],
+  id: (row: T) => string,
+  parent: (row: T) => string | undefined,
+): { row: T; children: T[] }[] {
+  const roots = new Set(rows.filter((row) => !parent(row)).map(id));
+  const children = new Map<string, T[]>();
+  for (const row of rows) {
+    const cell = parent(row);
+    if (cell && roots.has(cell)) {
+      const group = children.get(cell) ?? [];
+      group.push(row);
+      children.set(cell, group);
+    }
+  }
+  return rows.flatMap((row) => {
+    const cell = parent(row);
+    return cell && roots.has(cell)
+      ? []
+      : [{ row, children: children.get(id(row)) ?? [] }];
+  });
+}
 const LEGACY_SUMMARY =
   /^(?:validated tool call requested|tool (?:execution )?(?:requested|started|completed|cancelled|failed|was cancelled)(?: before start)?(?: at turn \d+)?)[.!]?$/iu;
 

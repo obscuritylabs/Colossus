@@ -1460,6 +1460,9 @@ export function WorkSurface({
                           onLoadViewedImage={onLoadViewedImage}
                           onInspectSchedule={onInspectSchedule}
                           view={conversationView}
+                          showToolInterface={
+                            conversationView.run.runId === view.run.runId
+                          }
                           providerRetry={
                             conversationView.run.runId === view.run.runId
                               ? providerRetry

@@ -179,6 +179,7 @@ async fn hosted_chat_child() {
         codex_auth_path: None,
     };
     config.chat = Some(ChatConfig {
+        code_evaluator: None,
         shared: None,
         home: root.join("chat"),
         wrapping_key_variable: WRAPPING.into(),
@@ -195,10 +196,13 @@ async fn hosted_chat_child() {
     let state = server.state.clone();
     let (stop, shutdown) = watch::channel(false);
     let host = tokio::spawn(server.serve_listeners(browser, grpc, shutdown));
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap();
+    let browser_client = || {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+    };
+    let client = browser_client();
     let alice = sign_in(&client, &origin, &issuer).await;
     *issuer.invalid.lock().unwrap() = "subject";
     let bob = sign_in(&client, &origin, &issuer).await;
@@ -683,6 +687,7 @@ async fn hosted_chat_child() {
         409
     );
     // The unchanged deployment seed cannot roll back retained project settings.
+    drop(client);
     drop(state);
     stop.send_replace(true);
     tokio::time::timeout(Duration::from_secs(40), host)
@@ -714,6 +719,8 @@ async fn hosted_chat_child() {
     );
     let (stop, shutdown) = watch::channel(false);
     let host = tokio::spawn(server.serve_listeners(browser, grpc, shutdown));
+    // Keep Alice's session headers while opening a connection to the restarted host.
+    let client = browser_client();
     let resumed = ready(&client, &origin, &alice).await;
     assert_eq!(resumed["node"]["node"]["node_id"], alice_node["node_id"]);
     assert!(

@@ -16,7 +16,7 @@ use colossus_sdk::{
     InteractionContent, MacosCodeSigningRequirement, ManagedAccessProfile, ManagedProviderKind,
     ManagedRuntimeConfig, NativeSidecarLifecycle, RespondInteractionRequest, RunMode, RunStatus,
     Secret, Sha256Digest, SidecarApplicationGrant, SidecarApprovalBrokerGrant,
-    SidecarBootstrapConfig, SidecarOptions, VerifiedExecutable, scopes,
+    SidecarBootstrapConfig, SidecarOptions, ToolInterface, VerifiedExecutable, scopes,
 };
 use colossus_worker_protocol::{WorkerApprovalMode, WorkerControlClient, worker_ipc_endpoint};
 use serde_json::{Value, json};
@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
             || (args.len() == 4
                 && matches!(
                     args[3].as_str(),
-                    "process-acceptance" | "workflow-acceptance"
+                    "process-acceptance" | "workflow-acceptance" | "code-mode-acceptance"
                 )),
         "expected sidecar, private fixture root, loopback provider URL"
     );
@@ -52,6 +52,9 @@ async fn main() -> anyhow::Result<()> {
     let workflow_acceptance = args
         .get(3)
         .is_some_and(|mode| mode == "workflow-acceptance");
+    let code_mode = args
+        .get(3)
+        .is_some_and(|mode| mode == "code-mode-acceptance");
     let mut primary_scopes = vec![
         scopes::RUNS_EXECUTE,
         scopes::RUNS_READ,
@@ -68,6 +71,18 @@ async fn main() -> anyhow::Result<()> {
             scopes::WORKFLOW_RUNS_START,
         ]);
     }
+    let mut tools = vec!["shell.run".into()];
+    if workflow_acceptance {
+        tools.extend([
+            "workflow.task.schedule".into(),
+            "workflow.schedule.list".into(),
+            "workflow.schedule.get".into(),
+            "workflow.schedule.delete".into(),
+        ]);
+    }
+    if code_mode {
+        tools.push("code.exec".into());
+    }
     let grant = SidecarApplicationGrant::new(
         "app:approval-acceptance",
         primary_scopes
@@ -75,17 +90,7 @@ async fn main() -> anyhow::Result<()> {
             .map(ApiScope::new)
             .collect::<Result<Vec<_>, _>>()?,
         ["primary".into()],
-        if workflow_acceptance {
-            vec![
-                "shell.run".into(),
-                "workflow.task.schedule".into(),
-                "workflow.schedule.list".into(),
-                "workflow.schedule.get".into(),
-                "workflow.schedule.delete".into(),
-            ]
-        } else {
-            vec!["shell.run".into()]
-        },
+        tools,
     )?;
     let bootstrap = SidecarBootstrapConfig::new(&workspace, runtime, grant)?
         .with_colossus_home(root.join("home"))?
@@ -107,10 +112,15 @@ async fn main() -> anyhow::Result<()> {
     let client = Colossus::start_sidecar(&NativeSidecarLifecycle::new(bootstrap), options).await?;
     let result = if workflow_acceptance {
         workflow_acceptance::serve(&client, &instance).await
-    } else if args.len() == 4 {
+    } else if args.get(3).is_some_and(|mode| mode == "process-acceptance") {
         process_acceptance::serve(&client, &instance).await
     } else {
-        serve(&client, &instance).await
+        serve(
+            &client,
+            &instance,
+            code_mode.then_some(ToolInterface::CodeOnly),
+        )
+        .await
     };
     client.close().await?;
     result
@@ -134,14 +144,30 @@ fn executable_digest(path: &Path) -> anyhow::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
-async fn serve(client: &Colossus, instance: &Path) -> anyhow::Result<()> {
-    let request = start_run(client, instance).await?;
+async fn serve(
+    client: &Colossus,
+    instance: &Path,
+    tool_interface: Option<ToolInterface>,
+) -> anyhow::Result<()> {
+    if let Some(tool_interface) = tool_interface {
+        anyhow::ensure!(
+            client.capabilities().contains("tools.code_mode.v1")
+                && client.tool_interface_profiles().iter().any(|profile| {
+                    profile.role == "primary"
+                        && profile.default_interface == ToolInterface::Direct
+                        && profile.allowed_interfaces.contains(&tool_interface)
+                }),
+            "managed worker did not advertise its role default and requested interface"
+        );
+    }
+    let request = start_run(client, instance, tool_interface).await?;
     review_loop(client, instance, request).await
 }
 
 async fn start_run(
     client: &Colossus,
     instance: &Path,
+    tool_interface: Option<ToolInterface>,
 ) -> anyhow::Result<RespondInteractionRequest> {
     let worker = WorkerControlClient::new(
         worker_ipc_endpoint(&instance.join("state.redb"))?,
@@ -155,6 +181,7 @@ async fn start_run(
         .create_run(CreateRunRequest {
             model_profile: None,
             reasoning_effort: None,
+            tool_interface,
             input: vec![InputContentPart::Text(
                 "Verify the command approval marker.".into(),
             )],
@@ -172,6 +199,12 @@ async fn start_run(
             idempotency_key: IdempotencyKey::new(uuid::Uuid::new_v4().to_string())?,
         })
         .await?;
+    if let Some(tool_interface) = tool_interface {
+        anyhow::ensure!(
+            run.run.tool_interface == tool_interface,
+            "worker admitted an unexpected tool interface"
+        );
+    }
     tokio::time::timeout(Duration::from_secs(30), async {
         // Approval publication and buffered tool events have separate writers.
         // Wait for the queued start event before capturing the run's etag; a
@@ -341,7 +374,7 @@ async fn repeat_command(
     remembered_key: Option<&str>,
 ) -> anyhow::Result<Value> {
     let key = remembered_key.ok_or_else(|| anyhow::anyhow!("no remembered command"))?;
-    let repeated = start_run(client, instance).await?;
+    let repeated = start_run(client, instance, None).await?;
     let repeated_id = repeated.run_id.clone();
     let resolved = approval_adapter::answer_remembered(client, repeated, key)
         .await
@@ -378,7 +411,8 @@ async fn released_activity(client: &Colossus, run_id: &str) -> anyhow::Result<Va
             if let colossus_sdk::RunUpdateKind::ToolActivity(tool) = update?.update {
                 activity.push(
                     json!({"name": tool.tool_name, "state": format!("{:?}", tool.state),
-                    "input": tool.input, "preview": tool.preview}),
+                    "callId": tool.call_id, "input": tool.input, "preview": tool.preview,
+                    "parentCallId": tool.parent_call_id, "childOrdinal": tool.child_ordinal}),
                 );
             }
         }
@@ -391,6 +425,7 @@ async fn released_activity(client: &Colossus, run_id: &str) -> anyhow::Result<Va
             .await?;
         Ok::<_, anyhow::Error>(json!({
             "activity": activity,
+            "toolInterface": details.run.tool_interface,
             "terminal": diagnostics::terminal(
                 details.run.status,
                 details.run.terminal.as_ref(),

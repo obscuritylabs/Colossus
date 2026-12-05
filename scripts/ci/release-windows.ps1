@@ -119,6 +119,8 @@ try {
         if ($result.output -ne "installed-offline" -or $result.profile -ne "echo") { throw "installed smoke failed" }
         & $installed --config config.yaml audit verify | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "installed audit failed" }
+        python (Join-Path $PSScriptRoot "installed-code-mode.py") $installed
+        if ($LASTEXITCODE -ne 0) { throw "installed code-mode acceptance failed" }
     } finally {
         $env:COLOSSUS_HOME = $previousPluginHome
         Pop-Location

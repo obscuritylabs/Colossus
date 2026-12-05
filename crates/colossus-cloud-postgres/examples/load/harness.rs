@@ -103,6 +103,7 @@ fn now() -> Result<u64, &'static str> {
 }
 fn request(index: usize) -> CreateRunRequest {
     CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         plugin_skill_ids: vec![],
@@ -125,6 +126,7 @@ fn request(index: usize) -> CreateRunRequest {
 fn snapshot(index: usize, created: String) -> GetRunResponse {
     GetRunResponse {
         run: Run {
+            tool_interface: Default::default(),
             plugin_skill_ids: vec![],
             run_id: format!("run-{index}"),
             session_id: format!("session-{index}"),

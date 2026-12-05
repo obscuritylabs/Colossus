@@ -84,6 +84,14 @@ async fn ready(Extract(state): Extract<Arc<State>>) -> Result<&'static str> {
         repo.check_readiness().await
     })
     .await?;
+    if let Some(evaluator) = state
+        .hosted
+        .as_ref()
+        .and_then(|host| host.evaluator.as_ref())
+        && !evaluator.ready().await
+    {
+        return Err(CloudError::Storage.into());
+    }
     Ok("ok")
 }
 pub(crate) struct Error(pub(crate) CloudError);

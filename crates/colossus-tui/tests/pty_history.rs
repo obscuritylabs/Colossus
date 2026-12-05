@@ -425,6 +425,7 @@ impl InteractiveHost for FixtureHost {
         };
         events
             .send(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: "run-stream-pty".into(),
                 session_id: request.session_id.clone(),
@@ -441,6 +442,7 @@ impl InteractiveHost for FixtureHost {
         }
         events
             .send(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: "run-stream-pty".into(),
                 session_id: request.session_id.clone(),
@@ -454,6 +456,7 @@ impl InteractiveHost for FixtureHost {
             .map_err(|_| "stream receiver closed")?;
         events
             .send(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: "run-stream-pty".into(),
                 session_id: request.session_id.clone(),
@@ -480,6 +483,7 @@ impl InteractiveHost for FixtureHost {
         }
         events
             .send(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: "run-stream-pty".into(),
                 session_id: request.session_id.clone(),
@@ -494,6 +498,7 @@ impl InteractiveHost for FixtureHost {
         tokio::time::sleep(Duration::from_millis(200)).await;
         events
             .send(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: "run-stream-pty".into(),
                 session_id: request.session_id.clone(),

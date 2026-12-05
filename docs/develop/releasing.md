@@ -349,8 +349,10 @@ The native Linux release jobs build the pinned `deploy/control-plane/Dockerfile`
 smoke its actual non-root image with a read-only filesystem and no network, and package
 matching server/web bytes plus an offline `docker load` archive. Both architectures
 are retained in the successful tag run's Actions artifacts and attached to the release.
-The server image and native bundle include both `colossus-control-plane` and
-`colossus-chat-anchor`; release smoke checks execute each binary's help and version.
+The server image and native bundle include `colossus-control-plane`,
+`colossus-chat-anchor` and `colossus-code-evaluator`. Release smoke checks execute
+the server and anchor help and version commands, then start the evaluator and
+verify that it can launch a restricted worker over its private socket.
 An independent Hosted anchor deployment reuses the Control Plane image with its
 entrypoint overridden, separate credentials, and its own configuration.
 

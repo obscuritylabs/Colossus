@@ -595,9 +595,10 @@ impl RuntimeAgentRunApi {
         let ExecutionStart {
             caller,
             run,
-            request,
+            mut request,
             create_session,
         } = start;
+        request.tool_interface = Some(run.tool_interface);
         if registry.active.contains_key(&run.id) {
             return Ok(StartDecision::AlreadyStarted);
         }
@@ -1405,6 +1406,7 @@ impl RuntimeAgentRunApi {
                 depth,
                 source_kinds,
                 ResearchRunContext {
+                    tool_interface: request.tool_interface,
                     actor: caller.actor(),
                     allowed_tools,
                     message_run_id: Some(run.id.clone()),
@@ -1419,6 +1421,7 @@ impl RuntimeAgentRunApi {
                         self.runtime.with_model_selection(
                             colossus_contracts::WorkflowAgentOptions {
                                 model_profile: request.model_profile.clone(),
+                                tool_interface: request.tool_interface,
                                 reasoning_effort: request.reasoning_effort,
                             },
                             execution,
@@ -1508,6 +1511,7 @@ impl RuntimeAgentRunApi {
                         self.runtime.with_model_selection(
                             colossus_contracts::WorkflowAgentOptions {
                                 model_profile: request.model_profile.clone(),
+                                tool_interface: request.tool_interface,
                                 reasoning_effort: request.reasoning_effort,
                             },
                             execution,
@@ -1580,6 +1584,7 @@ impl RuntimeAgentRunApi {
                             self.runtime.with_model_selection(
                                 colossus_contracts::WorkflowAgentOptions {
                                     model_profile: request.model_profile.clone(),
+                                    tool_interface: request.tool_interface,
                                     reasoning_effort: request.reasoning_effort,
                                 },
                                 execution,
@@ -1638,6 +1643,7 @@ impl RuntimeAgentRunApi {
                             self.runtime.with_model_selection(
                                 colossus_contracts::WorkflowAgentOptions {
                                     model_profile: request.model_profile.clone(),
+                                    tool_interface: request.tool_interface,
                                     reasoning_effort: request.reasoning_effort,
                                 },
                                 execution,
@@ -1751,6 +1757,47 @@ impl AgentRunApi for RuntimeAgentRunApi {
         request: colossus_api::ReadSessionTranscriptRequest,
     ) -> ApiResult<colossus_api::TranscriptPage> {
         self.transcript_page(caller, request).await
+    }
+
+    fn supports_code_mode(&self) -> bool {
+        self.runtime.code_mode_available()
+            && self
+                .runtime
+                .allowed_tool_interfaces()
+                .iter()
+                .any(|value| *value != colossus_contracts::ToolInterface::Direct)
+    }
+
+    fn tool_interface_profiles(
+        &self,
+        caller: &CallerContext,
+    ) -> Vec<colossus_api::ToolInterfaceProfile> {
+        if !caller
+            .principal()
+            .has_scope(colossus_api::scopes::RUNS_EXECUTE)
+        {
+            return Vec::new();
+        }
+        let principal = caller.principal();
+        let mut roles: Vec<_> = principal.allowed_roles().take(64).collect();
+        // Research executes under an internal role even when the caller can
+        // submit runs only as primary. Report its profile to eligible callers.
+        if !roles.is_empty()
+            && !roles.contains(&"research_worker")
+            && ["filesystem.search", "web.search", "mcp.call"]
+                .iter()
+                .any(|tool| principal.allows_tool(tool))
+        {
+            roles.truncate(63);
+            roles.push("research_worker");
+        }
+        roles
+            .into_iter()
+            .map(|role| {
+                self.runtime
+                    .tool_interface_profile(role, principal.allows_tool("code.exec"))
+            })
+            .collect()
     }
 
     fn supports_next_prompt_prediction(&self) -> bool {
@@ -2210,13 +2257,30 @@ impl RunEventObserver for PublicRunObserver {
         }
         self.output.apply(&mut envelope.event);
         let context = ToolActivityContexts::prepare(&envelope);
-        let mut update = public_event(envelope.event);
+        let mut update = public_child_event(envelope.event, envelope.code_cell);
         self.tool_contexts.apply(context, &mut update);
         self.writer
             .append(update)
             .map(|_| ())
             .map_err(|_| ModelProviderError::Failed("public run feed is unavailable".into()))
     }
+}
+
+fn public_child_event(
+    event: RunEvent,
+    lineage: Option<colossus_contracts::CodeCellLineage>,
+) -> RunUpdateKind {
+    let unknown = matches!(&event, RunEvent::ToolCompleted { result, .. }
+        if result.exit_code != 0 && result.output == "tool.outcome_unknown");
+    let mut update = public_event(event);
+    if let (Some(child), RunUpdateKind::ToolActivity { activity }) = (lineage, &mut update) {
+        if unknown {
+            activity.state = ToolActivityState::OutcomeUnknown;
+        }
+        activity.parent_call_id = Some(child.outer_call_id);
+        activity.child_ordinal = Some(child.ordinal);
+    }
+    update
 }
 
 fn public_event(event: RunEvent) -> RunUpdateKind {
@@ -2237,6 +2301,8 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
             }
             ProviderEvent::ToolCallRequested { call_id, name, .. } => RunUpdateKind::ToolActivity {
                 activity: ToolActivity {
+                    parent_call_id: None,
+                    child_ordinal: None,
                     call_id,
                     tool_name: name,
                     state: ToolActivityState::Requested,
@@ -2294,6 +2360,8 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
             let input = released_tool_input(&call);
             RunUpdateKind::ToolActivity {
                 activity: ToolActivity {
+                    parent_call_id: None,
+                    child_ordinal: None,
                     call_id: call.call_id,
                     tool_name: call.name,
                     state: ToolActivityState::Started,
@@ -2307,6 +2375,8 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
             let preview = released_tool_preview(&result);
             RunUpdateKind::ToolActivity {
                 activity: ToolActivity {
+                    parent_call_id: None,
+                    child_ordinal: None,
                     call_id: result.call_id,
                     tool_name: result.name,
                     state: if result.exit_code == 0 {
@@ -2326,6 +2396,8 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
         }
         RunEvent::ToolCancelled { turn, call, .. } => RunUpdateKind::ToolActivity {
             activity: ToolActivity {
+                parent_call_id: None,
+                child_ordinal: None,
                 call_id: call.call_id,
                 tool_name: call.name,
                 state: ToolActivityState::Cancelled,
@@ -2344,6 +2416,8 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
             let preview = released_subagent_activity_preview(&job);
             RunUpdateKind::ToolActivity {
                 activity: ToolActivity {
+                    parent_call_id: None,
+                    child_ordinal: None,
                     call_id: job.parent_call_id,
                     // Lifecycle updates are runtime-authored metadata, not another completion of
                     // the model-requested delegation tool. Keeping a distinct identity prevents
@@ -2414,7 +2488,7 @@ fn released_tool_input(call: &ToolCall) -> Option<String> {
     // A tool-start event precedes command preparation and approval. Its raw shell
     // arguments (including env/stdin and model intent) are not a display contract.
     // Release prepared command details only through sanitized command_context.
-    if call.name == "shell.run" {
+    if matches!(call.name.as_str(), "shell.run" | "code.exec") {
         return None;
     }
     bounded_tool_activity_text(&colossus_presentation::tool_activity_json_preview(
@@ -3369,12 +3443,41 @@ impl RuntimeAgentRunApi {
             .clone()
             .unwrap_or_else(|| self.default_role.clone());
         caller.require_role(&role)?;
-        if request.model_profile.is_some() || request.reasoning_effort.is_some() {
-            self.runtime
+        let execution_role = if request.mode == RunMode::Research {
+            "research_worker"
+        } else {
+            &role
+        };
+        let interface = self
+            .runtime
+            .resolve_tool_interface(execution_role, request.tool_interface);
+        if !self.runtime.allowed_tool_interfaces().contains(&interface) {
+            return Err(ApiError::failed_precondition(
+                ApiErrorReason::ToolDenied,
+                "the operator has disabled this tool interface",
+            )
+            .with_correlation_id(caller.request_id().clone()));
+        }
+        let code_mode = interface != colossus_contracts::ToolInterface::Direct;
+        if code_mode {
+            caller.require_tool("code.exec")?;
+            if !self.runtime.code_mode_available() {
+                return Err(ApiError::failed_precondition(
+                    ApiErrorReason::InvalidRunTransition,
+                    "code mode is unavailable on this runtime",
+                )
+                .with_correlation_id(caller.request_id().clone()));
+            }
+        }
+        if code_mode || request.model_profile.is_some() || request.reasoning_effort.is_some() {
+            let model_role = if code_mode { execution_role } else { &role };
+            let route = self
+                .runtime
                 .model_route_with_options(
-                    &role,
+                    model_role,
                     &colossus_contracts::WorkflowAgentOptions {
                         model_profile: request.model_profile.clone(),
+                        tool_interface: request.tool_interface,
                         reasoning_effort: request.reasoning_effort,
                     },
                 )
@@ -3385,11 +3488,19 @@ impl RuntimeAgentRunApi {
                         "the requested model preferences are unavailable",
                     )
                 })?;
+            if code_mode && !route.capabilities.tool_calls {
+                return Err(ApiError::failed_precondition(
+                    ApiErrorReason::InvalidRunTransition,
+                    "the selected model cannot call the code tool",
+                )
+                .with_correlation_id(caller.request_id().clone()));
+            }
         }
         let (session_id, create_session) =
             self.session_id(caller, request.session_id.as_deref())?;
         let new_run = NewRun::from_request(Uuid::now_v7().to_string(), session_id, role, &request)
-            .map_err(|error| error.with_correlation_id(caller.request_id().clone()))?;
+            .map_err(|error| error.with_correlation_id(caller.request_id().clone()))?
+            .with_tool_interface(interface);
         let new_run = if let Some(input) = task_input {
             let message_id = input.request.message_id.clone();
             new_run

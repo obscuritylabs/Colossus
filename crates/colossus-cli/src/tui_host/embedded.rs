@@ -188,36 +188,43 @@ impl EmbeddedInteractiveHost {
     where
         F: std::future::Future<Output = Result<T, RuntimeError>>,
     {
-        let result = match selection.terminal {
-            Some(TerminalSelection::Discovered(profile)) => {
-                self.runtime
-                    .with_terminal_model_selection(
-                        "primary",
-                        session_id,
-                        &profile,
-                        selection.options.reasoning_effort,
-                        future,
-                    )
-                    .map_err(|error| error.to_string())?
-                    .await
-            }
-            Some(TerminalSelection::Saved(target)) => {
-                self.runtime
-                    .with_saved_terminal_model(
-                        "primary",
-                        &target,
-                        selection.options.reasoning_effort,
-                        future,
-                    )
-                    .map_err(|error| error.to_string())?
-                    .await
-            }
-            None => {
-                self.runtime
-                    .with_model_selection(selection.options, future)
-                    .await
-            }
+        let interface = WorkflowAgentOptions {
+            tool_interface: selection.options.tool_interface,
+            ..Default::default()
         };
+        let result = self
+            .runtime
+            .with_model_selection(interface, async {
+                match selection.terminal {
+                    Some(TerminalSelection::Discovered(profile)) => {
+                        self.runtime
+                            .with_terminal_model_selection(
+                                "primary",
+                                session_id,
+                                &profile,
+                                selection.options.reasoning_effort,
+                                future,
+                            )?
+                            .await
+                    }
+                    Some(TerminalSelection::Saved(target)) => {
+                        self.runtime
+                            .with_saved_terminal_model(
+                                "primary",
+                                &target,
+                                selection.options.reasoning_effort,
+                                future,
+                            )?
+                            .await
+                    }
+                    None => {
+                        self.runtime
+                            .with_model_selection(selection.options, future)
+                            .await
+                    }
+                }
+            })
+            .await;
         result.map_err(|error| interactive_runtime_error(&error))
     }
 
@@ -431,6 +438,15 @@ impl EmbeddedInteractiveHost {
             .await?
         {
             return Ok(result);
+        }
+        if name == "tool-interface" {
+            let profile = self.runtime.tool_interface_profile("primary", true);
+            return self.model_selections.tool_interface_command(
+                session_id,
+                arguments,
+                &profile,
+                self.runtime.resolve_tool_interface("research_worker", None),
+            );
         }
         if name == "model" || name == "effort" {
             let models = self.configured_models().await?;

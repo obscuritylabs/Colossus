@@ -37,6 +37,54 @@ membership and Chat with the offline Echo provider. Later restarts skip bootstra
 and preserve administrator edits. Configure real providers through the normal
 connection settings; Echo makes no vendor request.
 
+## Enable Code Mode
+
+Direct is the default tool interface. To offer Hybrid and Code-only to eligible
+Hosted roles on a fresh installation, use `pwsh ./init.ps1 -EnableCodeMode` in
+the initialization step above. Use a server bundle and image that include
+`colossus-code-evaluator`. The evaluator has no network and shares its private
+socket and authentication key with the Control Plane.
+
+To enable Code Mode on a retained installation, back up both PostgreSQL
+databases and the private material. Preserve `.local/`, the Compose project
+name, its named volumes and `.env`. Install the matching deployment files,
+update the image references and run `docker compose up -d --wait` with existing
+projects on Direct. Verify sign-in and an existing conversation after the
+upgrade. Complete the rollout on all API and executor replicas before enabling
+Code Mode or saving project settings. A settings save writes the effective
+project configuration, even when the edit changes only a model.
+
+Add these settings to `.env` to select the bundled overlay:
+
+```dotenv
+COMPOSE_PATH_SEPARATOR=|
+COMPOSE_FILE=compose.yaml|compose.code-mode.yaml
+```
+
+In `.local/material/controller/config.json`, merge the following into the
+existing `chat` object:
+
+```json
+{
+  "code_evaluator": {
+    "socket": "/run/colossus-code-evaluator/evaluator.sock",
+    "key_file": "/run/colossus-code-evaluator/key"
+  }
+}
+```
+
+In that file, review the intended project's `runtime.access.actions.allow`.
+Add `code.output.release` to permit released cell output, or omit it to deny
+release. The compatible server reads this grant and the tool-interface defaults
+from the deployment configuration for retained projects. Preserve the remaining
+runtime authority. Fresh projects initialized with `-EnableCodeMode` already
+have the output grant.
+
+Run `docker compose up -d --force-recreate --wait`, then `docker compose ps`.
+A healthy `code-evaluator` has authenticated and started a restricted worker.
+Open Chat and select a tool interface for an eligible role.
+[Run tool interfaces](../../use/agent-runs.md#choose-the-tool-interface-for-a-run)
+
 ## Operate with Compose
 
 ```sh

@@ -7,7 +7,7 @@ use colossus_cloud::{
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-pub(super) fn capabilities() -> Vec<String> {
+pub(super) fn capabilities(code_mode: bool) -> Vec<String> {
     [
         "agent_runs.create",
         "agent_runs.read",
@@ -23,6 +23,7 @@ pub(super) fn capabilities() -> Vec<String> {
         colossus_cloud_protocol::TRANSCRIPT_CAPABILITY,
     ]
     .into_iter()
+    .chain(code_mode.then_some(colossus_cloud_protocol::CODE_MODE_CAPABILITY))
     .map(str::to_owned)
     .collect()
 }

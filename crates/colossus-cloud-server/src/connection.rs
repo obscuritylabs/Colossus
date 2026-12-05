@@ -95,7 +95,7 @@ impl RuntimeConnection for Connection {
             .await
             .map_err(|_| Status::deadline_exceeded("hello timeout"))??
             .ok_or_else(|| Status::invalid_argument("hello required"))?;
-        let Some(runtime_frame::Body::Hello(hello)) = first.body else {
+        let Some(runtime_frame::Body::Hello(mut hello)) = first.body else {
             return Err(Status::invalid_argument("hello required"));
         };
         if hello.protocol_major != PROTOCOL_MAJOR
@@ -135,6 +135,29 @@ impl RuntimeConnection for Connection {
             Some(inventory)
         };
         let discovery_enabled = inventory.is_some();
+        let tool_interface_profiles = if hello.tool_interface_profiles_json.is_empty() {
+            Vec::new()
+        } else {
+            if hello.tool_interface_profiles_json.len() > 64 * 1024 {
+                return Err(Status::invalid_argument(
+                    "oversized tool interface profiles",
+                ));
+            }
+            let profiles: Vec<colossus_sdk::ToolInterfaceProfile> =
+                decode(&hello.tool_interface_profiles_json)
+                    .map_err(|_| Status::invalid_argument("invalid tool interface profiles"))?;
+            if profiles.len() > 64 {
+                return Err(Status::invalid_argument("too many tool interface profiles"));
+            }
+            profiles
+        };
+        // A legacy Hello can report generic capabilities, but cannot bind an
+        // explicit interface to this authenticated connection's execution roles.
+        if tool_interface_profiles.is_empty() {
+            hello
+                .capabilities
+                .retain(|cap| cap != colossus_cloud_protocol::CODE_MODE_CAPABILITY);
+        }
         let resource_enabled = hello
             .capabilities
             .iter()
@@ -153,7 +176,7 @@ impl RuntimeConnection for Connection {
             .any(|cap| cap == colossus_cloud_protocol::TERMINAL_CAPABILITY);
         let connection_id = format!("{}-{}", self.0.replica_id, uuid::Uuid::now_v7().simple());
         let key = format!("{}:{}", node.project_id, node.node_id);
-        let lease = self
+        let mut lease = self
             .0
             .repo
             .storage()
@@ -166,6 +189,7 @@ impl RuntimeConnection for Connection {
             )
             .await
             .map_err(status)?;
+        lease.capabilities.clone_from(&hello.capabilities);
         let prepared = async {
             // Keep remote HTTP replicas' capability discovery bound to this exact
             // authenticated connection generation, rather than their local map.
@@ -224,6 +248,7 @@ impl RuntimeConnection for Connection {
                     body: Some(control_frame::Body::Welcome(wire::ConnectionWelcome {
                         protocol_major: PROTOCOL_MAJOR,
                         connection_id: connection_id.clone(),
+                        tool_interface_readback: true,
                     })),
                 }))
                 .await
@@ -264,6 +289,7 @@ impl RuntimeConnection for Connection {
                     resource_enabled,
                     model_catalog_enabled,
                     transcript_enabled,
+                    tool_interface_profiles,
                 },
                 inbound,
                 &sender,
@@ -304,6 +330,7 @@ struct ConnectionScope {
     resource_enabled: bool,
     model_catalog_enabled: bool,
     transcript_enabled: bool,
+    tool_interface_profiles: Vec<colossus_sdk::ToolInterfaceProfile>,
 }
 async fn serve_connection(
     state: Arc<State>,
@@ -320,6 +347,7 @@ async fn serve_connection(
         resource_enabled,
         model_catalog_enabled,
         transcript_enabled,
+        tool_interface_profiles,
     } = scope;
     let mut last_heartbeat = Instant::now();
     let mut sent = HashSet::new();
@@ -477,6 +505,13 @@ async fn serve_connection(
             {
                 if sent.len() >= 4096 {
                     return Err(Status::resource_exhausted("connection command limit"));
+                }
+                if !repo
+                    .prepare_fleet_dispatch(&node, &command, &tool_interface_profiles)
+                    .await
+                    .map_err(status)?
+                {
+                    continue;
                 }
                 let bytes = encode(&command.command)
                     .map_err(|_| Status::invalid_argument("invalid command"))?;

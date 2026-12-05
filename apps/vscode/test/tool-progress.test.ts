@@ -34,6 +34,20 @@ function event(
   });
 }
 
+test("released child activity retains its cell identity and uncertain outcome without a preview", () => {
+  const [child] = toolProgress(
+    [],
+    event("run-a", 4n, ToolActivityState.TOOL_ACTIVITY_STATE_OUTCOME_UNKNOWN, {
+      parentCallId: "cell-1",
+      childOrdinal: 2,
+      preview: "unreleased",
+    }),
+  );
+  assert.equal(child?.parentCallId, "cell-1");
+  assert.equal(child.childOrdinal, 2);
+  assert.equal(child.preview, undefined);
+});
+
 test("tool progress preserves the canonical human summary without a client tool-name map", () => {
   const summary = "Mapped repository structure";
   const tools = toolProgress(

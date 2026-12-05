@@ -182,6 +182,102 @@ fn project_admins_can_add_loopback_http_connections_but_external_http_is_rejecte
 }
 
 #[test]
+fn retained_code_mode_upgrades_legacy_settings_without_replacing_project_edits() {
+    use colossus_contracts::ToolInterface::{CodeOnly, Direct, Hybrid};
+    let mut legacy_seed = configuration();
+    legacy_seed.runtime.agent.max_turns = 5;
+    legacy_seed
+        .runtime
+        .access
+        .actions
+        .allow
+        .retain(|action| action != "code.output.release");
+    let mut input = public_configuration(legacy_seed.clone()).configuration;
+    input.models.profiles.get_mut("main").unwrap().model = "retained-model".into();
+    let saved = reviewed_configuration(&legacy_seed, input, &legacy_seed).unwrap();
+
+    let mut wire = serde_json::to_value(&saved).unwrap();
+    wire["runtime"]["agent"] = json!({"maxTurns": 5});
+    let legacy: ChatProjectConfig = serde_json::from_value(wire).unwrap();
+    let mut deployment = legacy_seed;
+    deployment
+        .runtime
+        .access
+        .actions
+        .allow
+        .insert(0, "code.output.release".into());
+    deployment.runtime.agent.tool_interface = Hybrid;
+    deployment.runtime.agent.allowed_tool_interfaces = vec![Direct, Hybrid, CodeOnly];
+    deployment
+        .runtime
+        .agent
+        .role_tool_interfaces
+        .insert("primary".into(), CodeOnly);
+
+    let actual = effective_retained_configuration(legacy, &deployment).unwrap();
+    let mut expected = saved;
+    expected.runtime.agent = deployment.runtime.agent;
+    expected.runtime.access.actions.allow = deployment.runtime.access.actions.allow;
+    assert_eq!(
+        serde_json::to_value(actual).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
+#[test]
+fn retained_code_mode_cannot_grant_or_keep_authority_absent_from_the_deployment() {
+    use colossus_contracts::ToolInterface::{CodeOnly, Direct};
+    let mut deployment = configuration();
+    deployment
+        .runtime
+        .access
+        .actions
+        .allow
+        .retain(|action| action != "code.output.release");
+    deployment.runtime.agent.allowed_tool_interfaces = vec![Direct];
+    let mut retained = deployment.clone();
+    retained
+        .runtime
+        .access
+        .actions
+        .allow
+        .push("code.output.release".into());
+    retained.runtime.agent.tool_interface = CodeOnly;
+    retained
+        .runtime
+        .agent
+        .allowed_tool_interfaces
+        .push(CodeOnly);
+    retained
+        .runtime
+        .agent
+        .role_tool_interfaces
+        .insert("primary".into(), CodeOnly);
+    let actual = effective_retained_configuration(retained.clone(), &deployment).unwrap();
+    assert_eq!(
+        serde_json::to_value(actual).unwrap(),
+        serde_json::to_value(&deployment).unwrap()
+    );
+
+    let mut extra_action = retained.clone();
+    extra_action
+        .runtime
+        .access
+        .actions
+        .allow
+        .push("process.run".into());
+    assert!(matches!(
+        effective_retained_configuration(extra_action, &deployment),
+        Err(CloudError::Storage)
+    ));
+    retained.runtime.agent.max_turns += 1;
+    assert!(matches!(
+        effective_retained_configuration(retained, &deployment),
+        Err(CloudError::Storage)
+    ));
+}
+
+#[test]
 fn retained_settings_cannot_replace_operator_authority() {
     let seed = configuration();
     let mut input = public_configuration(seed.clone()).configuration;

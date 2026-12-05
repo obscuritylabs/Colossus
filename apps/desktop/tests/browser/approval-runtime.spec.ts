@@ -37,8 +37,10 @@ async function removePrivateFixture(path: string): Promise<void> {
   });
 }
 
-for (const invocation of ["foreground", "managed"] as const) {
+for (const invocation of ["foreground", "managed", "code"] as const) {
   for (const outcome of ["allow", "always", "deny", "cancel"] as const) {
+    const codeMode = invocation === "code";
+    if (codeMode && outcome !== "allow") continue;
     test(`browser → production review adapter → authenticated worker and broker: ${invocation} ${outcome}`, async ({
       page,
     }) => {
@@ -72,7 +74,7 @@ for (const invocation of ["foreground", "managed"] as const) {
           // Exercise the shared collector's former ten-second deadline on Unix.
           // Windows' same effect budget also includes AppContainer setup and its
           // seven-second cleanup reserve; don't spend that headroom on test sleep.
-          outcome === "allow" && process.platform !== "win32",
+          outcome === "allow" && !codeMode && process.platform !== "win32",
         );
         if (outcome === "always") {
           // Keep this case literal: the other cases intentionally exercise
@@ -86,6 +88,14 @@ for (const invocation of ["foreground", "managed"] as const) {
         const call =
           requests.length === 1 ||
           (outcome === "always" && requests.length % 2 === 1);
+        const shellRequest = {
+          command: script,
+          ...(invocation === "managed"
+            ? { yield_time_ms: 30000, lifetime: "run" }
+            : {}),
+          cwd: ".",
+          justification: "Verify command approval with a local marker.",
+        };
         const delta = call
           ? {
               tool_calls: [
@@ -94,16 +104,14 @@ for (const invocation of ["foreground", "managed"] as const) {
                   id: "approval-command",
                   type: "function",
                   function: {
-                    name: "shell_run",
-                    arguments: JSON.stringify({
-                      command: script,
-                      ...(invocation === "managed"
-                        ? { yield_time_ms: 30000, lifetime: "run" }
-                        : {}),
-                      cwd: ".",
-                      justification:
-                        "Verify command approval with a local marker.",
-                    }),
+                    name: codeMode ? "code_exec" : "shell_run",
+                    arguments: JSON.stringify(
+                      codeMode
+                        ? {
+                            code: `await tools.call("shell.run", ${JSON.stringify(shellRequest)}); return "nested-shell-finished";`,
+                          }
+                        : shellRequest,
+                    ),
                   },
                 },
               ],
@@ -123,7 +131,12 @@ for (const invocation of ["foreground", "managed"] as const) {
       const processes = new AcceptanceProcesses();
       const bridge = processes.start(
         process.env.COLOSSUS_APPROVAL_TEST_BRIDGE!,
-        [sidecar, root, `http://127.0.0.1:${address.port}/v1`],
+        [
+          sidecar,
+          root,
+          `http://127.0.0.1:${address.port}/v1`,
+          ...(codeMode ? ["code-mode-acceptance"] : []),
+        ],
         {
           cwd: workspace,
           env: {
@@ -184,7 +197,16 @@ for (const invocation of ["foreground", "managed"] as const) {
           })
           .toBeGreaterThan(0);
         expect(lines.shift(), diagnostic).toEqual({ ready: true });
-        expect(requests[0]).toContain("justification");
+        if (codeMode) {
+          const request = JSON.parse(requests[0]!) as {
+            tools: { function: { name: string } }[];
+          };
+          expect(request.tools.map((tool) => tool.function.name)).toEqual([
+            "code_exec",
+          ]);
+        } else {
+          expect(requests[0]).toContain("justification");
+        }
         expect(await readFile(marker, "utf8").catch(() => "")).toBe("");
         expect(await readFile(startedMarker, "utf8").catch(() => "")).toBe("");
         await page.exposeFunction("nativeCommandApproval", invoke);
@@ -208,6 +230,10 @@ for (const invocation of ["foreground", "managed"] as const) {
           name: "Full prepared argument vector, executable first",
         });
         await expect(full).toContainText("COMMAND_TAIL");
+        if (codeMode) {
+          await page.reload();
+          await expect(full).toContainText("COMMAND_TAIL");
+        }
         await expect(
           page.getByText("Verify command approval with a local marker.", {
             exact: true,
@@ -260,18 +286,58 @@ for (const invocation of ["foreground", "managed"] as const) {
             "stale or unavailable",
           );
         }
-        const { activity, terminal } = (await invoke("released_activity")) as {
+        const { activity, terminal, toolInterface } = (await invoke(
+          "released_activity",
+        )) as {
           activity: {
             name: string;
             state: string;
+            callId: string;
             input: string | null;
             preview: string | null;
+            parentCallId: string | null;
+            childOrdinal: number | null;
           }[];
           terminal: { status: string; reason: string; outcome: string | null };
+          toolInterface: string;
         };
         const shell = activity.filter((item) => item.name === "shell.run");
         expect(shell.length).toBeGreaterThan(0);
         expect(shell.every((item) => item.input === null)).toBe(true);
+        if (codeMode) {
+          expect(toolInterface).toBe("code_only");
+          expect(shell.filter((item) => item.state === "Completed")).toEqual([
+            expect.objectContaining({
+              parentCallId: "approval-command",
+              childOrdinal: 1,
+            }),
+          ]);
+          expect(activity).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                name: "code.exec",
+                state: "Completed",
+                callId: "approval-command",
+              }),
+            ]),
+          );
+          expect(requests).toHaveLength(2);
+          const followup = JSON.parse(requests[1]!) as {
+            messages: {
+              role: string;
+              tool_call_id?: string;
+              content: unknown;
+            }[];
+          };
+          expect(
+            followup.messages.filter((message) => message.role === "tool"),
+          ).toEqual([
+            expect.objectContaining({
+              tool_call_id: "approval-command",
+              content: expect.stringContaining("nested-shell-finished"),
+            }),
+          ]);
+        }
         const released = JSON.stringify(shell);
         for (const withheld of [
           "fixture-private-token",
@@ -307,10 +373,16 @@ for (const invocation of ["foreground", "managed"] as const) {
             reason: "completed",
             outcome: "Known",
           });
-          expect(JSON.parse(completed!.preview!)).toMatchObject({
-            exit_code: 0,
-            command_details_withheld: true,
-          });
+          if (codeMode) {
+            // Nested completion exposes the outcome and lineage. The worker
+            // keeps the child's raw result out of the public run feed.
+            expect(completed!.preview).toBeNull();
+          } else {
+            expect(JSON.parse(completed!.preview!)).toMatchObject({
+              exit_code: 0,
+              command_details_withheld: true,
+            });
+          }
           if (outcome === "allow") {
             expect(await readFile(marker, "utf8")).toBe(
               process.platform === "win32" ? "approved\r\n" : "approved\n",

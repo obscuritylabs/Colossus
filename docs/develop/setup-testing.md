@@ -69,10 +69,22 @@ node smoke.cjs
 Run live tests in a copied deployment tree under the primary checkout's ignored
 `.local/tests/<task>/`; record the exact Compose project before allocating resources.
 Verify restart retains the same conversation, then use `docker compose down --volumes`
-to remove only the disposable test project. `compose-smoke.yml` owns Linux smoke
-and initializer checks; pre-merge acceptance also checks initialization on Windows.
-The workflow is testing only, never a deployment service. It uses published preview.5
-images as its adapter compatibility baseline; current-source runtime gates remain separate.
+to remove only the disposable test project. This lane tests the current adapter
+against the published preview.5 server and documentation images.
+
+For the Code Mode lane, build the Control Plane image from the PR checkout:
+
+```sh
+docker build -f deploy/control-plane/Dockerfile --build-arg PROFILE=dev -t colossus-control-plane:compose-smoke-source .
+```
+
+Repeat the steps in a fresh deployment tree with a separate project name and
+host ports. Set `COLOSSUS_SERVER_IMAGE=colossus-control-plane:compose-smoke-source`
+in the process environment and pass `-EnableCodeMode` to both PowerShell
+scripts. Check that `code-evaluator` is healthy. The smoke test requests a
+Code-only run and checks its interface again after restart. The ordinary
+`compose-smoke.yml` workflow runs both Linux lanes. Pre-merge acceptance also
+checks default initialization on Windows.
 
 ### Keep test artifacts together
 

@@ -120,6 +120,7 @@ impl ModelSelection {
         };
         Ok((
             WorkflowAgentOptions {
+                tool_interface: self.options.tool_interface,
                 model_profile: configured,
                 reasoning_effort: self
                     .options
@@ -178,6 +179,66 @@ impl From<ModelSelection> for TurnModelSelection {
 }
 
 impl ModelSelections {
+    pub(super) fn tool_interface_command(
+        &self,
+        session: &str,
+        argument: &str,
+        profile: &colossus_contracts::ToolInterfaceProfile,
+        research_default: colossus_contracts::ToolInterface,
+    ) -> Result<HostCommandResult, String> {
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| "model selection lock is poisoned")?;
+        let argument = argument.trim();
+        let mut selection = state.entries.get(session).cloned().unwrap_or_default();
+        if !argument.is_empty() {
+            let requested = if argument == "default" {
+                None
+            } else {
+                Some(crate::cli::parse_tool_interface(argument)?)
+            };
+            if requested.is_some_and(|value| !profile.allowed_interfaces.contains(&value)) {
+                return Err(profile
+                    .unavailable_reason
+                    .clone()
+                    .unwrap_or_else(|| "This interface is unavailable.".into()));
+            }
+            selection.options.tool_interface = requested;
+            if !state.entries.contains_key(session) && state.entries.len() >= 128 {
+                return Err("model selection session limit reached".into());
+            }
+            state.revision += 1;
+            selection.revision = state.revision;
+            state.pending.remove(session);
+            if selection.options == WorkflowAgentOptions::default() && selection.terminal.is_none()
+            {
+                state.entries.remove(session);
+            } else {
+                state.entries.insert(session.into(), selection.clone());
+            }
+        }
+        let effective = selection
+            .options
+            .tool_interface
+            .unwrap_or(profile.default_interface);
+        let mut status = json!({
+            "effective": effective,
+            "default": profile.default_interface,
+            "allowed": profile.allowed_interfaces,
+            "unavailable_reason": profile.unavailable_reason,
+        });
+        if research_default != profile.default_interface {
+            status["research_default"] = json!(research_default);
+            status["research_effective"] =
+                json!(selection.options.tool_interface.unwrap_or(research_default));
+        }
+        Ok(HostCommandResult::document(document_from_json(
+            &status,
+            Some("Tool interface"),
+        )))
+    }
+
     pub(super) fn for_turn(
         &self,
         request: &mut InteractiveRunRequest,
@@ -449,6 +510,70 @@ mod tests {
     use super::*;
     use colossus_contracts::{ModelCapabilities, ModelLimits};
 
+    #[test]
+    fn tool_interface_is_an_independent_validated_session_preference() {
+        use colossus_contracts::{ToolInterface, ToolInterfaceProfile};
+        let selections = ModelSelections::default();
+        let profile = ToolInterfaceProfile {
+            role: "primary".into(),
+            default_interface: ToolInterface::Direct,
+            allowed_interfaces: vec![ToolInterface::Direct, ToolInterface::CodeOnly],
+            unavailable_reason: Some("Restricted by operator".into()),
+        };
+        selections
+            .tool_interface_command("one", "code-only", &profile, ToolInterface::CodeOnly)
+            .unwrap();
+        assert_eq!(
+            selections.get("one").unwrap().options.tool_interface,
+            Some(ToolInterface::CodeOnly)
+        );
+        assert!(
+            selections
+                .get("two")
+                .unwrap()
+                .options
+                .tool_interface
+                .is_none()
+        );
+        assert!(
+            selections
+                .tool_interface_command("one", "hybrid", &profile, ToolInterface::CodeOnly)
+                .is_err()
+        );
+        assert_eq!(
+            selections.get("one").unwrap().options.tool_interface,
+            Some(ToolInterface::CodeOnly)
+        );
+        let cleared = selections
+            .tool_interface_command("one", "default", &profile, ToolInterface::CodeOnly)
+            .unwrap();
+        let [PresentationBlock::Card { body, .. }] = cleared.document.blocks.as_slice() else {
+            panic!("expected selector card");
+        };
+        let [PresentationBlock::KeyValue(rows)] = body.as_slice() else {
+            panic!("expected selector fields");
+        };
+        for (label, value) in [
+            ("Effective", "direct"),
+            ("Research default", "code_only"),
+            ("Research effective", "code_only"),
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|(name, text)| name == label && text == value)
+            );
+        }
+
+        assert!(
+            selections
+                .get("one")
+                .unwrap()
+                .options
+                .tool_interface
+                .is_none()
+        );
+    }
+
     fn route(profile: &str) -> ProviderRoute {
         ProviderRoute {
             role: "primary".into(),
@@ -474,6 +599,7 @@ mod tests {
 
     fn options(profile: &str) -> WorkflowAgentOptions {
         WorkflowAgentOptions {
+            tool_interface: None,
             model_profile: Some(profile.into()),
             reasoning_effort: None,
         }

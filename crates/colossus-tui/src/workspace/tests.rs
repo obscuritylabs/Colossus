@@ -202,6 +202,7 @@ fn a_page_requested_before_recovery_cannot_replace_the_refreshed_cursor() {
 
 fn delta(id: &str, text: &str) -> HostEvent {
     HostEvent::Run(RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: format!("run-{id}"),
         session_id: id.into(),

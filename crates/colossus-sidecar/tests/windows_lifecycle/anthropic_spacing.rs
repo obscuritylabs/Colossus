@@ -110,6 +110,7 @@ async fn native_anthropic_tool_turns_keep_public_paragraphs_and_private_provider
 async fn check_stream(client: &Colossus) -> Result<String, String> {
     let created = client
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: Vec::new(),

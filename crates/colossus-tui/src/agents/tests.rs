@@ -30,6 +30,7 @@ fn update(state: &mut TuiState, job: SubagentJob) {
     handle_run_event(
         state,
         RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: "parent-run".into(),
             session_id: job.session_id.clone(),

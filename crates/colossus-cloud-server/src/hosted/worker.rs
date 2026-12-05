@@ -5,8 +5,11 @@ use colossus_cloud::{
     storage::{ConnectionLease, EntityKind, EntityQuery},
 };
 use colossus_cloud_executor::{ExecutionResources, compact_cancellation, compact_snapshot};
-use colossus_cloud_protocol::{CloudReply, encode};
-use colossus_sdk::{AgentRunClient, ApiErrorCode, GetRunRequest, WatchRunRequest};
+use colossus_cloud_protocol::{CloudReply, Command, ResourceOperation, encode};
+use colossus_sdk::{
+    AgentRunClient, ApiError, ApiErrorCode, ApiErrorReason, ApiOutcomeCertainty, GetRunRequest,
+    WatchRunRequest,
+};
 use futures::StreamExt;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -89,7 +92,7 @@ async fn serve(
     node: CloudNode,
     lease: ConnectionLease,
     live: Arc<LiveRuntime>,
-    resources: ExecutionResources,
+    mut resources: ExecutionResources,
 ) -> std::result::Result<(), CloudError> {
     let store = repo.storage();
     let runs = live.runtime.runs();
@@ -123,7 +126,20 @@ async fn serve(
             for command in commands {
                 if !repo.command_dispatchable(&node, &command).await? { continue; }
                 live.touch();
-                let mut reply = colossus_cloud_executor::execute(runs.as_ref(), command.command).await;
+                if matches!(&command.command, Command::Create { request } if request.tool_interface.is_some() || live.requests_code(request)) {
+                    live.verify_tool_placement().await?;
+                }
+                let mut reply = if matches!(&command.command, Command::Create { request } if live.requests_code(request))
+                    && !live.code_mode_ready().await?
+                {
+                    if live.evaluator.is_some() && live.runtime.runtime().code_mode_available() {
+                        // Keep the exact request pending through transient evaluator failure.
+                        continue;
+                    }
+                    unsupported_code_mode()
+                } else {
+                    colossus_cloud_executor::execute(runs.as_ref(), command.command).await
+                };
                 if matches!(&reply, CloudReply::Failed { error } if error.retryable && matches!(error.code, ApiErrorCode::Unavailable | ApiErrorCode::ResourceExhausted)) {
                     // Reconcile the same durable idempotency identity when capacity returns.
                     continue;
@@ -145,6 +161,12 @@ async fn serve(
             }
             for request in store.resource_take(&lease, now()).await? {
                 live.touch();
+                if matches!(&request.operation, ResourceOperation::Context | ResourceOperation::ModelCatalog {}) {
+                    live.verify_tool_placement().await?;
+                    resources.tool_interface_profiles = live.tool_interface_profiles(&node, live.code_mode_ready().await?);
+                    resources.capabilities = super::pool::capabilities(super::code_mode::advertises_code(&resources.tool_interface_profiles));
+                    live.verify_tool_placement().await?;
+                }
                 let reply = resources.execute_with_runs(request.operation, runs.as_ref()).await;
                 store.resource_complete(&lease, &request.request_id, reply, now()).await?;
             }
@@ -170,6 +192,20 @@ async fn serve(
     }.await;
     observers.shutdown().await;
     result
+}
+
+fn unsupported_code_mode() -> CloudReply {
+    CloudReply::Failed {
+        error: ApiError {
+            code: ApiErrorCode::FailedPrecondition,
+            reason: ApiErrorReason::InvalidArgument,
+            message: "This Hosted placement cannot execute the requested tool interface.".into(),
+            correlation_id: None,
+            retryable: false,
+            outcome: ApiOutcomeCertainty::Known,
+            violations: Vec::new(),
+        },
+    }
 }
 
 async fn observe(

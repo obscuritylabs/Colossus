@@ -23,6 +23,7 @@ fn report(run_id: &str, usage: Option<ProviderUsage>) -> RunTokenUsage {
 
 fn phase(run_id: &str) -> RunEventEnvelope {
     RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: run_id.into(),
         session_id: "019f-test".into(),

@@ -1,3 +1,5 @@
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
+
 export type ConnectionState =
   | "connected"
   | "disconnected"
@@ -247,6 +249,14 @@ export interface DesktopStatus {
   additionalCaBundle: CaBundleStatus;
   clientIdentity: ClientIdentityStatus;
   capabilities: DesktopCapabilities;
+  toolInterfaceProfiles?: readonly DesktopToolInterfaceProfile[];
+}
+
+export interface DesktopToolInterfaceProfile {
+  role: string;
+  defaultInterface: ToolInterface;
+  allowedInterfaces: readonly ToolInterface[];
+  unavailableReason?: string;
 }
 
 export interface AlwaysOnProfile {
@@ -325,6 +335,7 @@ export interface ClientIdentityStatus {
 export interface DesktopCapabilities {
   goal?: boolean;
   research?: boolean;
+  codeMode?: boolean;
   delegation: boolean;
   plugins: boolean;
   pluginSkillSelection?: boolean;
@@ -883,6 +894,8 @@ export type RunTerminal =
 
 export interface Run {
   runId: string;
+  /** Effective model-facing tool interface reported by the runtime. */
+  toolInterface?: ToolInterface;
   sessionId: string;
   title: string;
   /** Present for a canonical thread title, including its opening title at revision zero. */
@@ -1145,6 +1158,8 @@ export type ToolActivityState =
 
 export interface ToolActivity {
   callId: string;
+  parentCallId?: string;
+  childOrdinal?: number;
   toolName: string;
   state: ToolActivityState;
   summary: string;
@@ -1293,6 +1308,7 @@ export const USE_CONFIGURED_MAX_TURNS = 0;
 export interface CreateRunRequest {
   modelProfile?: string;
   reasoningEffort?: ReasoningEffort;
+  toolInterface?: ToolInterface;
   prompt: string;
   pluginMentionsResolved?: boolean;
   pluginSkillIds?: string[];

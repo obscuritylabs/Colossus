@@ -195,6 +195,7 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         }
         let terminal = Terminal::start(command);
         terminal.wait("Enter sends");
+        terminal.command("/tool-interface code-only", "code_only");
         open_picker(&terminal, "/model", "Models · 2 configured");
         terminal.send(b"\x1b[200~deep\x1b[201~");
         // The unfiltered list already contains live-deep. Observe the pasted
@@ -238,7 +239,9 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         terminal.command("/model fast", "low reasoning");
         terminal.command("/effort high", "high reasoning");
         terminal.command("/model fast", "high reasoning");
+        terminal.command("/tool-interface direct", "Tool interface");
         terminal.command("Continue this same conversation", "MODEL_TUI_TURN_2_OK");
+        terminal.command("/tool-interface default", "Tool interface");
         terminal.command("/model default", "low reasoning");
         terminal.command("Return to the configured default", "MODEL_TUI_TURN_3_OK");
         let mut requests = deep_requests.join().unwrap();
@@ -255,10 +258,15 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
                 .contains("Remember this first turn")
         );
         assert!(
-            requests
+            requests[1..]
                 .iter()
                 .all(|request| request["tools"].as_array().is_none_or(Vec::is_empty))
         );
+        let strict_tools = requests[0]["tools"]
+            .as_array()
+            .expect("code-only provider tools");
+        assert_eq!(strict_tools.len(), 1);
+        assert_eq!(strict_tools[0]["function"]["name"], "code_exec");
         println!(
             "{} TUI verified three provider requests, changed model/effort, restored defaults, retained history and tool ceiling",
             if worker_host { "worker" } else { "embedded" }

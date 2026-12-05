@@ -184,8 +184,8 @@ aliases or affected scope fail closed. No blanket chrono ignore is added to
 
 The approved all-features reverse graphs bind parent versions, sources, features
 and normal/build/dev/target edges. The direct Cloud server consumer also binds
-all 124 Rust source files, including files without a literal chrono reference;
-even unrelated Rust edits in that crate require independent scope review before
+every Rust source file, including files without a literal chrono reference.
+Even unrelated Rust edits in that crate require independent scope review before
 updating those bindings. Its lexical reference inventory is not whole-program
 proof. Revalidation cannot extend the approved expiry, package, advisory or parent
 scope by mechanically refreshing hashes.
@@ -210,17 +210,28 @@ Keep full acceptance at the end of development:
    gh pr edit PR_NUMBER --add-label ci:full
    ```
 
-A cheap Linux eligibility job checks writer permission, non-draft status, the exact head
-and its successful PR gate before allocating acceptance runners. Current policy requires
-**all** pre-merge acceptance and packaging jobs, including for small or documentation-only
-PRs; routine path selection does not implement a lighter pre-merge tier. Shared CI and
-toolchain changes can affect every consumer and need broad evidence.
+A Linux eligibility job checks writer permission, non-draft status, the exact head
+and its successful PR gate before allocating acceptance runners. Every authorized
+PR runs the standard pre-merge acceptance and packaging jobs, including for
+documentation-only changes. Package-sensitive changes also run the six installed
+Code Mode checks described below. Their classifier comes from the PR base revision
+and checks both paths on a rename. A change to the classifier, a base that predates
+it, or an incomplete changed-file list selects all six packages.
 
 Linux's complete Rust/native sandbox suite runs on Ubuntu 24.04 with an exact-path
 AppArmor profile granting the temporary root-owned CLI Linux user-namespace authority.
 Control Plane server acceptance runs on Linux. The Linux Rust gate covers OIDC-to-runtime
 transport and cross-replica terminal recovery. The Linux Desktop gate exercises cloud
 connection and disconnect through a native Managed Local sidecar.
+The Code Mode restricted-worker test runs in the complete Linux Rust suite and
+in the macOS and Windows native runtime jobs. It launches the platform's real
+isolated JavaScript worker and checks brokered tool access and denial.
+For package-sensitive changes, the installed Code Mode matrix builds and runs
+the native CLI on x64 and Arm64 for Linux, macOS and Windows. Each job exercises
+the installed CLI in Hybrid and Code-only mode with an empty executable search
+path. The macOS jobs verify the binary signature. Production Windows signing
+uses the protected release workflow.
+
 Three macOS jobs run concurrently: native sandbox/sidecar acceptance, Desktop acceptance
 and Desktop packaging. The native job exercises real sidecar bootstrap, pinned gRPC,
 guardian lifecycle, native terminals and sandboxing. Desktop acceptance lints/tests the
@@ -292,7 +303,9 @@ acceptance. Annotated `vX.Y.Z` or approved `vX.Y.Z-preview.N` tags must point to
 and satisfy the source-version/changelog rules in
 [release operations](releasing.md#prepare-a-stable-version). Each target runs security
 acceptance, a locked release build, archive/checksum creation, clean installation,
-offline echo/audit and signed-bundle smoke. The exact source generates changelog and
+offline echo/audit, installed Code Mode and signed-bundle smoke. The Code Mode
+fixture verifies Hybrid and Code Only against a local provider with the packaged
+worker. The exact source generates changelog and
 draft notes retained in `release-history`; see [changelog generation](releasing.md#generate-the-changelog-and-release-notes).
 
 Each of the six CLI release jobs has a 90-minute deadline for native security

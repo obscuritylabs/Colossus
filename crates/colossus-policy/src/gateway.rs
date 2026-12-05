@@ -1,7 +1,66 @@
 use super::*;
 use colossus_ports::RunControl;
 
+mod code_output;
 mod fence;
+
+fn release_denial_reason(
+    request: &EffectRequest,
+    decision: &PolicyDecision,
+    bytes: usize,
+) -> Option<String> {
+    if request.context.code_cell.is_some() {
+        if decision.outcome != DecisionOutcome::Allow {
+            return Some("nested tool output was denied by policy".into());
+        }
+        if !decision.obligations.required_redactions.is_empty() {
+            return Some("nested tool output requires redaction".into());
+        }
+        if u64::try_from(bytes).map_or(true, |total| total > decision.obligations.max_output_bytes)
+        {
+            return Some("nested tool output exceeded the release policy limit".into());
+        }
+    }
+    mcp_tasks::release_denial_reason(request, decision, bytes)
+}
+
+// External decisions and adapter diagnostics can echo quarantined content.
+// All enforcement and permit/proof binding use the original decision.
+fn nested_audit_receipt(mut payload: Value) -> Value {
+    if let Some(fields) = payload.as_object_mut() {
+        for name in [
+            "decision_id",
+            "policy_revision",
+            "reason",
+            "message",
+            "code",
+            "media_type",
+        ] {
+            if let Some(Value::String(text)) = fields.remove(name) {
+                fields.insert(
+                    format!("{name}_hash"),
+                    Value::String(sha256_hex(text.as_bytes())),
+                );
+            }
+        }
+    }
+    payload
+}
+
+fn approval_view<'a>(
+    request: &EffectRequest,
+    decision: &'a PolicyDecision,
+) -> std::borrow::Cow<'a, PolicyDecision> {
+    if request.context.code_cell.is_none() {
+        return std::borrow::Cow::Borrowed(decision);
+    }
+    let mut review = decision.clone();
+    review.decision_id = sha256_hex(review.decision_id.as_bytes());
+    review.policy_revision = sha256_hex(review.policy_revision.as_bytes());
+    review.reason = "Operator approval is required for this code-cell operation.".into();
+    review.obligations.audit_labels.clear();
+    std::borrow::Cow::Owned(review)
+}
 
 tokio::task_local! {
     static RUN_EFFECT_INTERRUPTION: RunControl;
@@ -86,6 +145,9 @@ enum StreamSinkFailure {
 }
 
 fn risk_auto_ineligibility(request: &EffectRequest) -> Option<&'static str> {
+    if request.context.code_cell.is_some() {
+        return Some("Risk-auto review is disabled for effects nested in a code cell.");
+    }
     if !matches!(
         request.actor.actor_type,
         ActorType::Model | ActorType::Subagent
@@ -232,7 +294,13 @@ impl QuarantinedEffectObserver for GatewayStreamSink<'_> {
         self.sequence = self.sequence.saturating_add(1);
         let released = match self
             .gateway
-            .release_stream_chunk(self.request, &self.obligations, self.sequence, &result)
+            .release_stream_chunk(
+                self.request,
+                &self.obligations,
+                self.sequence,
+                self.total_bytes,
+                &result,
+            )
             .await
         {
             Ok(released) => released,
@@ -414,7 +482,10 @@ impl EffectGateway {
                 .await;
             return Ok(false);
         };
-        match evaluator.evaluate(request, decision).await {
+        match evaluator
+            .evaluate(request, &approval_view(request, decision))
+            .await
+        {
             Ok(assessment) => {
                 let reason = assessment.reason.trim();
                 if reason.is_empty() || reason.chars().count() > 1_000 {
@@ -516,7 +587,11 @@ impl EffectGateway {
             event_type: event_type.into(),
             actor: request.actor.clone(),
             context: request.context.clone(),
-            payload,
+            payload: if request.context.code_cell.is_some() {
+                nested_audit_receipt(payload)
+            } else {
+                payload
+            },
         })?;
         Ok(())
     }
@@ -541,6 +616,8 @@ impl EffectGateway {
     }
 
     async fn decide(&self, request: &EffectRequest) -> Result<PolicyDecision, GatewayError> {
+        let private_decision =
+            request.action == "code.output.release" || request.context.code_cell.is_some();
         let decision = match async {
             let policy_request = self.kernel.policy_projection(request)?;
             self.policy
@@ -552,11 +629,16 @@ impl EffectGateway {
         {
             Ok(decision) => decision,
             Err(error) => {
+                let message = if private_decision {
+                    "code release policy unavailable".to_owned()
+                } else {
+                    error.to_string()
+                };
                 self.event(
                     request,
                     "policy.error.v1",
                     EventClassification::Policy,
-                    json!({"error_kind": "unavailable_or_invalid", "message": error.to_string()}),
+                    json!({"error_kind": "unavailable_or_invalid", "message": message}),
                 )?;
                 self.event(
                     request,
@@ -564,15 +646,24 @@ impl EffectGateway {
                     EventClassification::Effect,
                     json!({"reason": "policy failure; fail closed"}),
                 )?;
-                return Err(error);
+                return Err(if private_decision {
+                    GatewayError::Policy(PolicyError::Unavailable("code policy unavailable".into()))
+                } else {
+                    error
+                });
             }
         };
         if let Err(error) = self.kernel.validate_decision(request, &decision) {
+            let message = if private_decision {
+                "invalid code release decision".to_owned()
+            } else {
+                error.to_string()
+            };
             self.event(
                 request,
                 "policy.error.v1",
                 EventClassification::Policy,
-                json!({"error_kind": "invalid_decision", "message": error.to_string()}),
+                json!({"error_kind": "invalid_decision", "message": message}),
             )?;
             self.event(
                 request,
@@ -580,24 +671,41 @@ impl EffectGateway {
                 EventClassification::Effect,
                 json!({"reason": "invalid policy decision; fail closed"}),
             )?;
-            return Err(error);
+            return Err(if private_decision {
+                GatewayError::Policy(PolicyError::InvalidDecision(
+                    "invalid code policy decision".into(),
+                ))
+            } else {
+                error
+            });
         }
         self.event(
             request,
             "policy.decided.v1",
             EventClassification::Policy,
-            json!({
-                "decision_id": decision.decision_id,
-                "policy_revision": decision.policy_revision,
-                "outcome": decision.outcome,
-                "reason": decision.reason,
-                "audit_labels": decision.obligations.audit_labels,
-                "action": request.action,
-                "phase": request.phase,
-                "sandbox_backend": decision.obligations.sandbox_backend,
-                "require_post_effect": decision.obligations.require_post_effect,
-                "resource_authority": decision.obligations.resource_authority,
-            }),
+            if private_decision {
+                // A remote policy can echo quarantined bytes in any free-text
+                // field, even on denial. Bind the decision by digest only.
+                json!({
+                    "decision_id_hash": sha256_hex(decision.decision_id.as_bytes()),
+                    "policy_revision_hash": sha256_hex(decision.policy_revision.as_bytes()),
+                    "outcome": decision.outcome,
+                    "action": request.action, "phase": request.phase,
+                })
+            } else {
+                json!({
+                    "decision_id": decision.decision_id,
+                    "policy_revision": decision.policy_revision,
+                    "outcome": decision.outcome,
+                    "reason": decision.reason,
+                    "audit_labels": decision.obligations.audit_labels,
+                    "action": request.action,
+                    "phase": request.phase,
+                    "sandbox_backend": decision.obligations.sandbox_backend,
+                    "require_post_effect": decision.obligations.require_post_effect,
+                    "resource_authority": decision.obligations.resource_authority,
+                })
+            },
         )?;
         Ok(decision)
     }
@@ -780,7 +888,12 @@ impl EffectGateway {
                 )?))
             } else {
                 self.approvals
-                    .request_approval(&request, &request_hash, &decision, command_context.as_ref())
+                    .request_approval(
+                        &request,
+                        &request_hash,
+                        &approval_view(&request, &decision),
+                        command_context.as_ref(),
+                    )
                     .await
             };
             let proof = match approval {
@@ -847,7 +960,15 @@ impl EffectGateway {
             decision = self.decide(&request).await?;
         }
         let execution_denial = if decision.outcome != DecisionOutcome::Allow {
-            Some(decision.reason.as_str())
+            Some(if request.context.code_cell.is_some() {
+                "the nested tool was denied by policy"
+            } else {
+                decision.reason.as_str()
+            })
+        } else if request.context.code_cell.is_some()
+            && !decision.obligations.required_redactions.is_empty()
+        {
+            Some("the nested tool requires redaction before execution")
         } else if mcp_tasks::is_task_step(&request)
             && !decision.obligations.required_redactions.is_empty()
         {
@@ -1053,14 +1174,13 @@ impl EffectGateway {
             )?;
             let mut post_decision = self.decide(&post_request).await?;
             let mut denial =
-                mcp_tasks::release_denial_reason(&post_request, &post_decision, result.bytes.len());
+                release_denial_reason(&post_request, &post_decision, result.bytes.len());
             if denial.is_none()
                 && let Some(parent) = mcp_tasks::parent_policy_request(&post_request)?
             {
                 // A follow-up must also respect the originating call's output policy.
                 post_decision = self.decide(&parent).await?;
-                denial =
-                    mcp_tasks::release_denial_reason(&parent, &post_decision, result.bytes.len());
+                denial = release_denial_reason(&parent, &post_decision, result.bytes.len());
             }
             if let Some(reason) = denial {
                 self.event(
@@ -1102,6 +1222,7 @@ impl EffectGateway {
         request: &EffectRequest,
         obligations: &PolicyObligations,
         sequence: u64,
+        total_bytes: usize,
         result: &QuarantinedEffectResult,
     ) -> Result<ReleasedEffectResult, GatewayError> {
         self.verify_started_owner()?;
@@ -1124,22 +1245,22 @@ impl EffectGateway {
                 disclosure_summary(&post_request).await?,
             )?;
             let post_decision = self.decide(&post_request).await?;
-            if post_decision.outcome != DecisionOutcome::Allow {
+            if let Some(reason) = release_denial_reason(&post_request, &post_decision, total_bytes)
+            {
                 self.event(
                     &post_request,
                     "effect.release_denied.v1",
                     EventClassification::Effect,
                     json!({
                         "decision_id": post_decision.decision_id,
-                        "reason": post_decision.reason,
+                        "reason": reason,
                         "content_hash": sha256_hex(&result.bytes),
                         "size": result.bytes.len(),
                         "sequence": sequence,
                     }),
                 )?;
                 return Err(GatewayError::Denied(format!(
-                    "stream chunk post-effect release denied: {}",
-                    post_decision.reason
+                    "stream chunk post-effect release denied: {reason}"
                 )));
             }
         }

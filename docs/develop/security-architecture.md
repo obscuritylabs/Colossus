@@ -241,6 +241,34 @@ worker, and TUI diagnostics. The dangerous full-access finding is emitted on std
 for non-interactive CLI invocations, while JSON stdout remains machine-readable; other
 automatic posture cards remain terminal-oriented.
 
+### Code cells
+
+The run owner resolves the tool interface and computes the eligible child
+catalog. In code-only mode a tool-enabled provider turn receives one evaluator.
+An evidence-only recovery turn receives an empty catalog. The broker uses the
+original run, session, role and tool ceiling for each child. Discovery returns
+only entries in that ceiling. The evaluator cannot grant a tool to itself.
+
+A cell runs QuickJS-NG bytecode interpretation inside a pinned WebAssembly
+guest under Wasmi in a restricted process. The host bounds computation and
+messages and owns child identities, scratch state and image handles. Starting
+or waiting for a cell uses the same provider tool. Each effective child call
+uses its ordinary runtime dispatcher and approval target. A child denial or
+uncertain outcome closes the cell. The journal records child outcomes even
+when the caller disconnects or later code fails.
+
+The `code.output.release` post-effect decision covers the cell's computed
+result before it can enter provider history or commit staged scratch. A pinned
+access profile needs to permit this action. A policy can independently deny
+release or lower its size ceiling. Receipts identify the cell, the call that
+started it and the call that received the output. They retain a digest and
+size for the computed value. A returned image handle references an image the
+child has already released under its own image policy and size ceiling. The
+outer decision governs the handle and caption, and the host resolves the
+handle only within the originating cell. Hosted Chat binds its evaluator connection to the execution lease,
+tenant, run and cell. The fenced runtime retains the credentials and performs
+each authorized operation. [Run tool interfaces](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
+
 ## Adapter confinement
 
 Filesystem paths are canonicalized against exact roots; read output is bounded and

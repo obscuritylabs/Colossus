@@ -9,16 +9,17 @@ import { serverTargets, validateRequest, verifyControlPlaneAssets, savedImageCon
   verifySavedImageConfig, verifyExecutableManifest, executableDescriptorDigest } from "./verify-control-plane-assets.mjs";
 import { readSavedImageConfig } from "./verify-control-plane-assets.mjs";
 
-test("release images and offline bundles retain both Hosted service executables", async () => {
+test("release images and offline bundles retain the Hosted service executables", async () => {
   const workflow = await readFile(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
   const server = workflow.split("  control_plane:\n")[1]?.split("  vscode:\n")[0];
   assert.ok(server, "Control Plane must remain a required release candidate");
-  for (const executable of ["colossus-control-plane", "colossus-chat-anchor"]) {
+  for (const executable of ["colossus-control-plane", "colossus-chat-anchor", "colossus-code-evaluator"]) {
     assert.ok(server.includes(`docker cp "$container:/usr/local/bin/${executable}" "$stage/bin/"`), `${executable} must ship in the matching offline bundle`);
   }
   for (const flag of ["--version", "--help"]) {
     assert.ok(server.includes(`--entrypoint colossus-chat-anchor colossus-control-plane:release ${flag}`), `The actual non-root image must execute the anchor's ${flag}`);
   }
+  assert.match(server, /colossus-code-evaluator serve .*\n[\s\S]*?colossus-code-evaluator check /u);
 });
 
 test("offline bundle README uses a current source and archive-valid links", async () => {

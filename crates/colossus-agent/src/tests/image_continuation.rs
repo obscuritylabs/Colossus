@@ -3,9 +3,9 @@ use colossus_contracts::{
     ImageInputBudget, ImageViewOutput, ModelImageDetail, ModelImageReference,
 };
 
-struct ImageProvider {
-    inner: ScriptedProvider,
-    images: bool,
+pub(super) struct ImageProvider {
+    pub(super) inner: ScriptedProvider,
+    pub(super) images: bool,
 }
 
 #[async_trait]
@@ -27,9 +27,9 @@ impl ModelProvider for ImageProvider {
 }
 
 #[derive(Clone, Copy)]
-struct ReleasedScreenshot {
-    name: &'static str,
-    size_bytes: u64,
+pub(super) struct ReleasedScreenshot {
+    pub(super) name: &'static str,
+    pub(super) size_bytes: u64,
 }
 
 fn image(name: &str, size_bytes: u64) -> ModelImageReference {
@@ -217,7 +217,7 @@ async fn text_only_turn_preserves_canonical_capture_without_resending_old_pixels
     verify_continuation(false, "computer.screenshot", 16 * 1_048_576).await;
 }
 
-fn capture_arguments(name: &str) -> Value {
+pub(super) fn capture_arguments(name: &str) -> Value {
     match name {
         "image.view" => json!({"paths":["fixture.png"]}),
         "computer.screenshot" => {

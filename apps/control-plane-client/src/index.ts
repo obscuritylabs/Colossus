@@ -148,6 +148,7 @@ export interface Interaction {
   };
 }
 export interface Run {
+  tool_interface?: "direct" | "hybrid" | "code_only";
   run_id: string;
   session_id?: string;
   title: string;
@@ -168,6 +169,7 @@ export interface Task {
   created_at?: string;
   updated_at?: string;
   request: {
+    tool_interface?: "direct" | "hybrid" | "code_only";
     input: (
       { text: string; artifact?: never } | { artifact: string; text?: never }
     )[];

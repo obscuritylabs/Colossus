@@ -138,6 +138,7 @@ impl Backend for Reader {
 }
 fn run(id: &str, session: &str) -> Run {
     Run {
+        tool_interface: colossus_sdk::ToolInterface::Direct,
         run_id: id.into(),
         session_id: session.into(),
         title: id.into(),

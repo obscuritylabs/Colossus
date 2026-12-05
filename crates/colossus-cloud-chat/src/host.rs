@@ -68,7 +68,16 @@ impl ChatRuntime {
 
     /// Compose an isolated controlled-tools runtime using the existing durable run API.
     /// Persistent hosted state requires explicit headless journal keys; no OS-store fallback exists.
-    pub fn open(mut options: ChatRuntimeOptions) -> Result<Self, ChatError> {
+    pub fn open(options: ChatRuntimeOptions) -> Result<Self, ChatError> {
+        Self::open_with_evaluator(options, None)
+    }
+
+    /// Supply a trusted placement evaluator to the same controlled-tools runtime.
+    /// Broker calls continue through the existing gateway and caller authority.
+    pub fn open_with_evaluator(
+        mut options: ChatRuntimeOptions,
+        evaluator: Option<Arc<dyn colossus_ports::CodeModeEvaluator>>,
+    ) -> Result<Self, ChatError> {
         if !options
             .credentials
             .matches_tenant(&options.project_id, &options.user_id)
@@ -131,6 +140,11 @@ impl ChatRuntime {
             .with_unavailable_model_roles(options.unavailable_model_roles)
             .with_colossus_home(home.path())
             .map_err(|_| ChatError::StateUnavailable)?;
+        let context = if let Some(evaluator) = evaluator {
+            context.with_code_evaluator(evaluator)
+        } else {
+            context
+        };
         let context = if let Some(shared) = options.shared {
             context
                 .with_oauth_credential_vault(shared.oauth_vault)
@@ -194,7 +208,13 @@ impl ChatRuntime {
             runtime
                 .tool_catalog()
                 .into_iter()
-                .filter_map(|tool| tool["name"].as_str().map(str::to_owned)),
+                .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+                // The virtual wrapper uses precisely the ordinary tool grant above.
+                .chain(
+                    runtime
+                        .code_mode_available()
+                        .then(|| "code.exec".to_owned()),
+                ),
         )
         .map_err(|_| ChatError::InvalidConfiguration)?;
         let caller = CallerContext::authenticated(

@@ -313,7 +313,13 @@ impl ApprovalProvider for PublicInteractionRouter {
         let response = request_interaction(
             &active,
             InteractionKind::Approval,
-            public_approval_prompt(request),
+            {
+                let prompt = public_approval_prompt(request);
+                request.context.code_cell.as_ref().map_or_else(
+                    || prompt.clone(),
+                    |child| format!("{}\n{prompt}", child.approval_label()),
+                )
+            },
             Vec::new(),
             false,
             Some(ApprovalContext {
@@ -697,6 +703,7 @@ mod tests {
                 instructions: "Review procurement and cite sources.".into(),
                 tools: vec!["web.search".into()],
                 options: colossus_contracts::WorkflowAgentOptions {
+                    tool_interface: None,
                     model_profile: Some("configured-model".into()),
                     reasoning_effort: Some(colossus_contracts::ReasoningEffort::High),
                 },

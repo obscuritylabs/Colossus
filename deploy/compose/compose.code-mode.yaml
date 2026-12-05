@@ -1,0 +1,37 @@
+# init.ps1 -EnableCodeMode selects this overlay and configures the controller.
+services:
+  prepare:
+    command: [core-with-code-mode]
+    volumes:
+      - evaluator-ipc:/output/evaluator
+  control-plane:
+    depends_on:
+      code-evaluator: {condition: service_healthy}
+    volumes:
+      - evaluator-ipc:/run/colossus-code-evaluator:ro
+  code-evaluator:
+    image: ${COLOSSUS_SERVER_IMAGE:?}
+    user: "10001:10001"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    entrypoint: [/usr/local/bin/colossus-code-evaluator]
+    command: [serve, /run/colossus-code-evaluator/evaluator.sock, /run/colossus-code-evaluator/key]
+    volumes:
+      - evaluator-ipc:/run/colossus-code-evaluator
+    network_mode: none
+    mem_limit: 640m
+    pids_limit: 32
+    healthcheck:
+      test: [CMD, /usr/local/bin/colossus-code-evaluator, check, /run/colossus-code-evaluator/evaluator.sock, /run/colossus-code-evaluator/key]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+volumes:
+  evaluator-ipc: {}

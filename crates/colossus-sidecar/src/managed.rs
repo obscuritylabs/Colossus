@@ -85,6 +85,9 @@ fn build_managed_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 pub(crate) fn main_entry() -> ExitCode {
+    if let Some(code) = colossus_code_mode::worker_entry() {
+        return code;
+    }
     #[cfg(windows)]
     if let Some(code) = colossus_native_computer::run_if_requested() {
         return code;

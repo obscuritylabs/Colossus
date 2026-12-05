@@ -89,6 +89,7 @@ pub(super) fn run_event_from_context(
 ) -> Result<RunEventEnvelope, ModelProviderError> {
     Ok(RunEventEnvelope {
         schema_version: 1,
+        code_cell: context.code_cell.clone(),
         run_id: context.run_id.clone().ok_or_else(|| {
             ModelProviderError::Failed("run observer context lacks run_id".into())
         })?,
@@ -287,6 +288,9 @@ pub(super) fn tool_error_result(call: &ToolCall, category: &str, message: &str) 
 
 pub(super) fn terminal_tool_error_result(call: &ToolCall, error: &ToolError) -> ToolResult {
     let (category, code, certainty) = match error {
+        ToolError::Denied(_) if call.name == colossus_tools::CODE_EXEC => {
+            ("denied", "tool.denied", "see_child_outcomes")
+        }
         ToolError::Denied(_) => ("denied", "tool.denied", "not_executed"),
         ToolError::OutcomeUnknown(_) => ("outcome_unknown", "tool.outcome_unknown", "unknown"),
         ToolError::Unknown(_) | ToolError::InvalidArguments { .. } | ToolError::Failed(_) => {

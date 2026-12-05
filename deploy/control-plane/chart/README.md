@@ -235,6 +235,13 @@ Hosted journals and credentials add database connections beyond the controller p
 budget above. Autoscaling an executor down may interrupt active work; configure scaling
 and disruption policies for your workload and reconcile uncertain effects.
 
+Set `chat.codeEvaluator.enabled=true` to add code evaluation to Hosted roles
+that allow it. Each server pod gets a private evaluator sidecar and an
+authenticated socket on a memory-backed volume. The evaluator launches a fresh
+credentialless, network-denied worker for each cell. The server keeps the tool
+broker and checks the tenant lease before forwarding code or returning results.
+Readiness requires a successful sandbox startup probe.
+
 Set `chat.existingSecret` to an operator-managed Secret containing independent
 `journal-key`, `signing-key`, `wrapping-key` and `anchor-token` keys. Encode each master
 key as 64 hexadecimal characters (32 random bytes), without a trailing newline.

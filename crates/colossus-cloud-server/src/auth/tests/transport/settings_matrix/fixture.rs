@@ -57,6 +57,7 @@ impl App {
             seed.models.roles.insert("primary".into(), "invalid".into());
         }
         config.chat = Some(crate::config::ChatConfig {
+            code_evaluator: None,
             home: root.join("hosted"),
             wrapping_key_variable: WRAPPING.into(),
             shared: None,

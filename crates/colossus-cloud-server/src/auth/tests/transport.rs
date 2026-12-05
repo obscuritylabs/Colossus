@@ -462,6 +462,7 @@ async fn acceptance(postgres: bool, case: AcceptanceCase) {
         .with_resources(colossus_connector::ConnectorResources {
             workflows: Some(workflow_resources),
             plugins: None,
+            tool_interface_profiles: Vec::new(),
             model_profiles: vec![colossus_sdk::ConfiguredModelProfile {
                 profile: "primary-model".into(),
                 model: "echo-fixture".into(),

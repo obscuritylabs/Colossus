@@ -10,6 +10,9 @@ mod windows_browser_preview;
 mod manifest;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if env::var("TARGET")? == "x86_64-apple-darwin" {
+        println!("cargo:rustc-link-arg-bins=-Wl,-adhoc_codesign");
+    }
     println!("cargo:rerun-if-env-changed=COLOSSUS_SIDECAR_BROWSER_MANIFEST");
     let bytes = match env::var_os("COLOSSUS_SIDECAR_BROWSER_MANIFEST") {
         Some(path) => {

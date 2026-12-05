@@ -74,6 +74,19 @@ fn documentation_policy_is_conditional_metadata_and_preserves_higher_priority_in
     )
     .expect("repository rules");
     let runtime = open(&workspace, home.root(), PluginsConfig::default());
+    let catalog = runtime.plugin_catalog.capture().expect("plugin catalog");
+    let records = &catalog.records;
+    let policy = DocumentationConfig::default();
+    assert!(
+        policy
+            .instruction(records, &["filesystem.read".into()])
+            .is_none()
+    );
+    let skill_only = policy
+        .instruction(records, &["plugin.skill.read".into()])
+        .unwrap();
+    assert!(skill_only.contains("plugin.skill.read"));
+    assert!(!skill_only.contains("plugin.resource.read"));
     let prepared = runtime
         .prepare_agent_instructions("Keep the user's exact headings.", "Plan only.")
         .expect("instructions");

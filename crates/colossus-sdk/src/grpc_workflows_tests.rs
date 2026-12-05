@@ -199,6 +199,7 @@ async fn authenticated_sdk_roundtrip_uses_canonical_resources_and_shared_watch_h
             instructions: "Summarize the task result".into(),
             tools: Vec::new(),
             options: crate::WorkflowAgentOptions {
+                tool_interface: None,
                 model_profile: Some("task-model".into()),
                 reasoning_effort: None,
             },

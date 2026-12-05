@@ -1,6 +1,31 @@
 use super::*;
 use colossus_testkit::InMemoryEventJournal;
 
+pub(crate) fn seed_released_workspace_output(
+    registry: &ProcessSessions,
+    chat: &str,
+    output: &[u8],
+) {
+    let session = Arc::new(ManagedSession::new(
+        registry.journal.clone(),
+        context("seed", chat),
+        ProcessSessionSummary {
+            session_id: chat.into(),
+            run_id: "seed".into(),
+            owner: terminal_actor(),
+            status: ProcessSessionStatus::Exited,
+            ..summary(ProcessLifetime::Workspace)
+        },
+    ));
+    state(&session).push(output, b"", true);
+    persistence::insert(
+        &mut registry.registry(),
+        &session,
+        registry.journal.as_ref(),
+    )
+    .unwrap();
+}
+
 fn summary(lifetime: ProcessLifetime) -> ProcessSessionSummary {
     ProcessSessionSummary {
         id: Uuid::now_v7().to_string(),

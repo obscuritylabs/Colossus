@@ -408,6 +408,7 @@ impl CloudRepository {
                         created_at: run.created_at.clone(),
                         updated_at: run.updated_at.clone(),
                         request: CreateRunRequest {
+                            tool_interface: Some(run.tool_interface),
                             model_profile: None,
                             reasoning_effort: None,
                             plugin_skill_ids: vec![],

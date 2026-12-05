@@ -1,5 +1,19 @@
 use super::*;
 use crate::workspace_lease::WorkspaceIdentity;
+use colossus_agent::CodeCellState;
+use colossus_contracts::ToolInterface;
+use colossus_ports::CodeModeEvaluator;
+use tokio::sync::Mutex;
+
+tokio::task_local! {
+    pub(super) static RESEARCH_TOOLS: ResearchToolScope;
+}
+
+#[derive(Default)]
+pub(super) struct ResearchToolScope {
+    pub(super) interface: ToolInterface,
+    pub(super) scratch: Arc<Mutex<CodeCellState>>,
+}
 
 pub(super) struct GatewayResearchCollector {
     pub(super) gateway: Arc<EffectGateway>,
@@ -9,6 +23,7 @@ pub(super) struct GatewayResearchCollector {
     pub(super) plugins: Arc<PluginCatalogSource>,
     pub(super) identity: WorkspaceIdentity,
     pub(super) model: Arc<GatewayResearchModel>,
+    pub(super) code_mode_evaluator: Option<Arc<dyn CodeModeEvaluator>>,
 }
 
 impl GatewayResearchCollector {

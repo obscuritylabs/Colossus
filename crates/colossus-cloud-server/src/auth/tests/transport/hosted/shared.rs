@@ -369,6 +369,7 @@ async fn acceptance() {
         codex_auth_path: None,
     };
     config.chat = Some(ChatConfig {
+        code_evaluator: None,
         shared: Some(crate::config::ChatSharedConfig {
             keys: SharedChatKeyConfig {
                 journal_variable: JOURNAL.into(),

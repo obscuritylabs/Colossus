@@ -72,5 +72,55 @@ pub(crate) fn decode(
         .collect())
 }
 
+#[cfg(feature = "daemon")]
+pub(crate) fn decode_tool_interfaces(
+    profiles: Vec<colossus_api_proto::v1alpha1::ToolInterfaceProfile>,
+    capabilities: &crate::ServerCapabilities,
+) -> crate::SdkResult<Vec<crate::ToolInterfaceProfile>> {
+    if profiles.len() > 64 {
+        return Err(crate::SdkError::IdentityMismatch);
+    }
+    let mut roles = std::collections::BTreeSet::new();
+    profiles
+        .into_iter()
+        .map(|profile| {
+            if profile.role.is_empty()
+                || profile.role.len() > 128
+                || profile.role.chars().any(char::is_control)
+                || !roles.insert(profile.role.clone())
+                || profile.allowed_interfaces.len() > crate::ToolInterface::ALL.len()
+                || profile.unavailable_reason.as_ref().is_some_and(|reason| {
+                    reason.len() > 256 || reason.chars().any(char::is_control)
+                })
+            {
+                return Err(crate::SdkError::IdentityMismatch);
+            }
+            let default_interface = profile
+                .default_interface
+                .parse()
+                .map_err(|_| crate::SdkError::IdentityMismatch)?;
+            let mut allowed_interfaces = Vec::new();
+            for name in profile.allowed_interfaces {
+                let value = name
+                    .parse()
+                    .map_err(|_| crate::SdkError::IdentityMismatch)?;
+                if allowed_interfaces.contains(&value)
+                    || (value != crate::ToolInterface::Direct
+                        && !capabilities.contains("tools.code_mode.v1"))
+                {
+                    return Err(crate::SdkError::IdentityMismatch);
+                }
+                allowed_interfaces.push(value);
+            }
+            Ok(crate::ToolInterfaceProfile {
+                role: profile.role,
+                default_interface,
+                allowed_interfaces,
+                unavailable_reason: profile.unavailable_reason,
+            })
+        })
+        .collect()
+}
+
 #[cfg(all(test, feature = "daemon"))]
 mod tests;

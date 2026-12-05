@@ -143,6 +143,7 @@ pub fn builtin_action_descriptors() -> Vec<ActionDescriptor> {
         ActionClass::Read,
         &[
             "workflow.definition.read",
+            "code.output.release",
             "workflow.schedule.list",
             "workflow.schedule.get",
             "workflow.run.read",

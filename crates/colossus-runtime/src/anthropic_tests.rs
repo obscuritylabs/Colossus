@@ -101,6 +101,7 @@ async fn round_trip(streamed: bool, selected: bool) {
     );
     let options = if selected {
         colossus_contracts::WorkflowAgentOptions {
+            tool_interface: None,
             model_profile: Some("native-choice".into()),
             reasoning_effort: Some(colossus_contracts::ReasoningEffort::Low),
         }

@@ -403,6 +403,7 @@ mod tests {
 
     fn envelope(event: RunEvent) -> RunEventEnvelope {
         RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: "run".into(),
             session_id: "session".into(),

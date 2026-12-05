@@ -84,6 +84,22 @@ Set `chat.existingSecret` and `chat.anchor.endpoint` to your external resources.
 For a private anchor CA, set `chat.anchor.existingCaSecret`. The chart enables only
 shared SQL execution with HTTPS anchors, never the single-host development mode.
 
+To offer **Hybrid** and **Code-only** for eligible Hosted roles, set
+`chat.codeEvaluator.enabled` to `true`. Each server pod then starts an evaluator
+sidecar with an authenticated Unix socket on a private memory-backed volume. Each
+cell runs in a fresh worker without credentials or network access. The Hosted
+runtime still applies its existing tool grants and approval rules. The example
+includes `code.output.release` in `runtime.access.actions.allow` so the runtime
+can release cell output under that policy. When upgrading, keep existing projects
+on Direct and defer project settings edits until all API and executor replicas
+run the compatible version. A settings save also records the project's effective
+permissions and interface profiles. Verify an existing conversation before
+enabling the evaluator. Retained projects read
+`code.output.release` and their tool-interface defaults from their deployment
+seed. Add or remove the grant in the intended project's allow list and roll the
+replicas to apply it. Preserve all other pinned runtime authority. See
+[run tool interfaces](../../use/agent-runs.md#choose-the-tool-interface-for-a-run).
+
 ## Enable and verify
 
 ```sh
@@ -98,7 +114,15 @@ Use two ordinary project accounts with different MCP identities. Start a chat,
 answer an approval, reconnect through another replica, and continue the history.
 Neither account should see the other's conversations, files, tokens, or usage.
 Restart the execution owner and verify recovery; uncertain effects must not replay.
-Controller readiness checks the database, so it does not replace these checks.
+Controller readiness checks the database and, when configured, requires the local
+evaluator to start a restricted worker. Test Hosted execution and account isolation
+after the rollout reports ready.
+
+The evaluator retires a cell after 15 minutes without traffic on its socket. This
+idle limit includes approval waits and is separate from the active compute limit.
+Losing the execution lease closes the evaluator socket. The broker can still settle
+an admitted tool call under the existing policy, and an uncertain outcome requires
+reconciliation before retrying.
 
 The example allows four resident runtimes per pod and a 4 GiB process/cache budget.
 Measure before raising limits. Idle execution retires after 300 seconds by default;

@@ -13,10 +13,67 @@ pub struct WorkflowCalendar {
     pub weekdays: Vec<u8>,
 }
 
+/// Select the model-facing tool surface without granting additional capabilities.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolInterface {
+    /// Advertise the existing direct tool catalog.
+    #[default]
+    Direct,
+    /// Offer the evaluator alongside the direct catalog.
+    Hybrid,
+    /// Offer only the evaluator while retaining the inner tool ceiling.
+    CodeOnly,
+}
+
+impl ToolInterface {
+    /// Supported interfaces in stable user-facing order.
+    pub const ALL: [Self; 3] = [Self::Direct, Self::Hybrid, Self::CodeOnly];
+
+    /// Stable wire spelling shared by configuration and SDKs.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Hybrid => "hybrid",
+            Self::CodeOnly => "code_only",
+        }
+    }
+}
+
+impl std::str::FromStr for ToolInterface {
+    type Err = &'static str;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "direct" => Ok(Self::Direct),
+            "hybrid" => Ok(Self::Hybrid),
+            "code_only" => Ok(Self::CodeOnly),
+            _ => Err("unknown tool interface"),
+        }
+    }
+}
+
+/// Caller-visible tool interfaces allowed on one placement for a logical role.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolInterfaceProfile {
+    /// Logical role using this default.
+    pub role: String,
+    /// Operator-configured role default, even when the placement cannot honor it.
+    pub default_interface: ToolInterface,
+    /// Interfaces supported on this placement and within the caller ceiling.
+    pub allowed_interfaces: Vec<ToolInterface>,
+    /// Bounded user-facing explanation for unavailable choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+}
+
 /// Configured model selection for an agent step, never a provider endpoint or credential.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowAgentOptions {
+    /// Optional host-validated tool surface for this agent step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_interface: Option<ToolInterface>,
     /// Existing configured model profile; absent uses the primary role.
     pub model_profile: Option<String>,
     /// Per-step reasoning effort; absent uses the profile's configured setting.

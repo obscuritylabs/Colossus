@@ -55,6 +55,22 @@ registry publication remains a hosted release operation.
 
 ## Interface coverage
 
+The [run tool interface](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
+is owned by the agent service and runtime. The public API freezes the selected
+interface at run admission. CLI, TUI, Desktop, VS Code and web pass an optional
+override. SDK clients can discover role-specific choices and receive the parent
+cell identity and child order in released activity. The Hosted execution owner
+retains tool authority. Its evaluator receives only a single cell and that
+cell's bounded broker responses. Research MCP selection stages retrieval
+proposals for validation by the existing collector.
+
+The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
+checks external effects across restarts and compares the three interfaces on
+the same tasks. The [Desktop approval flow](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/approval-runtime.spec.ts)
+and [web composer tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/web/tests/browser/composer.browser.ts)
+cover child activity, approvals and reconnection. The [installer acceptance fixture](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
+exercises the packaged evaluator with an empty executable search path.
+
 The **active terminal turn interrupt** is owned by the runtime effect gateway and
 agent settlement loop. The CLI TUI invokes it through its embedded runtime or
 authenticated private worker. Desktop Managed Local uses those controls in its
@@ -114,6 +130,7 @@ Their pending native checks remain separate from implementation and historical t
 
 | Capability | Public API / SDK | CLI / TUI | Desktop | VS Code | Web |
 | --- | --- | --- | --- | --- | --- |
+| Per-run tool interface | Role-scoped discovery, effective profile, child lineage and versioned explicit creation in Rust, Go, Python and TypeScript | `--tool-interface` and the TUI selector in embedded and worker sessions | Role-scoped composer, queued selection and expandable child activity | Role-scoped composer, worker handshake, child inspection and approval dialogs | Connected Fleet and Hosted Chat composers use placement-scoped choices and the shared activity view |
 | Indexed recent threads | `ListThreads` returns up to 100 distinct owner-scoped rows. See [thread discovery](application-sdk.md#indexed-thread-discovery). | `sessions list` and the session picker read the local session catalog. | Lists one indexed page per capable source and opens history on selection. A workspace with an older reader uses run paging. | The extension pages through runs. `vscode_owner` owns adopting indexed summaries in its session picker. | Web uses the control plane’s relational thread listing. |
 | Inspect a GitHub pull request and its head checks | The granted native operation can run through existing agent turns. A dedicated human action requires an authenticated API and SDK contract. | The CLI uses `integrations call`. Embedded and authenticated worker TUIs use `/integration call`. See [Integrations](../extend/integrations.md#inspect-a-pull-request-and-its-head-checks). | The bundled Managed Local TUI uses the shared command. Packaged acceptance is pending. The native Git inspector reads the local checkout. | A dedicated editor action requires the human API. | A dedicated web action requires the human API and a deployment that grants the relevant repository authority. |
 | Local terminal support reports | Intentional difference. Collection and saving belong to the local terminal host. | CLI saves before runtime startup. The running TUI records its host mode and any last-observed worker status. | Settings has its own [Export diagnostics](../desktop/settings.md#desktop-preferences-and-support). Managed Local uses the shared TUI binary. Installed-bundle acceptance is pending. | Terminal support reports are unavailable in the extension. | Intentional difference. Hosted diagnostics require a separate service-side decision. |
@@ -126,7 +143,7 @@ Their pending native checks remain separate from implementation and historical t
 | Undo and redo unsent TUI prompt edits | Intentional difference: edit history belongs to each local composer. Submission and approval use the existing run contracts. | Supported in the shared TUI used by embedded and authenticated worker hosts. See [composer keys](../reference/tui.md#compose-and-navigate). Line-mode CLI leaves editing to the terminal. | Bundled Managed Local TUI uses the shared composer. Packaged key delivery remains unverified. The native chat composer owns its editing behavior. | Intentional difference: the extension owns its editor input | Intentional difference: the web composer owns its browser input |
 | Human conversation export | Supported: optional `conversations.transcript.v1` read-only paging through an authorized source run; broader `SessionService` remains unhosted | Supported: `sessions export`, `/session export` and `/export` in embedded and worker hosts | Implemented: native Save and bounded Copy with progress/cancellation; installed native Save/clipboard acceptance pending | Missing: no human export command | Implemented: full Hosted/Fleet export with bounded download/Copy and authorized live source; loaded-history actions remain the offline excerpt fallback |
 | Copy rendered terminal text | Intentional difference: clipboard authority belongs to interactive terminal hosts | Supported: standalone local Windows TUI confirms a native clipboard write. Remote Windows and other platforms request terminal clipboard delivery. Line-mode CLI uses terminal selection. | Intentional difference: F6 enables terminal-native selection followed by the Desktop Copy shortcut | Intentional difference: the extension has its own conversation UI and the editor owns its native selection | Intentional difference: Fleet terminal output carries no clipboard authority |
-| Standalone Goal creation | Supported; bounded iterations and caller tool ceiling | Supported; CLI and full-screen TUI `/goal` creation/completion acceptance in embedded and worker hosts | Supported; composer and native request validation evidence | Missing; composer exposes Plan, Execute, and Research | Supported on connected runtimes; capability and budget-bound composer |
+| Standalone Goal creation | Supported; bounded iterations and caller tool ceiling | Supported; CLI and full-screen TUI `/goal` creation/completion acceptance in embedded and worker hosts | Supported; composer and native request validation evidence | Composer checks worker capability and accepts a limit of 1–50 iterations | Supported on connected runtimes; capability and budget-bound composer |
 | Always On check-ins in an owned local conversation | Standing-chat controls use authenticated local worker IPC. Desktop's inventory reads status from owner-scoped running workers. Wake runs use the existing owned run API. | CLI enrollment, status, pause, and manual wake. TUI opens the same session using its ordinary session selector. | Supported for Managed Local: enrollment and wake controls, cross-Workspace inventory with unavailable status, and a single enrolled thread above Pinned. Fleet uses its existing remote runtime workflows. | Missing: no Always On controls. | Missing: no Always On controls. |
 | Read-only live tail of an open background conversation | Existing transcript and ordered run-feed contracts supply released messages and status. Pinning is local presentation state. | Full-screen TUI supports one same-workspace, same-runtime companion. Intentional difference for one-shot CLI and inline TUI: both keep a single transcript and use ordinary inspection or terminal scrollback. | Partial: live Asides support separate follow-up conversations. Pinning a peer conversation is missing. | Missing: the extension follows the selected conversation. | Partial: Side Chat shows a related conversation alongside its parent. Pinning an arbitrary open peer is missing. |
 | Inspect open sessions and their direct subagents | Existing per-session job reads and released lifecycle events supply stable identities and timestamps. The roster belongs to one TUI process in one workspace. | F2 **Agents** groups direct child jobs in the embedded and authenticated worker TUIs. Standalone `agents list` and `agents show` provide per-session inspection. | The bundled Managed Local terminal uses the worker TUI. Native conversations use their own timeline. | The extension follows the selected application conversation. | Fleet Chat follows the selected application conversation. |
@@ -308,10 +325,10 @@ Evidence and owned follow-ups:
   acceptance for this behavior.
 - **Compose:** Hosted Chat is the web workflow. `deploy/compose/test-init.ps1`,
   `deploy/compose/smoke.cjs` and `.github/workflows/compose-smoke.yml` own
-  initialization and smoke checks. Acceptance uses published `v0.11.11-preview.5`
-  images and checks the same thread, task and assistant response after restart.
-  Compose owns lifecycle; no custom backup/restore/upgrade framework is supplied.
-  This does not establish current-source container or hosted final-head acceptance.
+  initialization and smoke checks. The default adapter runs against published
+  `v0.11.11-preview.5` images. With `-EnableCodeMode`, the current-source server
+  checks a restricted evaluator worker and admits an explicit Code-only run.
+  Both lanes check the same thread, task and assistant response after restart.
   `test_owner`, coordinated with `desktop_owner`, `vscode_owner` and `cli_owner`,
   owns separately scoped Fleet client connection/enrollment and rendered Web Chat
   acceptance against Compose before those workflows are claimed as verified.
@@ -345,9 +362,8 @@ Evidence and owned follow-ups:
   [CLI tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/agent_smoke.rs),
   [TUI full-screen acceptance](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/provider_terminal_smoke.rs),
   [Desktop composer tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/src/components/WorkComposer.test.ts),
+  [VS Code composer tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/vscode/test/browser/model-picker.spec.ts)
   and [Web composer tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/web/src/RunComposer.test.tsx).
-  `vscode_owner`: expose bounded standalone Goal creation through the existing public
-  contract and verify cancellation and capability availability.
 - **Plans:** [public API conformance](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-api-runtime/src/service_tests.rs),
   [terminal workflow tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/interactive_plan_smoke.rs),
   [Desktop browser acceptance](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/plan-workflow.spec.ts),

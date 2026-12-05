@@ -979,6 +979,7 @@ mod subagent_observer_tests {
             let tool_dispatched = AtomicBool::new(false);
             let envelope = |event| RunEventEnvelope {
                 schema_version: 1,
+                code_cell: None,
                 run_id: "run-question".into(),
                 session_id: "session-question".into(),
                 event,

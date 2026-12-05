@@ -15,6 +15,7 @@ windows-browser-development = ["colossus-runtime/windows-browser-development"]
 windows-browser-functional-preview = ["colossus-runtime/windows-browser-functional-preview"]
 
 [dependencies]
+colossus-code-mode.workspace = true
 colossus-browser-presentation.workspace = true
 colossus-access.workspace = true
 colossus-api.workspace = true

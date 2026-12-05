@@ -269,6 +269,7 @@ async fn roster_recovers_from_unavailable_reads_and_rejects_prior_focus_and_conf
         &mut workspace,
         "alpha",
         HostEvent::Run(RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: "alpha-run".into(),
             session_id: "alpha".into(),

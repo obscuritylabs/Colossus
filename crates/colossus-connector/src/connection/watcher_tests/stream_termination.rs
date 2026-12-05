@@ -34,6 +34,7 @@ impl AgentRunClient for ClosedFeed {
     async fn get_run(&self, _: GetRunRequest) -> ApiResult<GetRunResponse> {
         Ok(GetRunResponse {
             run: Run {
+                tool_interface: Default::default(),
                 plugin_skill_ids: vec![],
                 run_id: "run".into(),
                 session_id: "session".into(),

@@ -160,6 +160,7 @@ async fn malformed_input_preserves_provider_recovery_and_does_not_call_host() {
     handle_run_event(
         &mut state,
         RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: "failed-run".into(),
             session_id: "019f-test".into(),

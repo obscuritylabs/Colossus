@@ -122,7 +122,7 @@ impl Runtime {
             .plugin_catalog
             .configuration
             .documentation
-            .instruction(&catalog.records)
+            .instruction(&catalog.records, &self.access.active_tool_names())
             .map_or_else(
                 || instructions.to_owned(),
                 |policy| format!("[Colossus documentation policy]\n{policy}\n\n{instructions}"),

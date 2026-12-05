@@ -47,6 +47,7 @@ async fn terminal_race(hide_terminal_tail: bool) -> (Vec<ApiResult<RunUpdate>>, 
         RequestId::new("terminal-race").unwrap(),
     );
     let request = CreateRunRequest {
+        tool_interface: None,
         input: vec![ContentPart::Text {
             text: "test".into(),
         }],

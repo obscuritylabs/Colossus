@@ -58,6 +58,7 @@ impl AgentRunClient for ReleasedRuns {
 
 fn request(key: &str, prompt: &str) -> CreateRunRequest {
     CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         plugin_skill_ids: vec![],
@@ -79,6 +80,7 @@ fn request(key: &str, prompt: &str) -> CreateRunRequest {
 fn snapshot(id: &str, session: &str, title: &str, revision: u64) -> GetRunResponse {
     GetRunResponse {
         run: Run {
+            tool_interface: Default::default(),
             plugin_skill_ids: vec![],
             run_id: id.into(),
             session_id: session.into(),

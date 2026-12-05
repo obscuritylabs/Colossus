@@ -16,6 +16,8 @@ pub struct ExecutionResources {
     pub capabilities: Vec<String>,
     /// Credential-free choices captured from that same authenticated connection.
     pub model_profiles: Vec<colossus_sdk::ConfiguredModelProfile>,
+    /// Role choices resolved under this same application's tool grant and placement.
+    pub tool_interface_profiles: Vec<colossus_sdk::ToolInterfaceProfile>,
 }
 impl ExecutionResources {
     /// Read a transcript with the same dedicated caller-bound run client as Cloud work.
@@ -65,7 +67,10 @@ impl ExecutionResources {
             ));
         }
         if matches!(operation, ResourceOperation::Context) {
-            return Ok(serde_json::json!({ "capabilities": self.context_capabilities() }));
+            return Ok(serde_json::json!({
+                "capabilities": self.context_capabilities(),
+                "tool_interface_profiles": self.tool_interface_profiles,
+            }));
         }
         if matches!(operation, ResourceOperation::ModelCatalog {}) {
             return Ok(serde_json::json!({

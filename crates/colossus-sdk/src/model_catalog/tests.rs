@@ -76,3 +76,30 @@ fn configured_catalog_rejects_unbounded_or_ambiguous_metadata() {
         assert!(decode(vec![invalid], &supported()).is_err());
     }
 }
+
+#[test]
+fn tool_projection_rejects_unsupported_or_ambiguous_catalogs() {
+    use colossus_api_proto::v1alpha1::ToolInterfaceProfile as Profile;
+    let profile = Profile {
+        role: "primary".into(),
+        default_interface: "direct".into(),
+        allowed_interfaces: vec!["direct".into(), "code_only".into()],
+        unavailable_reason: None,
+    };
+    let capabilities = crate::ServerCapabilities::from_enabled(["tools.code_mode.v1".into()]);
+    assert!(
+        decode_tool_interfaces(vec![profile.clone()], &crate::ServerCapabilities::default())
+            .is_err()
+    );
+    assert!(decode_tool_interfaces(vec![profile.clone(), profile.clone()], &capabilities).is_err());
+    let decoded = decode_tool_interfaces(vec![profile], &capabilities).unwrap();
+    assert_eq!(
+        decoded[0].allowed_interfaces,
+        [crate::ToolInterface::Direct, crate::ToolInterface::CodeOnly]
+    );
+    assert!(
+        decode_tool_interfaces(vec![], &crate::ServerCapabilities::default())
+            .unwrap()
+            .is_empty()
+    );
+}

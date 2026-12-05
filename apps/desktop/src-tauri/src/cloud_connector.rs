@@ -338,6 +338,7 @@ async fn start(
             workflows: lease.target.client.connector_workflows(),
             plugins: lease.target.client.connector_plugins(),
             model_profiles: lease.target.client.connector_model_profiles(),
+            tool_interface_profiles: lease.target.client.connector_tool_interface_profiles(),
             capabilities: lease
                 .target
                 .client

@@ -38,6 +38,8 @@ jobs:
     if: github.event.action == 'labeled' && github.event.label.name == 'ci:full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      code_mode_packages: ${{ steps.scope.outputs.code_mode_packages }}
     steps:
       - name: Verify actor, PR state, and current PR gate
         env:
@@ -63,6 +65,107 @@ jobs:
             "repos/$GITHUB_REPOSITORY/commits/$head_sha/check-runs?per_page=100" \
             --jq '[.check_runs[] | select(.name == "Colossus PR gate" and .conclusion == "success")] | length > 0' \
             | grep -Fx true
+
+      - name: Check out the trusted package classifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .ci-trusted
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Select native code-mode package acceptance
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          pr_state() {
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.head.sha, .base.sha, .changed_files] | @tsv'
+          }
+          before=$(pr_state)
+          read -r head base count <<<"$before"
+          test "$head" = "$EXPECTED_HEAD_SHA"
+          classifier=.ci-trusted/scripts/ci/code-mode-package-scope.mjs
+          # Bootstrap and incomplete GitHub inventories require all six packages.
+          selected=true
+          if test -f "$classifier" && test "$base" = "$EXPECTED_BASE_SHA" && [[ "$count" =~ ^[0-9]+$ ]] && (( count < 3000 )); then
+            files="$RUNNER_TEMP/code-mode-files.json"
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" > "$files"; then
+              selected=$(node "$classifier" "$count" < "$files")
+            fi
+          fi
+          after=$(pr_state)
+          read -r head _ <<<"$after"
+          test "$head" = "$EXPECTED_HEAD_SHA"
+          if test "$before" != "$after"; then selected=true; fi
+          echo "code_mode_packages=$selected" >> "$GITHUB_OUTPUT"
+
+  code-mode-packages:
+    name: Installed Code Mode (${{ matrix.target }})
+    if: needs.eligibility.result == 'success' && needs.eligibility.outputs.code_mode_packages == 'true'
+    needs: eligibility
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15-intel, target: x86_64-apple-darwin}
+          - {runner: macos-15, target: aarch64-apple-darwin}
+          - {runner: ubuntu-24.04, target: x86_64-unknown-linux-musl}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
+          - {runner: windows-2025, target: x86_64-pc-windows-msvc}
+          - {runner: windows-11-arm, target: aarch64-pc-windows-msvc}
+    env:
+      CARGO_INCREMENTAL: "0"
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_RW_MODE: "READ_ONLY"
+      COLOSSUS_RELEASE_JOURNAL_KEY: "5555555555555555555555555555555555555555555555555555555555555555"
+      COLOSSUS_RELEASE_SIGNING_KEY: "6666666666666666666666666666666666666666666666666666666666666666"
+      COLOSSUS_BUNDLE_JOURNAL_KEY: "9999999999999999999999999999999999999999999999999999999999999999"
+      COLOSSUS_BUNDLE_CHECKPOINT_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      COLOSSUS_BUNDLE_SIGNING_SEED: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    steps:
+      - name: Check out the authorized source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Install Rust and the native release target
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07-20; upstream has no releases
+        with:
+          toolchain: 1.96.0
+          targets: ${{ matrix.target }}
+      - name: Enable read-only shared compiler cache
+        id: sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
+        with:
+          version: "v0.19.0"
+      - name: Activate shared compiler cache
+        if: steps.sccache.outcome == 'success'
+        shell: bash
+        run: echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
+      - name: Install Linux musl toolchain
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      - name: Build the release CLI
+        run: cargo build --locked --release --target ${{ matrix.target }} --package colossus-cli --bin colossus
+      - name: Verify the macOS CLI code directory
+        if: runner.os == 'macOS'
+        run: codesign --verify --strict --verbose=2 "target/${{ matrix.target }}/release/colossus"
+      - name: Install and exercise the Unix archive
+        if: runner.os != 'Windows'
+        run: ./scripts/ci/release-unix.sh "${{ matrix.target }}"
+      - name: Install and exercise the Windows archive
+        if: runner.os == 'Windows'
+        run: ./scripts/ci/release-windows.ps1 -Target '${{ matrix.target }}'
 
   linux-rust-integration:
     name: Complete Linux Rust and AppArmor acceptance
@@ -183,6 +286,11 @@ jobs:
           --test native_lifecycle -- --ignored --nocapture
       - name: Run native isolation and escape acceptance
         run: cargo test --locked -p colossus-cli --test native_sandbox -- --nocapture
+      - name: Exercise the restricted code worker and both CLI tool interfaces
+        run: |
+          cargo test --locked -p colossus-code-mode --lib --test restricted_worker
+          cd "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/scripts/ci/installed-code-mode.py" "$GITHUB_WORKSPACE/target/debug/colossus"
       - name: Exercise macOS native human terminals
         run: cargo test --locked -p colossus-terminal --lib
 
@@ -483,6 +591,20 @@ jobs:
           --test windows_sandbox --test mcp_smoke --test release_install_smoke -- --nocapture
       - name: Exercise Windows native human terminals
         run: cargo test --locked -p colossus-terminal --lib
+      - name: Exercise the restricted code worker and both CLI tool interfaces
+        run: |
+          cargo test --locked -p colossus-code-mode --lib --test restricted_worker
+          if ($LASTEXITCODE -ne 0) { throw "Restricted worker acceptance failed" }
+          . ./scripts/ci/windows-release-fixture.ps1
+          $fixture = New-ColossusReleaseFixture
+          Push-Location $fixture
+          try {
+            python "$env:GITHUB_WORKSPACE/scripts/ci/installed-code-mode.py" "$env:GITHUB_WORKSPACE/target/debug/colossus.exe"
+            if ($LASTEXITCODE -ne 0) { throw "CLI code-mode acceptance failed" }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $fixture
+          }
       - name: Validate Windows computer protocol and compile native acceptance
         id: computer_portable
         continue-on-error: true
@@ -1119,7 +1241,7 @@ jobs:
   gate:
     name: Colossus pre-merge gate
     if: always()
-    needs: [eligibility, linux-rust-integration, linux-desktop, macos-native, macos-desktop-acceptance, macos-desktop-bundle, windows-runtime, windows-desktop, credential-vault, fuzz, supply-chain, storage, live-security, vscode-sdk, vscode-native]
+    needs: [eligibility, code-mode-packages, linux-rust-integration, linux-desktop, macos-native, macos-desktop-acceptance, macos-desktop-bundle, windows-runtime, windows-desktop, credential-vault, fuzz, supply-chain, storage, live-security, vscode-sdk, vscode-native]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
@@ -1130,6 +1252,8 @@ jobs:
           path: .ci-trusted
       - name: Require every pre-merge acceptance job
         env:
+          CODE_MODE_SELECTED: ${{ needs.eligibility.outputs.code_mode_packages }}
+          CODE_MODE_RESULT: ${{ needs['code-mode-packages'].result }}
           RESULTS: >-
             eligibility=${{ needs.eligibility.result }}
             linux-rust-integration=${{ needs['linux-rust-integration'].result }}
@@ -1148,6 +1272,10 @@ jobs:
             live-security=${{ needs['live-security'].result }}
         run: |
           set -eu
+          case "$CODE_MODE_SELECTED:$CODE_MODE_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo 'Native code-mode package acceptance is incomplete' >&2; exit 1 ;;
+          esac
           trusted_gate=.ci-trusted/scripts/ci/require-success.sh
           if test -f "$trusted_gate"; then
             # Intentional field splitting passes each bounded name=result token.

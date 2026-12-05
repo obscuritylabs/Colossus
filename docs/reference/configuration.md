@@ -220,6 +220,9 @@ sandbox:
   maxMemoryBytes: 1073741824
   maxConcurrency: 1
 agent:
+  toolInterface: direct
+  allowedToolInterfaces: [direct, hybrid, code_only]
+  roleToolInterfaces: {}
   maxTurns: 100
 subagents:
   maxConcurrent: 10
@@ -241,7 +244,7 @@ process launch. YAML contains names and identities, never the values.
 | `workflows` | No | Repository and user workflow roots | [Plugins and workflows](configuration/extensions.md) |
 | `providers` | No | Named provider connections; defaults to `echo` | [Providers and models](configuration/providers-models.md) |
 | `models` | No | Named model limits, capabilities, and role routes; defaults to `echo` | [Providers and models](configuration/providers-models.md) |
-| `agent` | No | Agent turn bound; defaults to `100` | [Runtime limits](configuration/limits.md) |
+| `agent` | No | Turn budget and permitted model-facing tool interfaces | [Agent turns](configuration/limits.md#agent-turns), [tool interface configuration](configuration/providers-models.md#agent-tool-interfaces) |
 | `subagents` | No | Child concurrency bound; defaults to `10` | [Runtime limits](configuration/limits.md) |
 | `sandbox` | No | Execution boundary and resource obligations; omission selects acknowledged full access | [Sandbox](configuration/sandbox.md) |
 | `context` | No | Long-session compaction controls | [Context, memory, and research](configuration/context-memory-research.md) |

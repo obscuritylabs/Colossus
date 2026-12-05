@@ -676,6 +676,11 @@ pub trait Backend: Send + Sync {
     fn connector_capabilities(&self) -> ServerCapabilities {
         ServerCapabilities::default()
     }
+    /// Tool interface choices from the authenticated connector grant.
+    fn connector_tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        Vec::new()
+    }
+
     /// Configured choices authenticated with the independent cloud application grant.
     /// Absence never falls back to the primary application's catalog.
     fn connector_model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {
@@ -688,6 +693,11 @@ pub trait Backend: Send + Sync {
     fn capabilities(&self) -> ServerCapabilities {
         ServerCapabilities::default()
     }
+    /// Tool interface choices from the authenticated primary grant.
+    fn tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        Vec::new()
+    }
+
     /// Configured choices released by this application's authenticated server info.
     /// Older or unsupported backends expose no choices.
     fn model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {

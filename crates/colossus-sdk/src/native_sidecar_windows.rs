@@ -799,6 +799,14 @@ impl Backend for WindowsSidecarBackend {
     fn capabilities(&self) -> ServerCapabilities {
         self.primary.capabilities()
     }
+    fn tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.primary.tool_interface_profiles()
+    }
+    fn connector_tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.connector
+            .as_ref()
+            .map_or_else(Vec::new, |transport| transport.tool_interface_profiles())
+    }
     fn model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {
         self.primary.model_profiles()
     }

@@ -299,6 +299,7 @@ async fn terminal_model_uses_released_limits_only_for_the_scoped_agent_operation
     assert!(chosen.output.contains("transient echo"));
 
     let public_options = WorkflowAgentOptions {
+        tool_interface: None,
         model_profile: Some(route.model_profile),
         reasoning_effort: None,
     };

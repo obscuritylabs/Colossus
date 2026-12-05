@@ -116,6 +116,7 @@ impl AlwaysOnHost {
             (Self::Managed { runs, .. }, Some(caller)) => {
                 let idempotency_key = IdempotencyKey::new(claim.wake.idempotency_key())?;
                 let request = CreateRunRequest {
+                    tool_interface: None,
                     model_profile: None,
                     reasoning_effort: None,
                     input: vec![ContentPart::Text { text: claim.prompt }],

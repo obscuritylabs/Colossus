@@ -438,6 +438,19 @@ pub(super) fn compact_text(value: &str, maximum_characters: usize) -> String {
         .collect()
 }
 
+pub(super) fn with_code_cell_approval(
+    mut document: PresentationDocument,
+    child: Option<&colossus_contracts::CodeCellLineage>,
+) -> PresentationDocument {
+    if let Some(child) = child {
+        document.blocks.insert(
+            0,
+            PresentationBlock::KeyValue(vec![("Code operation".into(), child.approval_label())]),
+        );
+    }
+    document
+}
+
 pub(super) fn bounded_approval_content(value: &Value) -> Result<String, serde_json::Error> {
     let content = serde_json::to_string_pretty(value)?;
     if content.chars().count() <= APPROVAL_CONTENT_PREVIEW_CHARACTERS {
@@ -736,8 +749,11 @@ impl ApprovalProvider for TuiApprovalProvider {
             .prompt(
                 format!("approval:{}", decision.decision_id),
                 InteractivePromptKind::Approval,
-                "Approval required".into(),
-                document,
+                request.context.code_cell.as_ref().map_or_else(
+                    || "Approval required".into(),
+                    |child| format!("Approve {}", child.approval_label()),
+                ),
+                with_code_cell_approval(document, request.context.code_cell.as_ref()),
                 vec!["Allow once".into(), "Deny".into()],
                 false,
             )

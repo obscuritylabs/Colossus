@@ -15,6 +15,39 @@ use windows_sys::Win32::{
     UI::Shell::GetUserProfileDirectoryW,
 };
 
+/// Resolve LocalAppData through Windows' known-folder service for AppContainer
+/// activation, including profiles with a redirected local application directory.
+pub fn current_user_local_app_data_directory() -> Result<PathBuf, WindowsNativeError> {
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath},
+    };
+    let mut buf = null_mut();
+    // SAFETY: a null token selects the current user. Windows returns a terminated
+    // CoTaskMem allocation which must be released even on the HRESULT error path.
+    let status = unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, null_mut(), &mut buf) };
+    let result = if status < 0 || buf.is_null() {
+        Err(WindowsNativeError::InvalidInput)
+    } else {
+        // SAFETY: SHGetKnownFolderPath guarantees a NUL-terminated wide string
+        // on success. Scan only through the terminator and at most NT's path limit.
+        unsafe {
+            let mut n = 0;
+            while n < 32_767 && *buf.add(n) != 0 {
+                n += 1;
+            }
+            if n == 32_767 {
+                Err(WindowsNativeError::InvalidInput)
+            } else {
+                profile_path(std::slice::from_raw_parts(buf, n + 1), (n + 1) as u32)
+            }
+        }
+    };
+    // SAFETY: the allocation came from SHGetKnownFolderPath; null is permitted.
+    unsafe { CoTaskMemFree(buf.cast()) };
+    result
+}
+
 /// Resolve this process token's existing profile without reading environment.
 ///
 /// Returns only a no-follow, revalidated parent path. Callers still own private,

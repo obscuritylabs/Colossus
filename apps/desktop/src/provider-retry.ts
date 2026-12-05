@@ -1,3 +1,4 @@
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import type { ComposerModelSelection } from "./composer-model";
 import type { ChatState } from "./state";
 import { MAX_CACHED_IDEMPOTENCY_ATTEMPTS, withBoundedEntry } from "./state";
@@ -54,6 +55,7 @@ export function selectedProviderRetryRun(chat: ChatState): Run | null {
 
 interface ProviderRetrySelection {
   readonly modelSelection: Readonly<ComposerModelSelection>;
+  readonly toolInterface?: ToolInterface;
   readonly pluginSkillIds: readonly string[];
 }
 
@@ -76,6 +78,7 @@ function isAdmissionRejection(error: CommandError): boolean {
     case "unauthenticated":
     case "permission_denied":
     case "not_found":
+    case "tool_interface_unavailable":
       return true;
     case "invalid_argument":
       // Settings validation can also fail after admission. Only release on
@@ -97,6 +100,9 @@ function freezeSelection(
 ): ProviderRetrySelection {
   return Object.freeze({
     modelSelection: Object.freeze({ ...selection.modelSelection }),
+    ...(selection.toolInterface === undefined
+      ? {}
+      : { toolInterface: selection.toolInterface }),
     pluginSkillIds: Object.freeze([...selection.pluginSkillIds]),
   });
 }

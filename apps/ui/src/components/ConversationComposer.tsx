@@ -50,6 +50,7 @@ export function ConversationComposer({
   onChange,
   onSubmit,
   disabled = false,
+  submitDisabled = false,
   busy = false,
   running = busy,
   label = "Message Colossus",
@@ -73,6 +74,7 @@ export function ConversationComposer({
   onChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   disabled?: boolean;
+  submitDisabled?: boolean;
   busy?: boolean;
   running?: boolean;
   label?: string;
@@ -118,7 +120,7 @@ export function ConversationComposer({
                 <ComposerSendButton
                   type="submit"
                   className={`shared-composer-send${running && !busy ? " is-queue" : ""}`}
-                  disabled={disabled || busy || !value.trim()}
+                  disabled={disabled || submitDisabled || busy || !value.trim()}
                   aria-label={action}
                   title={action}
                 >
@@ -162,7 +164,7 @@ export function ConversationComposer({
               isComposerSendKey(event.nativeEvent, shortcut)
             ) {
               event.preventDefault();
-              if (!disabled && !busy && value.trim())
+              if (!disabled && !submitDisabled && !busy && value.trim())
                 targetForm.current?.requestSubmit();
             }
           }}

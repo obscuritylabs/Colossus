@@ -19,6 +19,7 @@ colossus [OPTIONS] <COMMAND>
 | `-w`, `--workspace PATH` | Existing directory | Current directory | Select and canonicalize repository context, relative-path anchor, and state identity; not a maximum boundary under full access |
 | `--config PATH` | YAML path | See below | Select one explicit configuration |
 | `--approval-mode MODE` | `deny`, `ask`, `risk-auto`, `full-access` | See below | Satisfy existing approval obligations |
+| `--tool-interface PROFILE` | `direct`, `hybrid`, `code-only` | Configured role or agent default | Select how the model sees authorized tools for runs started from this terminal |
 | `--output FORMAT` | `auto`, `human`, `json` | `auto` | Select structured output rendering |
 | `--alt-screen` | Flag | Full-screen view | Explicitly select the default application-owned alternate-screen viewport |
 | `--no-alt-screen` | Flag | Off | Use an inline view with finalized output in native terminal scrollback |

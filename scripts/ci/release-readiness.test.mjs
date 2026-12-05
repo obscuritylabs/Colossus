@@ -78,6 +78,8 @@ test("release readiness permits maintained SDK, build, and plugin Python sources
   const result = verifySources(t, [
     "sdk/python/src/colossus_sdk/client.py",
     "deploy/documentation/build-config.py",
+    "crates/colossus-code-mode/guest/build.py",
+    "scripts/ci/installed-code-mode.py",
     "scripts/ci/normalize_python_sdist.py",
     "scripts/ci/dependency-policy.py",
     "scripts/ci/test-dependency-policy.py",

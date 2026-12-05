@@ -175,6 +175,25 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// Whether trusted composition supplied an isolated code evaluator for this placement.
+    pub fn code_mode_available(&self) -> bool {
+        self.agent.code_mode_available()
+    }
+
+    /// The tool interfaces permitted by the operator in this deployment.
+    pub fn allowed_tool_interfaces(&self) -> &[colossus_contracts::ToolInterface] {
+        self.agent.allowed_tool_interfaces()
+    }
+
+    /// Resolve the requested tool interface against the configured agent role.
+    pub fn resolve_tool_interface(
+        &self,
+        role: &str,
+        requested: Option<colossus_contracts::ToolInterface>,
+    ) -> colossus_contracts::ToolInterface {
+        self.agent.resolve_tool_interface(role, requested)
+    }
+
     /// Compose mandatory encryption, journal verification, policy, gateway, and workflows.
     pub fn open(config: &RuntimeConfig) -> Result<Self, RuntimeError> {
         Self::open_with_approval(config, Arc::new(DenyApproval))
@@ -296,6 +315,19 @@ impl Runtime {
         let automatic_agent_instructions =
             options.automatic_agent_instructions && !options.controlled_chat;
         let model_network_tools = options.model_network_tools && !options.controlled_chat;
+        let code_evaluator = options.code_evaluator.clone().or_else(|| {
+            if options.controlled_chat
+                || !config
+                    .agent
+                    .allowed_tool_interfaces
+                    .iter()
+                    .any(|interface| *interface != colossus_contracts::ToolInterface::Direct)
+            {
+                return None;
+            }
+            colossus_code_mode::RestrictedCodeEvaluator::current_host()
+                .map(|worker| Arc::new(worker) as Arc<dyn colossus_ports::CodeModeEvaluator>)
+        });
         let browser_host = options.browser_host.clone();
         let computer_host = options.computer_host.clone();
         let computer_artifacts = options.computer_artifacts.clone();
@@ -1002,6 +1034,7 @@ impl Runtime {
             plugins: Arc::clone(&plugin_catalog),
             identity: workspace_identity.clone(),
             model: Arc::clone(&research_model),
+            code_mode_evaluator: code_evaluator.clone(),
         });
         let research_service = Arc::new(ResearchService::new_with_model(
             Arc::clone(&research),
@@ -1176,7 +1209,14 @@ impl Runtime {
                 Arc::clone(&sessions),
             )
             .with_work_repository(Arc::clone(&work))
+            .with_code_mode(
+                code_evaluator,
+                config.agent.tool_interface,
+                config.agent.role_tool_interfaces.clone(),
+                config.agent.allowed_tool_interfaces.clone(),
+            )
             .with_context_preparer(Arc::clone(&context) as Arc<dyn ContextPreparer>)
+            .with_code_output_release(gateway.clone())
             .with_inbox(Arc::clone(&communication) as Arc<dyn colossus_ports::AgentInbox>)
             .with_run_provenance(Arc::new(CatalogRunProvenance))
             .with_run_lifecycle(run_lifecycle),

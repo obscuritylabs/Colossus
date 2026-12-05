@@ -250,6 +250,7 @@ async fn verified_sidecar_bootstraps_pinned_grpc_runs_echo_and_closes() {
     );
     let created = client
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: Vec::new(),
@@ -286,6 +287,7 @@ async fn verified_sidecar_bootstraps_pinned_grpc_runs_echo_and_closes() {
     );
     let cloud_run = connector
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: vec![],
