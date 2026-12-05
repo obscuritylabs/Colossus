@@ -14,7 +14,7 @@ pub(super) async fn run_codex_account_operation(
     let executable = resolve_codex_executable(executable);
     let store = CodexAuthStore::from_environment().map_err(codex_store_resolution_error)?;
     verify_codex_account_precondition(&store, action)?;
-    run_codex_cli(&executable, action).await?;
+    run_codex_cli(&executable, action, &store).await?;
     verify_codex_account_state(&store, action)?;
     Ok(())
 }
@@ -124,9 +124,9 @@ fn verify_codex_account_precondition(
         (CodexCliAction::Status, Err(CodexAuthError::Unavailable(_))) => Err(io::Error::other(
             "Codex status cannot start because no runtime-usable file-backed ChatGPT credential is available; run `colossus codex login`",
         )),
-        (_, Err(CodexAuthError::Storage(_))) => Err(io::Error::other(format!(
-            "Codex {} cannot start because the credential store is unsafe; auth.json must be a private current-user-owned regular non-symlink file on Unix",
-            codex_operation_name(action)
+        (_, Err(CodexAuthError::Storage(_))) => Err(unsafe_codex_store_error(format_args!(
+            "Codex {} cannot start because the credential store is unsafe",
+            codex_operation_name(action),
         ))),
         (_, Err(CodexAuthError::Cli(_))) => Err(io::Error::other(format!(
             "Codex {} cannot start because Colossus could not validate the file-backed credential state",
@@ -176,14 +176,28 @@ fn codex_store_error(
         CodexAuthError::Unavailable(_) => {
             format!("the official Codex CLI completed {operation}, but {unavailable_message}")
         }
-        CodexAuthError::Storage(_) => format!(
-            "the official Codex CLI completed {operation}, but the Codex credential store is unsafe; CODEX_HOME must be absolute and auth.json must be a private current-user-owned regular non-symlink file on Unix"
-        ),
+        CodexAuthError::Storage(_) => {
+            return unsafe_codex_store_error(format_args!(
+                "the official Codex CLI completed {operation}, but the Codex credential store is unsafe"
+            ));
+        }
         CodexAuthError::Cli(_) => format!(
             "the official Codex CLI completed {operation}, but Colossus could not validate its file-backed credential state"
         ),
     };
     io::Error::other(message)
+}
+
+fn unsafe_codex_store_error(context: std::fmt::Arguments<'_>) -> io::Error {
+    #[cfg(windows)]
+    let requirements = "On Windows, use an absolute CODEX_HOME and a regular, single-link auth.json on a path without junctions or symlinks. The file must allow access only to your account, SYSTEM, and local Administrators.";
+    #[cfg(unix)]
+    let requirements = "Use an absolute CODEX_HOME and a regular, non-symlink auth.json owned by your account with group and other access disabled.";
+    #[cfg(not(any(unix, windows)))]
+    let requirements = "Safe file-backed Codex credentials are unavailable on this platform.";
+    io::Error::other(format!(
+        "{context}. {requirements} For a separate sign-in, set CODEX_HOME to a new private directory in your user profile and run `colossus codex login --device-code`."
+    ))
 }
 
 const fn codex_operation_name(action: CodexCliAction) -> &'static str {

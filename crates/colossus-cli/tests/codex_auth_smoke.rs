@@ -9,6 +9,7 @@ use process_support::tempdir;
 use serde_json::{Value, json};
 use std::{
     fs,
+    os::unix::ffi::OsStrExt as _,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -64,6 +65,7 @@ fi
 if [ "${{1:-}}" != "-c" ] || [ "${{2:-}}" != 'cli_auth_credentials_store="file"' ]; then
   exit 64
 fi
+if [ ! -d "$CODEX_HOME" ]; then exit 66; fi
 if [ -n "${{COLOSSUS_TEST_CODEX_MARKER:-}}" ]; then
   : > "$COLOSSUS_TEST_CODEX_MARKER"
 fi
@@ -288,6 +290,57 @@ fn login_requires_a_usable_credential_after_cli_success() {
         "login may start from an unavailable store and must validate its postcondition"
     );
     assert_no_test_credential(&output);
+}
+
+#[test]
+fn first_login_prepares_a_private_home_for_the_external_cli() {
+    let directory = tempdir().expect("isolated command directory");
+    let codex_home = directory.path().join("new-codex-home");
+    let executable = fake_codex(directory.path(), false);
+
+    let output = run_codex(directory.path(), &codex_home, &executable, "login");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("did not produce a usable"), "{stderr}");
+    assert!(directory.path().join("codex-invoked").is_file());
+    let metadata = fs::metadata(codex_home).expect("login created the home");
+    assert!(metadata.is_dir());
+    assert_eq!(metadata.permissions().mode() & 0o077, 0);
+}
+
+#[test]
+fn logout_refuses_a_home_the_official_cli_would_ignore() {
+    let directory = tempdir().expect("isolated command directory");
+    let codex_home = directory
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"codex-home-\xff"));
+    let executable = fake_codex(directory.path(), false);
+
+    let output = run_codex(directory.path(), &codex_home, &executable, "logout");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("CODEX_HOME must be a Unicode path"),
+        "{stderr}"
+    );
+    assert!(!directory.path().join("codex-invoked").exists());
+}
+
+#[test]
+fn logout_of_a_missing_home_completes_without_an_external_cli() {
+    let directory = tempdir().expect("isolated command directory");
+    let codex_home = directory.path().join("missing-codex-home");
+    let executable = fake_codex(directory.path(), false);
+
+    let output = run_codex(directory.path(), &codex_home, &executable, "logout");
+
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON logout report");
+    assert_eq!(report["completed"], true);
+    assert!(!directory.path().join("codex-invoked").exists());
+    assert!(!codex_home.exists());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use crate::CodexAuthError;
+use crate::{CodexAuthError, CodexAuthStore};
 use std::{ffi::OsStr, path::Path, process::Stdio};
 use tokio::{io::copy, process::Command};
 
@@ -19,36 +19,42 @@ pub enum CodexCliAction {
 
 /// Run an account operation through the official Codex CLI.
 ///
-/// The file credential-store override makes the result reusable by Colossus. OAuth
-/// authorization, token validation, and the interactive browser flow remain owned by Codex.
+/// The child uses the same local `auth.json` location Colossus verifies. Login
+/// prepares a missing directory and, on Windows, requires private permissions
+/// before Codex can write the file. The official CLI owns OAuth and token issuance.
 pub async fn run_codex_cli(
     executable: &Path,
     action: CodexCliAction,
+    store: &CodexAuthStore,
 ) -> Result<(), CodexAuthError> {
-    run_codex_cli_with_environment(executable, action, std::iter::empty::<(&OsStr, &OsStr)>()).await
-}
-
-/// Run an account operation through the official Codex CLI with extra child-only
-/// environment variables.
-pub async fn run_codex_cli_with_environment<I, K, V>(
-    executable: &Path,
-    action: CodexCliAction,
-    environment: I,
-) -> Result<(), CodexAuthError>
-where
-    I: IntoIterator<Item = (K, V)>,
-    K: AsRef<OsStr>,
-    V: AsRef<OsStr>,
-{
     if executable.as_os_str().is_empty() {
         return Err(CodexAuthError::Cli(
             "Codex executable path cannot be empty".into(),
         ));
     }
+    let auth_path = store.path();
+    let home = auth_path
+        .parent()
+        .filter(|home| home.is_absolute() && auth_path.file_name() == Some(OsStr::new("auth.json")))
+        .ok_or_else(|| {
+            CodexAuthError::Storage(
+                "Codex account commands require an absolute CODEX_HOME for auth.json".into(),
+            )
+        })?;
+    // A non-Unicode override is treated as unset by the official CLI, which could
+    // make it operate on a different sign-in. An explicit home also has to exist.
+    let home_override = home.to_str().ok_or_else(|| {
+        CodexAuthError::Storage("CODEX_HOME must be a Unicode path the Codex CLI can open".into())
+    })?;
+    match action {
+        CodexCliAction::Login | CodexCliAction::LoginDeviceCode => prepare_login_home(home)?,
+        CodexCliAction::Logout if matches!(home.try_exists(), Ok(false)) => return Ok(()),
+        _ => {}
+    }
     let mut command = Command::new(executable);
     command
         .args(codex_cli_arguments(action))
-        .envs(environment)
+        .env("CODEX_HOME", home_override)
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -78,6 +84,48 @@ where
             "Codex CLI account operation exited with {status}"
         )))
     }
+}
+
+#[cfg(windows)]
+fn prepare_login_home(home: &Path) -> Result<(), CodexAuthError> {
+    let unsafe_home = || {
+        CodexAuthError::Storage(
+            "Windows sign-in requires a private CODEX_HOME directory and private file inheritance. Set CODEX_HOME to a new absolute directory in your user profile and retry login."
+                .into(),
+        )
+    };
+    let directory = colossus_home::ConfinedRoot::bind(home).map_err(|_| unsafe_home())?;
+
+    // Codex creates a temporary auth file with default inheritance on first login.
+    // A private directory can still have a DACL that leaves newly created files shared.
+    let probe = tempfile::NamedTempFile::new_in(home).map_err(|_| unsafe_home())?;
+    colossus_windows_native::BoundPath::open_file(probe.path())
+        .and_then(|binding| binding.validate_private_owner_dacl())
+        .map_err(|_| unsafe_home())?;
+    directory.revalidate().map_err(|_| unsafe_home())
+}
+
+#[cfg(unix)]
+fn prepare_login_home(home: &Path) -> Result<(), CodexAuthError> {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)
+        .map_err(|_| {
+            CodexAuthError::Storage(
+                "The Codex sign-in directory could not be prepared. Set CODEX_HOME to an absolute directory in your user profile and retry login."
+                    .into(),
+            )
+        })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn prepare_login_home(_home: &Path) -> Result<(), CodexAuthError> {
+    Err(CodexAuthError::Storage(
+        "Safe file-backed Codex credentials are unavailable on this platform".into(),
+    ))
 }
 
 fn codex_cli_arguments(action: CodexCliAction) -> Vec<&'static str> {

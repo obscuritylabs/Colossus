@@ -1,8 +1,6 @@
 //! Operator-only ChatGPT/Codex sign-in commands for Managed Local.
 
-use colossus_codex_auth::{
-    CodexAuthError, CodexAuthStore, CodexCliAction, run_codex_cli_with_environment,
-};
+use colossus_codex_auth::{CodexAuthError, CodexAuthStore, CodexCliAction, run_codex_cli};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
@@ -11,11 +9,6 @@ use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKin
 use crate::dto::CommandErrorDto;
 
 static CODEX_AUTH_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-struct DesktopCodexAuthStore {
-    store: CodexAuthStore,
-    home: PathBuf,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,7 +86,7 @@ pub(crate) fn current_status() -> CodexAuthStatusDto {
     let Ok(store) = desktop_codex_auth_store() else {
         return unavailable_status();
     };
-    let loaded = store.store.load();
+    let loaded = store.load();
     status_from_load(&loaded)
 }
 
@@ -128,11 +121,9 @@ fn unavailable_status() -> CodexAuthStatusDto {
     }
 }
 
-fn preflight_environment_store(
-    action: CodexCliAction,
-) -> Result<DesktopCodexAuthStore, CommandErrorDto> {
+fn preflight_environment_store(action: CodexCliAction) -> Result<CodexAuthStore, CommandErrorDto> {
     let store = desktop_codex_auth_store().map_err(|_| preflight_error(action))?;
-    verify_account_precondition(&store.store, action)?;
+    verify_account_precondition(&store, action)?;
     Ok(store)
 }
 
@@ -158,17 +149,20 @@ fn verify_account_precondition(
 }
 
 async fn run_verified_account_operation(
-    store: &DesktopCodexAuthStore,
+    store: &CodexAuthStore,
     executable: &Path,
     action: CodexCliAction,
 ) -> Result<CodexAuthStatusDto, CommandErrorDto> {
     // Repeat the preflight immediately before spawning. The native confirmation can
     // remain open while another process changes the Codex-owned credential file.
-    verify_account_precondition(&store.store, action)?;
-    run_codex_cli_with_environment(executable, action, [("CODEX_HOME", store.home.as_os_str())])
+    verify_account_precondition(store, action)?;
+    run_codex_cli(executable, action, store)
         .await
-        .map_err(|_| cli_operation_error(action))?;
-    verify_account_postcondition(&store.store, action)
+        .map_err(|error| match error {
+            CodexAuthError::Storage(_) => preflight_error(action),
+            CodexAuthError::Unavailable(_) | CodexAuthError::Cli(_) => cli_operation_error(action),
+        })?;
+    verify_account_postcondition(store, action)
 }
 
 fn verify_account_postcondition(
@@ -213,7 +207,7 @@ fn preflight_error(action: CodexCliAction) -> CommandErrorDto {
 }
 
 fn unsafe_store_message() -> &'static str {
-    "The official Codex credential store is unavailable or unsafe. Desktop uses a private CODEX_HOME under its application storage unless CODEX_HOME is set. If set, CODEX_HOME must be absolute, and CODEX_HOME\\auth.json must be private to your Windows account. For desktop development, rerun scripts\\desktop-dev.ps1 to repair the dev credential ACL."
+    "The official Codex credential store is unavailable or unsafe. Desktop uses a private CODEX_HOME under its application storage unless CODEX_HOME is set. If set, use an absolute CODEX_HOME with a private auth.json. On Windows, sign-in also requires a private directory on a path without junctions or symlinks. To repair the Desktop development credential ACL, rerun scripts\\desktop-dev.ps1."
 }
 
 fn cli_operation_error(action: CodexCliAction) -> CommandErrorDto {
@@ -245,35 +239,30 @@ pub(crate) fn require_codex_auth_path() -> Result<PathBuf, CommandErrorDto> {
             false,
         )
     })?;
-    store.store.load().map_err(|_| {
+    store.load().map_err(|_| {
         auth_error(
             "codex_auth",
             "ChatGPT sign-in is unavailable or expired. Sign in with ChatGPT and retry.",
             false,
         )
     })?;
-    Ok(store.store.path().to_path_buf())
+    Ok(store.path().to_path_buf())
 }
 
-fn desktop_codex_auth_store() -> Result<DesktopCodexAuthStore, CommandErrorDto> {
-    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|home| !home.is_empty()) {
-        let home = PathBuf::from(home);
-        let store = CodexAuthStore::from_environment().map_err(|_| {
+fn desktop_codex_auth_store() -> Result<CodexAuthStore, CommandErrorDto> {
+    if std::env::var_os("CODEX_HOME").is_some_and(|home| !home.is_empty()) {
+        return CodexAuthStore::from_environment().map_err(|_| {
             auth_error(
                 "codex_auth",
                 "The official Codex credential store is unavailable. CODEX_HOME must be absolute.",
                 false,
             )
-        })?;
-        return Ok(DesktopCodexAuthStore { store, home });
+        });
     }
 
     let settings_store = crate::desktop_settings::SettingsStore::open_application()?;
     let home = settings_store.codex_auth_home()?;
-    Ok(DesktopCodexAuthStore {
-        store: CodexAuthStore::at_path(home.join("auth.json")),
-        home,
-    })
+    Ok(CodexAuthStore::at_path(home.join("auth.json")))
 }
 
 fn codex_executable() -> PathBuf {
@@ -446,14 +435,6 @@ mod tests {
         executable
     }
 
-    #[cfg(unix)]
-    fn desktop_store_at_path(path: &Path) -> DesktopCodexAuthStore {
-        DesktopCodexAuthStore {
-            store: CodexAuthStore::at_path(path),
-            home: path.parent().expect("auth parent").to_path_buf(),
-        }
-    }
-
     #[test]
     fn fallback_executable_is_fixed_and_argument_free() {
         assert!(matches!(codex_executable_name(), "codex" | "codex.exe"));
@@ -469,10 +450,12 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_codex_store_error_names_private_auth_file_repair() {
+    fn unsafe_codex_store_error_names_private_home_requirements() {
         let error = preflight_error(CodexCliAction::Login);
         assert_eq!(error.code, "codex_login_failed");
-        assert!(error.message.contains("CODEX_HOME\\auth.json"));
+        assert!(error.message.contains("absolute CODEX_HOME"));
+        assert!(error.message.contains("private auth.json"));
+        assert!(error.message.contains("private directory"));
         assert!(error.message.contains("private"));
         assert!(error.message.contains("scripts\\desktop-dev.ps1"));
     }
@@ -512,7 +495,7 @@ mod tests {
             write_auth(&auth, 0o644);
             let marker = root.path().join("codex-invoked");
             let executable = fake_codex(root.path(), &marker, "");
-            let store = desktop_store_at_path(&auth);
+            let store = CodexAuthStore::at_path(&auth);
             let error = run_verified_account_operation(&store, &executable, action)
                 .await
                 .expect_err("unsafe auth must fail");
@@ -536,7 +519,7 @@ mod tests {
             write_auth(&auth, 0o600);
             let marker = root.path().join("codex-invoked");
             let executable = fake_codex(root.path(), &marker, "");
-            let store = desktop_store_at_path(&auth);
+            let store = CodexAuthStore::at_path(&auth);
             let status = run_verified_account_operation(&store, &executable, action)
                 .await
                 .expect("usable auth passes");
@@ -553,7 +536,7 @@ mod tests {
         let auth = root.path().join("missing-codex-home/auth.json");
         let marker = root.path().join("codex-invoked");
         let executable = fake_codex(root.path(), &marker, "");
-        let store = desktop_store_at_path(&auth);
+        let store = CodexAuthStore::at_path(&auth);
         let error = run_verified_account_operation(&store, &executable, CodexCliAction::Login)
             .await
             .expect_err("successful CLI without auth must fail login");
@@ -562,7 +545,7 @@ mod tests {
 
         let status_marker = root.path().join("status-invoked");
         let status_executable = fake_codex(root.path(), &status_marker, "");
-        let status_store = desktop_store_at_path(&auth);
+        let status_store = CodexAuthStore::at_path(&auth);
         let error = run_verified_account_operation(
             &status_store,
             &status_executable,
@@ -582,7 +565,7 @@ mod tests {
         write_auth(&remaining_auth, 0o600);
         let remaining_marker = remaining.path().join("codex-invoked");
         let noop = fake_codex(remaining.path(), &remaining_marker, "");
-        let remaining_store = desktop_store_at_path(&remaining_auth);
+        let remaining_store = CodexAuthStore::at_path(&remaining_auth);
         let error = run_verified_account_operation(&remaining_store, &noop, CodexCliAction::Logout)
             .await
             .expect_err("remaining auth must fail logout");
@@ -598,7 +581,7 @@ mod tests {
             &unsafe_marker,
             &format!("/bin/chmod 0644 {}", shell_path(&unsafe_auth)),
         );
-        let unsafe_store = desktop_store_at_path(&unsafe_auth);
+        let unsafe_store = CodexAuthStore::at_path(&unsafe_auth);
         let error = run_verified_account_operation(&unsafe_store, &chmod, CodexCliAction::Logout)
             .await
             .expect_err("unsafe remaining auth must fail logout");
@@ -614,7 +597,7 @@ mod tests {
             &removed_marker,
             &format!("/bin/rm -f -- {}", shell_path(&removed_auth)),
         );
-        let removed_store = desktop_store_at_path(&removed_auth);
+        let removed_store = CodexAuthStore::at_path(&removed_auth);
         let status =
             run_verified_account_operation(&removed_store, &removal_cli, CodexCliAction::Logout)
                 .await
