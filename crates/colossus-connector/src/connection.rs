@@ -277,6 +277,10 @@ impl RuntimeConnector {
                     terminal_available,
                 ),
                 project_id: self.config.project_id.clone(),
+                tool_interface_profiles_json: encode(&self.resources.tool_interface_profiles)
+                    .map_err(|_| {
+                        Status::invalid_argument("invalid local tool interface profiles")
+                    })?,
                 inventory_json: self
                     .config
                     .inventory
@@ -300,10 +304,14 @@ impl RuntimeConnector {
             .await
             .map_err(|_| Status::deadline_exceeded("cloud welcome timeout"))??
             .ok_or_else(|| Status::unavailable("cloud closed"))?;
-        if !matches!(welcome.body,Some(control_frame::Body::Welcome(ref welcome)) if welcome.protocol_major==PROTOCOL_MAJOR)
-        {
-            return Err(Status::failed_precondition("cloud protocol mismatch"));
-        }
+        let interface_readback = match welcome.body {
+            Some(control_frame::Body::Welcome(welcome))
+                if welcome.protocol_major == PROTOCOL_MAJOR =>
+            {
+                welcome.tool_interface_readback
+            }
+            _ => return Err(Status::failed_precondition("cloud protocol mismatch")),
+        };
         status.send_replace(ConnectorStatus::Connected);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -359,7 +367,13 @@ impl RuntimeConnector {
                                 let runs=self.runs.clone();let sender=sender.clone();
                                 watchers.spawn(async move{let _permit=permit;watch_task(runs,sender,command.task_id,run_id,command.after_sequence,snapshot_only).await});
                             } else {
-                                let mut reply=colossus_cloud_executor::execute(self.runs.as_ref(),operation).await;
+                                let mut reply = if legacy_controller_cannot_reconcile(interface_readback, &operation, &self.resources.tool_interface_profiles) {
+                                    // The previous controller has no first-handoff record. Its retry
+                                    // may refer to a run already created by another connector.
+                                    colossus_cloud_protocol::unsupported_tool_interface(true)
+                                } else {
+                                    colossus_cloud_executor::execute(self.runs.as_ref(),operation).await
+                                };
                                 // An unavailable reply can follow an accepted mutation. Reconnect
                                 // with its stable runtime idempotency key to reconcile it.
                                 if matches!(&reply,CloudReply::Failed{error} if error.code==ApiErrorCode::Unavailable){return Err(Status::unavailable("local runtime unavailable"));}
@@ -397,7 +411,7 @@ impl RuntimeConnector {
                                 }
                                 send(&sender, runtime_frame::Body::Discovery(page.clone())).await?;
                             } else {
-                                let page = crate::discovery::discover(self.runs.as_ref(), request).await?;
+                                let page = crate::discovery::discover(self.runs.as_ref(), request, interface_readback).await?;
                                 send(&sender, runtime_frame::Body::Discovery(page.clone())).await?;
                                 discovery = Some(page);
                             }
@@ -417,13 +431,32 @@ impl RuntimeConnector {
         }
     }
 }
+fn legacy_controller_cannot_reconcile(
+    readback: bool,
+    operation: &Command,
+    profiles: &[colossus_sdk::ToolInterfaceProfile],
+) -> bool {
+    let Command::Create { request } = operation else {
+        return false;
+    };
+    if readback {
+        return false;
+    }
+    let role = colossus_cloud_protocol::tool_interface_role(request);
+    request.tool_interface.is_some()
+        || profiles.iter().any(|profile| {
+            profile.role == role && profile.default_interface != colossus_sdk::ToolInterface::Direct
+        })
+}
+
 fn connection_capabilities(
     configured: &[String],
     resources: &[String],
     terminal_available: bool,
 ) -> Vec<String> {
     use colossus_cloud_protocol::{
-        MODEL_CATALOG_CAPABILITY, RESOURCE_CAPABILITY, TERMINAL_CAPABILITY, TRANSCRIPT_CAPABILITY,
+        CODE_MODE_CAPABILITY, MODEL_CATALOG_CAPABILITY, RESOURCE_CAPABILITY, TERMINAL_CAPABILITY,
+        TRANSCRIPT_CAPABILITY,
     };
     let mut capabilities = configured.to_vec();
     capabilities.retain(|capability| {
@@ -432,6 +465,7 @@ fn connection_capabilities(
             MODEL_CATALOG_CAPABILITY,
             TERMINAL_CAPABILITY,
             TRANSCRIPT_CAPABILITY,
+            CODE_MODE_CAPABILITY,
         ]
         .contains(&capability.as_str())
     });
@@ -442,11 +476,10 @@ fn connection_capabilities(
     }
     // The executor uses these same caller-bound resources. Persisted enrollment
     // metadata alone cannot claim support after the local client changes.
-    if resources
-        .iter()
-        .any(|capability| capability == TRANSCRIPT_CAPABILITY)
-    {
-        capabilities.push(TRANSCRIPT_CAPABILITY.into());
+    for capability in [TRANSCRIPT_CAPABILITY, CODE_MODE_CAPABILITY] {
+        if resources.iter().any(|resource| resource == capability) {
+            capabilities.push(capability.into());
+        }
     }
     capabilities
 }

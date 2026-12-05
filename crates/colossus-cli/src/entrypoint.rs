@@ -297,8 +297,42 @@ async fn runtime_command(
         print!("{}", source_config.to_resolved_yaml()?);
         return Ok(());
     }
-    let config =
+    let mut config =
         source_config.resolve_storage_paths(&runtime_options.workspace, &home_workspace)?;
+    if let Some(interface) = cli.tool_interface {
+        match &cli.command {
+            Command::Run { role, .. }
+            | Command::Goals(GoalsCommand {
+                command: GoalsAction::Run { role, .. },
+            }) => {
+                config
+                    .agent
+                    .role_tool_interfaces
+                    .insert(role.clone(), interface);
+            }
+            Command::Tui { .. } => {
+                for role in ["primary", "research_worker"] {
+                    config
+                        .agent
+                        .role_tool_interfaces
+                        .insert(role.into(), interface);
+                }
+            }
+            Command::Research(ResearchCommand {
+                command: ResearchAction::Run { .. },
+            }) => {
+                config
+                    .agent
+                    .role_tool_interfaces
+                    .insert("research_worker".into(), interface);
+            }
+            _ => {
+                return Err(
+                    "--tool-interface requires run, tui, goals run, or research run".into(),
+                );
+            }
+        }
+    }
     #[cfg(windows)]
     if config.computer.enabled {
         let context = colossus_native_computer::TrustedComputerContext::for_current_host()?;
@@ -515,6 +549,7 @@ async fn runtime_command(
             &runtime_options.workspace,
             &cli.command,
             WorkerDispatchOptions {
+                tool_interface: cli.tool_interface,
                 approval_mode: cli.approval_mode,
                 screen_mode,
                 worker_required: cli.worker_required,

@@ -393,6 +393,7 @@ pub async fn run_cli_with_invitation(
                     plugins: client.plugins(),
                     capabilities: client.capabilities().iter().map(str::to_owned).collect(),
                     model_profiles: client.model_profiles(),
+                    tool_interface_profiles: client.tool_interface_profiles(),
                 })
                 .with_enrollment_store(enrollment);
             control.heartbeat(&mut report, ConnectorStatus::Connecting)?;

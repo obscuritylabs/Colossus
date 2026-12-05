@@ -152,6 +152,8 @@ classification:
 # Optional shared SQL hosted execution; keys and anchor authority remain external.
 chat:
   enabled: false
+  codeEvaluator:
+    enabled: false
   existingSecret: "" # journal-key, signing-key, wrapping-key, anchor-token
   providerKey: provider-key # Optional shared provider key; empty for personal credentials.
   maxActiveRuntimes: 4

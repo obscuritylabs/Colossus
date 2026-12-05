@@ -119,6 +119,8 @@ mod tests {
 
     fn activity(tool: &str, state: ToolActivityState, preview: Option<&str>) -> ToolActivity {
         ToolActivity {
+            parent_call_id: None,
+            child_ordinal: None,
             call_id: "call".into(),
             tool_name: tool.into(),
             state,

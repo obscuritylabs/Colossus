@@ -121,6 +121,7 @@ export async function browserFixture(
     hostLabel?: string;
     managedChat?: boolean;
     hostedChat?: boolean;
+    codeMode?: boolean;
     branches?: boolean;
     permissions?: Me["memberships"][number]["permissions"];
     settingsOverride?: Partial<ChatSettingsSnapshot>;
@@ -160,13 +161,16 @@ export async function browserFixture(
         last_seen_at: 1792461600,
       }
     : null;
+  const runtimeCapabilities = options.codeMode
+    ? [...capabilities, "tools.code_mode.v1"]
+    : capabilities;
   const runtimeNode = {
     ...node,
     presence: {
       ...node.presence!,
       capabilities: options.terminal
-        ? [...capabilities, "human_terminal.v1"]
-        : capabilities,
+        ? [...runtimeCapabilities, "human_terminal.v1"]
+        : runtimeCapabilities,
     },
     node: {
       ...node.node,
@@ -187,6 +191,38 @@ export async function browserFixture(
     unexpected: string[] = [],
     errors: string[] = [];
   const branchSubmissions: BranchSubmission[] = [];
+  const approvalResponses: {
+    mutation_id: string;
+    request: {
+      interaction_id: string;
+      run_id: string;
+      etag: string;
+      idempotency_key: string;
+      response: { approval: { approved: boolean; request_hash: string } };
+    };
+  }[] = [];
+  const releasedUpdates: Update[] = [...(options.releasedUpdates ?? [])];
+  const childTool = options.hostedChat ? "mcp.call" : "filesystem.write";
+  const childResource = options.hostedChat
+    ? "https://notes.example"
+    : "workspace resource";
+  function codeActivity(child: boolean, state: string, summary: string) {
+    releasedUpdates.push({
+      run_id: "browser-code-run",
+      task_id: "browser-code-task",
+      sequence: releasedUpdates.length + 1,
+      created_at: timestamp,
+      update: {
+        tool_activity: {
+          call_id: child ? "child-write" : "outer-code",
+          tool_name: child ? childTool : "code.exec",
+          state,
+          summary,
+          ...(child ? { parent_call_id: "outer-code", child_ordinal: 1 } : {}),
+        },
+      },
+    });
+  }
   const threadMutations: {
     title?: string;
     archived?: boolean;
@@ -247,6 +283,7 @@ export async function browserFixture(
               run_id: "browser-plan-run",
               session_id: "browser-session",
               title: "Controlled browser plan",
+              ...(options.codeMode ? { tool_interface: "code_only" } : {}),
               status: "completed",
               role: "primary",
               mode: "plan",
@@ -309,6 +346,57 @@ export async function browserFixture(
     });
   }
   const cancellationIds: string[] = [];
+  function startCodeRun(request: RunRequest) {
+    thread.active_task_id = "browser-code-task";
+    codeActivity(false, "started", "Run code cell");
+    codeActivity(true, "waiting_approval", "Write the release notes");
+    tasks.push({
+      task_id: "browser-code-task",
+      project_id: thread.project_id,
+      node_id: nodeId,
+      thread_id: thread.thread_id,
+      subject: me.user.id,
+      request,
+      run_id: "browser-code-run",
+      revision: 1,
+      last_sequence: releasedUpdates.length,
+      snapshot: {
+        run: {
+          run_id: "browser-code-run",
+          session_id: thread.session_id!,
+          title: "Summarize the release notes",
+          status: "waiting",
+          tool_interface: "code_only",
+          role: request.role,
+          mode: request.mode,
+          created_at: timestamp,
+          updated_at: timestamp,
+          last_sequence: releasedUpdates.length,
+          terminal: null,
+        },
+        pending_interactions: [
+          {
+            interaction_id: "review-child-write",
+            run_id: "browser-code-run",
+            kind: "approval",
+            status: "pending",
+            respondable_by_caller: true,
+            etag: "approval-revision-1",
+            content: {
+              approval: {
+                action: childTool,
+                resource: childResource,
+                reason: `${childTool} · child 1 of code cell cell-42 (parent call outer-code)\nReview the requested write.`,
+                risk: "medium",
+                request_hash: "a".repeat(64),
+                command_context: null,
+              },
+            },
+          },
+        ],
+      },
+    });
+  }
   const credentialWrites: { path: string; body: Record<string, unknown> }[] =
     [];
   let personalCredential = false;
@@ -706,7 +794,8 @@ export async function browserFixture(
           status: 200,
           contentType: "text/event-stream",
           body:
-            (options.releasedUpdates ?? [])
+            (options.codeMode ? "retry: 100\n\n" : "") +
+            releasedUpdates
               .map(
                 (update) =>
                   `event: run_update\ndata: ${JSON.stringify(update)}\n\n`,
@@ -864,6 +953,67 @@ export async function browserFixture(
         });
         return json({ project: identity.projects.at(-1) });
       }
+      if (
+        options.codeMode &&
+        path === `${base}/tasks/browser-code-task/respond`
+      ) {
+        const task = tasks.find(
+          (item) => item.task_id === "browser-code-task",
+        )!;
+        const snapshot = task.snapshot!;
+        const pending = snapshot.pending_interactions[0]!;
+        expect(body.request).toMatchObject({
+          run_id: pending.run_id,
+          interaction_id: pending.interaction_id,
+          etag: pending.etag,
+          response: {
+            approval: {
+              approved: true,
+              request_hash: pending.content.approval!.request_hash,
+            },
+          },
+        });
+        expect(body.mutation_id).toBeTruthy();
+        expect(body.request.idempotency_key).toBeTruthy();
+        approvalResponses.push(body);
+        snapshot.pending_interactions = [];
+        snapshot.run.status = "running";
+        codeActivity(true, "started", "Writing the release notes");
+        codeActivity(true, "completed", "Saved the release notes");
+        codeActivity(false, "completed", "Code cell complete");
+        snapshot.run.last_sequence = task.last_sequence =
+          releasedUpdates.length;
+        task.revision++;
+        return json({
+          command: {
+            command_id: "review-response",
+            reply: { kind: "completed" },
+          },
+        });
+      }
+      if (
+        options.codeMode &&
+        path === `${base}/tasks/browser-code-task/cancel`
+      ) {
+        expect(approvalResponses).toHaveLength(1);
+        expect(body.mutation_id).toBeTruthy();
+        cancellationIds.push(body.mutation_id);
+        const task = tasks.find(
+          (item) => item.task_id === "browser-code-task",
+        )!;
+        task.snapshot!.run.status = "cancelled";
+        task.snapshot!.run.terminal = {
+          cancellation: { message: "Run stopped after the approved write." },
+        };
+        task.revision++;
+        thread.active_task_id = null;
+        return json({
+          command: {
+            command_id: "stop-code-run",
+            reply: { kind: "completed" },
+          },
+        });
+      }
       if (path === `${base}/tasks/browser-active-task/cancel`) {
         cancellationIds.push(body.mutation_id);
         tasks[0]!.snapshot!.run.status = "cancelled";
@@ -944,7 +1094,25 @@ export async function browserFixture(
           return json({
             connection_id: "browser-connection",
             kind: "result",
-            value: { capabilities },
+            value: {
+              capabilities: runtimeCapabilities,
+              ...(options.codeMode
+                ? {
+                    tool_interface_profiles: [
+                      {
+                        role: "primary",
+                        default_interface: "hybrid",
+                        allowed_interfaces: ["direct", "hybrid", "code_only"],
+                      },
+                      {
+                        role: "research_worker",
+                        default_interface: "direct",
+                        allowed_interfaces: ["direct"],
+                      },
+                    ],
+                  }
+                : {}),
+            },
           });
         if (body.operation.operation === "model_catalog")
           return json({
@@ -988,8 +1156,11 @@ export async function browserFixture(
           created = true;
         }
         submissions.push({ path, ...body });
+        if (options.codeMode && body.request.tool_interface === "code_only")
+          startCodeRun(body.request);
         messages.push({
           message_id: `browser-message-${submissions.length}`,
+          ...(options.codeMode ? { task_id: thread.active_task_id } : {}),
           role: "user",
           text: body.request.input[0].text,
           created_at: timestamp,
@@ -1012,6 +1183,7 @@ export async function browserFixture(
     settingsSubmissions,
     credentialWrites,
     cancellationIds,
+    approvalResponses,
     authenticatePersonal: () => {
       personalConnected = true;
     },

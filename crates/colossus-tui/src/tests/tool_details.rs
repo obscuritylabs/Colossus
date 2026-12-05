@@ -22,6 +22,7 @@ fn state_with_result(output: String) -> TuiState {
 
 fn result(state: &mut TuiState, id: &str, name: &str, output: String) {
     let envelope = |event| RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run-details".into(),
         session_id: "019f-test".into(),

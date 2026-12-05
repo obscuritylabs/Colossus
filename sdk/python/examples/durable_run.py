@@ -57,6 +57,7 @@ async def run_prompt(
     prompt: str,
     *,
     mode: agent_run_pb2.RunMode = agent_run_pb2.RUN_MODE_EXECUTE,
+    tool_interface: str | None = None,
     max_turns: int = 12,
     handle_interaction: InteractionHandler | None = None,
 ) -> DurableRunResult:
@@ -69,6 +70,8 @@ async def run_prompt(
         max_turns=max_turns,
         idempotency_key=f"sdk-example-create-{uuid.uuid4()}",
     )
+    if tool_interface is not None:
+        request.tool_interface = tool_interface
     try:
         created = await client.agent_runs.create_run(request)
     except Exception as error:

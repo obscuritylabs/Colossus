@@ -155,17 +155,16 @@ describe("Desktop provider continuation", () => {
     );
   });
 
-  it("replays the admitted model settings and exact explicit skills", () => {
+  it("replays the admitted model settings, explicit skills, and tool interface", () => {
     const requests = new ProviderRetryRequests();
     const admittedSkills = ["review/inline", "tools/testing"];
-    requests.rememberAccepted(
-      "target",
-      failedRun.runId,
-      selection(
+    requests.rememberAccepted("target", failedRun.runId, {
+      ...selection(
         { modelProfile: "continuation-model", reasoningEffort: "high" },
         admittedSkills,
       ),
-    );
+      toolInterface: "code_only",
+    });
     admittedSkills.push("tools/added-later");
     expect(requests.description("target", failedRun.runId)).toContain(
       "failed run’s model selection",
@@ -182,6 +181,7 @@ describe("Desktop provider continuation", () => {
       reasoningEffort: "high",
     });
     expect(request.pluginSkillIds).toEqual(["review/inline", "tools/testing"]);
+    expect(request.toolInterface).toBe("code_only");
     expect(Object.isFrozen(request.pluginSkillIds)).toBe(true);
 
     requests.settle("target", failedRun.runId, {
@@ -202,6 +202,7 @@ describe("Desktop provider continuation", () => {
     const nextRequest = requests.prepare("target", nextRun, selection())!;
     expect(nextRequest.modelSelection).toEqual(request.modelSelection);
     expect(nextRequest.pluginSkillIds).toEqual(request.pluginSkillIds);
+    expect(nextRequest.toolInterface).toBe(request.toolInterface);
     expect(nextRequest.idempotencyKey).not.toBe(request.idempotencyKey);
   });
 

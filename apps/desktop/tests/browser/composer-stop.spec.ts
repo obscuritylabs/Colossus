@@ -9,6 +9,9 @@ test("Stop pauses Next up, preserves the draft, and Resume sends queued messages
   const stop = page.getByRole("button", { name: "Stop response", exact: true });
   await expect(stop).toBeEnabled();
   await expect(
+    page.getByRole("combobox", { name: "Tool interface" }),
+  ).toHaveCount(0);
+  await expect(
     page.getByRole("button", { name: "Add message to Next up" }),
   ).toHaveCount(0);
   await prompt.fill("Inspect the Windows path next");
@@ -40,6 +43,65 @@ test("Stop pauses Next up, preserves the draft, and Resume sends queued messages
     page.getByText("Keep this unsent draft", { exact: true }),
   ).toBeVisible();
   await expect(prompt).toHaveValue("Another unsent draft");
+});
+
+test("each queued and immediate run captures its own tool interface", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 880, height: 950 });
+  await page.goto("/?fixture=interaction-question&codeMode=1");
+  const prompt = page.getByRole("textbox", { name: "Prompt", exact: true });
+  const selector = page.getByRole("combobox", {
+    name: "Tool interface",
+    exact: true,
+  });
+  const queue = page.getByRole("region", { name: "Next up", exact: true });
+  const effective = page.locator(".run-tool-interface");
+  await expect(selector).toContainText("Agent default");
+  await selector.press("Enter");
+  await page.getByRole("option", { name: "Code only", exact: true }).click();
+  await prompt.fill("Queue one run with Code only");
+  await page.getByRole("button", { name: "Add message to Next up" }).click();
+  await expect(queue).toContainText("Code only");
+  await expect(selector).toContainText("Agent default");
+
+  await selector.click();
+  await page
+    .getByRole("option", { name: "Direct tools and code", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Stop response", exact: true })
+    .click();
+  await queue.getByRole("button", { name: "Resume queue" }).click();
+  await expect(queue).toHaveCount(0);
+  await expect(effective).toContainText("Code only");
+  await expect(selector).toContainText("Direct tools and code");
+
+  await prompt.fill("Use a different interface for the next run");
+  await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+  await expect(effective).toContainText("Direct tools and code");
+  await expect(selector).toContainText("Agent default");
+});
+
+test("tool interface choices follow the runtime's role preferences", async ({
+  page,
+}) => {
+  await page.goto("/?fixture=interaction-question&codeMode=restricted");
+  const selector = page.getByRole("combobox", {
+    name: "Tool interface",
+    exact: true,
+  });
+  await expect(selector).toContainText("Agent default · Direct tools and code");
+  await selector.press("Enter");
+  await expect(
+    page.getByRole("option", { name: "Direct tools", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("option", { name: "Code only", exact: true }),
+  ).toBeDisabled();
+
+  await page.goto("/?fixture=interaction-question&codeMode=missing-profiles");
+  await expect(selector).toBeDisabled();
 });
 
 test("Stop remains available for an oversized draft and reduced motion disables its glow animation", async ({

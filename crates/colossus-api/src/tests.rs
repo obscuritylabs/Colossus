@@ -159,6 +159,7 @@ fn caller_context(application_id: &str, request_id: &str, granted: &[&str]) -> C
 
 fn create_request(key: &str, text: &str) -> CreateRunRequest {
     CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         input: vec![ContentPart::Text { text: text.into() }],
@@ -722,6 +723,42 @@ fn idempotency_key_reuse_with_different_request_fails_closed() {
         .expect_err("key reuse must conflict");
     assert_eq!(error.code, ApiErrorCode::Conflict);
     assert_eq!(error.reason, ApiErrorReason::IdempotencyKeyReused);
+}
+
+#[test]
+fn tool_interface_freezes_the_role_default_and_binds_explicit_overrides() {
+    let (_, repository, caller) = fixture();
+    let request = create_request("profile-choice", "Run with the configured role");
+    let wire = serde_json::to_value(&request).unwrap();
+    assert!(wire.get("tool_interface").is_none());
+    let new_run = NewRun::from_request("run-interface", "session-interface", "assistant", &request)
+        .unwrap()
+        .with_tool_interface(ToolInterface::Hybrid);
+    let created = repository
+        .create_run(&caller, &request, &new_run)
+        .unwrap()
+        .value;
+    assert_eq!(created.tool_interface, ToolInterface::Hybrid);
+    assert_eq!(
+        repository
+            .resolve_create_run(&caller, &request)
+            .unwrap()
+            .unwrap()
+            .tool_interface,
+        ToolInterface::Hybrid
+    );
+    let (recovered, accepted) = repository
+        .recoverable_run(&caller, &created.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.tool_interface, ToolInterface::Hybrid);
+    assert_eq!(accepted.request, request);
+    let mut explicit = request.clone();
+    explicit.tool_interface = Some(ToolInterface::CodeOnly);
+    assert_create_idempotency_conflict(request, explicit.clone());
+    let mut direct = explicit.clone();
+    direct.tool_interface = Some(ToolInterface::Direct);
+    assert_create_idempotency_conflict(explicit, direct);
 }
 
 fn assert_create_idempotency_conflict(first: CreateRunRequest, changed: CreateRunRequest) {

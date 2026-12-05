@@ -83,6 +83,48 @@ async function actions(page: Page) {
   );
 }
 
+test("a Goal captures its tool interface and iteration budget and fails closed on reconnect", async ({
+  page,
+}) => {
+  const view = fixture();
+  view.toolInterfaceProfile = {
+    role: "primary",
+    defaultInterface: "direct",
+    allowedInterfaces: ["direct", "code_only"],
+  };
+  view.capabilities.push(
+    { name: "tools.code_mode.v1", enabled: true, detail: "" },
+    { name: "goal.create", enabled: true, detail: "" },
+  );
+  await open(page, view);
+  await page.locator(".mode-switch").getByText("Goal", { exact: true }).click();
+  await page.getByRole("spinbutton", { name: "Goal iterations" }).fill("3");
+  await page.getByRole("combobox", { name: "Tool interface" }).click();
+  await page.getByRole("option", { name: "Code only" }).click();
+  await page
+    .getByRole("textbox", { name: "Task for Colossus" })
+    .fill("Summarize the changelog");
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await publish(page, {
+    ...view,
+    capabilities: view.capabilities.filter(
+      (cap) => cap.name !== "tools.code_mode.v1",
+    ),
+  });
+  await expect(send).toBeDisabled();
+  await publish(page, view);
+  await send.click();
+  await expect
+    .poll(() => actions(page))
+    .toContainEqual({
+      type: "send",
+      text: "Summarize the changelog",
+      mode: "goal",
+      goalMaxIterations: 3,
+      toolInterface: "code_only",
+    });
+});
+
 test("one shared bubble searches providers, focuses reasoning, snapshots sends and resets model defaults", async ({
   page,
 }) => {

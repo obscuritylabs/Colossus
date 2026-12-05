@@ -17,12 +17,12 @@ use crate::{
     connection,
     desktop_credentials::DesktopCredentials,
     desktop_dto::{
-        ApplyManagedModelConfigurationInput, ClientIdentityStatusDto, ConfigureManagedRuntimeInput,
-        CredentialActionInput, DesktopApprovalModeDto, DesktopCapabilitiesDto,
-        DesktopReleaseChannelDto, DesktopStatusDto, ManagedModelConfigurationDto,
-        ManagedRuntimeStateDto, ProviderSummaryDto, RuntimeTargetDto, RuntimeTargetKindDto,
-        SpaceAttentionDto, SpaceSearchPageDto, SpaceStatusEventDto, SpaceSummaryDto,
-        WorkspaceSummaryDto,
+        ApplyManagedModelConfigurationInput, CODE_MODE_CAPABILITY, ClientIdentityStatusDto,
+        ConfigureManagedRuntimeInput, CredentialActionInput, DesktopApprovalModeDto,
+        DesktopCapabilitiesDto, DesktopReleaseChannelDto, DesktopStatusDto,
+        ManagedModelConfigurationDto, ManagedRuntimeStateDto, ProviderSummaryDto, RuntimeTargetDto,
+        RuntimeTargetKindDto, SpaceAttentionDto, SpaceSearchPageDto, SpaceStatusEventDto,
+        SpaceSummaryDto, ToolInterfaceProfileDto, WorkspaceSummaryDto,
     },
     desktop_settings::{
         AccessProfileSetting, ClientIdentitySetting, DesktopSettings, ExternalTargetSetting,
@@ -2771,6 +2771,7 @@ fn desktop_capabilities(
     DesktopCapabilitiesDto {
         goal: advertised.contains("goal.create"),
         research: selected_managed && advertised.contains("research.create"),
+        code_mode: advertised.contains(CODE_MODE_CAPABILITY),
         delegation: advertised.contains("agent_runs.delegation"),
         plugins: advertised.contains("plugins.discovery"),
         plugin_skill_selection: advertised.contains("plugins.skill_selection"),
@@ -2964,17 +2965,28 @@ async fn desktop_status_with_metadata(
     if managed_ready && let Some(space_id) = selected_managed_id.as_deref() {
         state.ensure_approval_mode_synchronized_for(space_id).await;
     }
-    let advertised = if connection.state == ConnectionStateDto::Connected {
+    let (advertised, tool_interface_profiles) = if connection.state == ConnectionStateDto::Connected
+    {
         match selected.as_deref() {
             Some(target_id) => state
                 .target(target_id)
                 .await
-                .map(|target| target.client.capabilities())
+                .map(|target| {
+                    (
+                        target.client.capabilities(),
+                        target
+                            .client
+                            .tool_interface_profiles()
+                            .into_iter()
+                            .map(ToolInterfaceProfileDto::from)
+                            .collect(),
+                    )
+                })
                 .unwrap_or_default(),
-            None => ServerCapabilities::default(),
+            None => Default::default(),
         }
     } else {
-        ServerCapabilities::default()
+        Default::default()
     };
     let capabilities = desktop_capabilities(
         state,
@@ -3006,6 +3018,7 @@ async fn desktop_status_with_metadata(
         additional_ca_bundle: crate::desktop_dto::CaBundleStatusDto::from_settings(settings),
         client_identity: ClientIdentityStatusDto::from_settings(settings),
         capabilities,
+        tool_interface_profiles,
     })
 }
 

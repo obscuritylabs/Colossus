@@ -39,12 +39,15 @@ impl Runtime {
         session_id: &str,
         run_id: &str,
         pending: &PendingSessionToolTurn,
-        calls: &mut [SessionRecoveryToolCall],
+        calls: &mut Vec<SessionRecoveryToolCall>,
     ) -> Result<(), StoreError> {
         let stream_id = format!("run:{run_id}");
         let mut after = 0_u64;
         let mut inspected = 0_usize;
-        while calls.iter().any(|call| call.name.is_none()) && inspected < MAX_RECOVERY_RUN_EVENTS {
+        while calls.iter().any(|call| {
+            call.name.is_none() || call.name.as_deref() == Some(colossus_tools::CODE_EXEC)
+        }) && inspected < MAX_RECOVERY_RUN_EVENTS
+        {
             let page = self
                 .journal
                 .read_stream_from(&stream_id, after, RUN_EVENT_PAGE)?;
@@ -54,13 +57,32 @@ impl Runtime {
             inspected = inspected.saturating_add(page.len());
             for event in page {
                 after = event.stream_version;
-                if event.event_type != "tool.call.started.v1"
-                    || !belongs_to_pending(&event, session_id, pending)
+                if !matches!(
+                    event.event_type.as_str(),
+                    "tool.call.started.v1" | "code.child.started.v1"
+                ) || !belongs_to_pending(&event, session_id, pending)
                 {
                     continue;
                 }
                 let payload = self.journal.decrypt_payload(&event)?;
                 if payload["turn"].as_u64() != Some(u64::from(pending.turn)) {
+                    continue;
+                }
+                if event.event_type == "code.child.started.v1" {
+                    if let Some(lineage) = &event.context.code_cell
+                        && payload["dispatch_call_id"]
+                            .as_str()
+                            .is_some_and(|id| pending.call_ids.iter().any(|parent| parent == id))
+                        && let Some(id) = payload["call_id"].as_str().and_then(printable_id)
+                        && let Some(name) = recovery_tool_name(&lineage.child_tool)
+                        && calls.len() < MAX_MODEL_TOOL_CALLS_PER_TURN
+                        && !calls.iter().any(|call| call.id == id)
+                    {
+                        calls.push(SessionRecoveryToolCall {
+                            id,
+                            name: Some(name),
+                        });
+                    }
                     continue;
                 }
                 if let Some(call) = calls.iter_mut().find(|call| payload["call_id"] == call.id) {

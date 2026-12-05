@@ -1,4 +1,8 @@
 import type { ConversationUsage } from "@colossus/ui/lib/conversation-usage";
+import type {
+  ToolInterface,
+  ToolInterfaceProfile,
+} from "@colossus/ui/lib/tool-interface";
 
 export interface MessageView {
   id: string;
@@ -9,6 +13,8 @@ export interface MessageView {
   usage?: ConversationUsage | undefined;
 }
 export interface ToolView {
+  parentCallId?: string;
+  childOrdinal?: number;
   id: string;
   runId?: string;
   name: string;
@@ -28,6 +34,7 @@ export interface SessionView {
   updatedAt?: string;
 }
 export interface RunView {
+  toolInterface?: string;
   id: string;
   sessionId: string;
   title: string;
@@ -117,6 +124,8 @@ export interface ContextView {
   text: string;
 }
 export interface WorkView {
+  toolInterfaceProfile?: ToolInterfaceProfile;
+  researchToolInterfaceProfile?: ToolInterfaceProfile;
   connected: boolean;
   connecting: boolean;
   workspace: string;
@@ -170,9 +179,23 @@ export type ViewAction =
       type: "send";
       text: string;
       mode: "plan" | "execute";
+      toolInterface?: ToolInterface;
       modelSelection?: ModelSelection;
     }
-  | ({ type: "send"; text: string; mode: "research" } & ResearchOptions)
+  | {
+      type: "send";
+      text: string;
+      mode: "goal";
+      goalMaxIterations: number;
+      toolInterface?: ToolInterface;
+      modelSelection?: ModelSelection;
+    }
+  | ({
+      type: "send";
+      text: string;
+      mode: "research";
+      toolInterface?: ToolInterface;
+    } & ResearchOptions)
   | ({
       type: "setModelSelection";
       selection: ModelSelection;
@@ -233,10 +256,46 @@ export function parseAction(value: unknown): ViewAction | undefined {
     new TextEncoder().encode(input.text).length <= 64 * 1024 &&
     isWorkMode(input.mode)
   ) {
+    const toolInterface = input.toolInterface;
+    if (
+      Object.hasOwn(input, "toolInterface") &&
+      !isToolInterface(toolInterface)
+    )
+      return undefined;
+    const profile = isToolInterface(toolInterface) ? { toolInterface } : {};
+    if (
+      input.mode === "goal" &&
+      validIterations(input.goalMaxIterations) &&
+      Object.keys(input).every((key) =>
+        [
+          "type",
+          "text",
+          "mode",
+          "goalMaxIterations",
+          "toolInterface",
+          "modelSelection",
+        ].includes(key),
+      ) &&
+      (!Object.hasOwn(input, "modelSelection") ||
+        isModelSelection(input.modelSelection))
+    ) {
+      return {
+        type: "send",
+        text: input.text,
+        mode: "goal",
+        goalMaxIterations: input.goalMaxIterations,
+        ...profile,
+        ...(isModelSelection(input.modelSelection)
+          ? { modelSelection: { ...input.modelSelection } }
+          : {}),
+      };
+    }
     if (
       (input.mode === "plan" || input.mode === "execute") &&
       Object.keys(input).every((key) =>
-        ["type", "text", "mode", "modelSelection"].includes(key),
+        ["type", "text", "mode", "modelSelection", "toolInterface"].includes(
+          key,
+        ),
       ) &&
       (!Object.hasOwn(input, "modelSelection") ||
         isModelSelection(input.modelSelection))
@@ -245,19 +304,30 @@ export function parseAction(value: unknown): ViewAction | undefined {
         type: "send",
         text: input.text,
         mode: input.mode,
+        ...profile,
         ...(Object.hasOwn(input, "modelSelection")
           ? { modelSelection: { ...(input.modelSelection as ModelSelection) } }
           : {}),
       };
     if (
       input.mode === "research" &&
-      Object.keys(input).length === 5 &&
+      Object.keys(input).every((key) =>
+        [
+          "type",
+          "text",
+          "mode",
+          "researchDepth",
+          "researchSources",
+          "toolInterface",
+        ].includes(key),
+      ) &&
       isResearchOptions(input)
     )
       return {
         type: "send",
         text: input.text,
         mode: "research",
+        ...profile,
         researchDepth: input.researchDepth,
         researchSources: [...input.researchSources],
       };
@@ -331,7 +401,24 @@ export function supportsModelSelection(
       capability.name === "agent_runs.model_selection" && capability.enabled,
   );
 }
-export type WorkMode = "plan" | "execute" | "research";
+export type WorkMode = "plan" | "execute" | "goal" | "research";
+export function isToolInterface(value: unknown): value is ToolInterface {
+  return value === "direct" || value === "hybrid" || value === "code_only";
+}
+export function supportsCapability(
+  capabilities: readonly CapabilityView[],
+  name: string,
+) {
+  return capabilities.some((entry) => entry.name === name && entry.enabled);
+}
+export function validIterations(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= 50
+  );
+}
 export type ResearchDepth = "quick" | "standard" | "deep";
 export type ResearchSource = "repo" | "web" | "mcp";
 export interface ResearchOptions {
@@ -340,7 +427,12 @@ export interface ResearchOptions {
 }
 
 export function isWorkMode(value: unknown): value is WorkMode {
-  return value === "plan" || value === "execute" || value === "research";
+  return (
+    value === "plan" ||
+    value === "execute" ||
+    value === "research" ||
+    value === "goal"
+  );
 }
 
 export function isResearchDepth(value: unknown): value is ResearchDepth {

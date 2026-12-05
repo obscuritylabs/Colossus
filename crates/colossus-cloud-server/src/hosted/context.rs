@@ -66,13 +66,19 @@ impl HostedExecution {
                     .collect(),
             })
             .collect();
+        let tool_interface_profiles = self
+            .visible_tool_interfaces(caller, &configuration, &availability)
+            .await;
+        let code_mode = super::code_mode::advertises_code(&tool_interface_profiles);
+        let suffix = if code_mode { "-code-mode" } else { "" };
         Ok((
-            format!("hosted-config-{}", configuration.revision),
+            format!("hosted-config-{}{suffix}", configuration.revision),
             ExecutionResources {
                 workflows: None,
                 plugins: None,
-                capabilities: super::pool::capabilities(),
+                capabilities: super::pool::capabilities(code_mode),
                 model_profiles: profiles,
+                tool_interface_profiles,
             },
         ))
     }

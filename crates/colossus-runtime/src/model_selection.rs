@@ -71,6 +71,39 @@ impl Runtime {
         Ok(route)
     }
 
+    /// Release the operator defaults and usable overrides for an authenticated caller.
+    pub fn tool_interface_profile(
+        &self,
+        role: &str,
+        code_granted: bool,
+    ) -> colossus_contracts::ToolInterfaceProfile {
+        use colossus_contracts::{ToolInterface, ToolInterfaceProfile};
+        let configured = self.allowed_tool_interfaces();
+        let evaluator = self.code_mode_available();
+        let allowed_interfaces = ToolInterface::ALL
+            .into_iter()
+            .filter(|value| {
+                configured.contains(value)
+                    && (*value == ToolInterface::Direct || (evaluator && code_granted))
+            })
+            .collect();
+        let reason = if !evaluator {
+            Some("Code execution is unavailable on this runtime.")
+        } else if !code_granted {
+            Some("The application is not authorized to use code execution.")
+        } else if configured.len() < ToolInterface::ALL.len() {
+            Some("The operator has restricted tool interfaces.")
+        } else {
+            None
+        };
+        ToolInterfaceProfile {
+            role: role.into(),
+            default_interface: self.resolve_tool_interface(role, None),
+            allowed_interfaces,
+            unavailable_reason: reason.map(str::to_owned),
+        }
+    }
+
     /// Snapshot a user's model preferences for this operation and its Goal iterations.
     /// Callers validate the configured route before accepting an operation. Internal
     /// workflow and child-agent routes remain independently configured.
@@ -153,6 +186,7 @@ impl Runtime {
         // configured options, even when executed in the same task.
         let selection = format!("terminal-selection-{}", Uuid::now_v7());
         let options = WorkflowAgentOptions {
+            tool_interface: None,
             model_profile: Some(selection.clone()),
             reasoning_effort: model.model_profile().reasoning_effort,
         };

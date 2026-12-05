@@ -389,6 +389,12 @@ pub enum ToolActivityState {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolActivity {
+    /// Provider call identifier of the parent cell, recorded by the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_call_id: Option<String>,
+    /// One-based ordinal inside the parent evaluation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_ordinal: Option<u32>,
     /// Provider call identifier.
     pub call_id: String,
     /// Registered public tool name.
@@ -690,6 +696,9 @@ fn is_canonical_public_origin(resource: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    /// Effective tool interface captured at admission. Historical runs used direct tools.
+    #[serde(default)]
+    pub tool_interface: crate::ToolInterface,
     /// Stable run identifier.
     pub id: String,
     /// Durable session identity associated with the run.
@@ -848,6 +857,9 @@ pub struct RunBranch {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRunRequest {
+    /// Optional request for a specific model-facing tool interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_interface: Option<crate::ToolInterface>,
     /// Configured model override for this operation; absent uses the logical role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_profile: Option<String>,
@@ -1242,6 +1254,7 @@ impl CreateRunRequest {
 /// Validated server-created run identity paired with a create request.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewRun {
+    tool_interface: crate::ToolInterface,
     id: String,
     session_id: String,
     role: String,
@@ -1250,6 +1263,17 @@ pub struct NewRun {
 }
 
 impl NewRun {
+    /// Set the effective interface resolved by admission without changing the original request fingerprint.
+    pub fn with_tool_interface(mut self, interface: crate::ToolInterface) -> Self {
+        self.tool_interface = interface;
+        self
+    }
+
+    /// Effective interface captured for fresh and recovered execution.
+    pub fn tool_interface(&self) -> crate::ToolInterface {
+        self.tool_interface
+    }
+
     /// Bind server-created identifiers and the resolved role to a validated request.
     pub fn from_request(
         id: impl Into<String>,
@@ -1290,6 +1314,7 @@ impl NewRun {
             id,
             session_id,
             role,
+            tool_interface: request.tool_interface.unwrap_or_default(),
             transaction_events: Vec::new(),
             peer_message_id: None,
         })
@@ -1663,6 +1688,16 @@ pub trait RunExecutor: Send + Sync {
 /// Public run application service implemented by embedded and remote backends.
 #[async_trait]
 pub trait AgentRunApi: Send + Sync {
+    /// Whether this placement can execute agent code through the code-mode worker.
+    fn supports_code_mode(&self) -> bool {
+        false
+    }
+
+    /// Caller-visible defaults and allowed overrides; an empty catalog denotes legacy support.
+    fn tool_interface_profiles(&self, _caller: &CallerContext) -> Vec<crate::ToolInterfaceProfile> {
+        Vec::new()
+    }
+
     /// Whether this backend maintains an owner-scoped thread summary index.
     fn supports_thread_summaries(&self) -> bool {
         false

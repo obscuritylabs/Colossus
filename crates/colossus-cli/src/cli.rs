@@ -7,6 +7,9 @@ use super::*;
     about = "Auditable Colossus workflow runtime"
 )]
 pub(super) struct Cli {
+    /// Tool interface for agent runs started by this terminal (direct, hybrid, code-only).
+    #[arg(long, global = true, value_name = "INTERFACE", value_parser = parse_tool_interface)]
+    pub(super) tool_interface: Option<colossus_contracts::ToolInterface>,
     /// Repository workspace used by tools and relative configuration paths.
     #[arg(short = 'w', long, default_value = ".")]
     pub(super) workspace: PathBuf,
@@ -33,6 +36,16 @@ pub(super) struct Cli {
     pub(super) desktop_worker_auth: bool,
     #[command(subcommand)]
     pub(super) command: Command,
+}
+
+pub(super) fn parse_tool_interface(
+    value: &str,
+) -> Result<colossus_contracts::ToolInterface, String> {
+    match value {
+        "direct" | "hybrid" | "code_only" => value.parse().map_err(str::to_owned),
+        "code-only" => Ok(colossus_contracts::ToolInterface::CodeOnly),
+        _ => Err("expected direct, hybrid, or code-only".into()),
+    }
 }
 
 impl Cli {
@@ -102,6 +115,11 @@ pub(super) const TERMINAL_COMPLETIONS: &[&str] = &[
     "/events off",
     "/model",
     "/model default",
+    "/tool-interface",
+    "/tool-interface default",
+    "/tool-interface direct",
+    "/tool-interface hybrid",
+    "/tool-interface code-only",
     "/effort",
     "/effort default",
     "/effort low",

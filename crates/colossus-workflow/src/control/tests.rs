@@ -822,6 +822,7 @@ fn scheduled_task_and_definition_share_a_durable_receipt_and_stay_out_of_the_lib
             instructions: "PRIVATE task instructions $() {{ literal }} & * !!".into(),
             tools: vec!["web.search".into()],
             options: WorkflowAgentOptions {
+                tool_interface: None,
                 model_profile: Some("configured".into()),
                 reasoning_effort: Some(colossus_contracts::ReasoningEffort::High),
             },

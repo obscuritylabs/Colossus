@@ -36,10 +36,22 @@ fn exercise_interrupt(worker_host: bool) {
     .unwrap();
     let (_worker, mut terminal) = start_tui(&binary, &workspace, &home, worker_host);
     terminal.resize(40, 140);
+    terminal.command("/tool-interface hybrid", "Tool interface");
 
     submit_prompt(&terminal, "A_STALL_PROVIDER");
     let (mut generation, request) = accept_request(&listener);
     assert!(request["messages"].to_string().contains("A_STALL_PROVIDER"));
+    let tools = request["tools"].as_array().expect("hybrid tools");
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "code_exec")
+    );
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["function"]["name"] == "web_fetch")
+    );
     let _remaining = start_stream(&mut generation, "PARTIAL_GENERATION", "UNREAD_FINISH");
     terminal.wait("PARTIAL_GENERATION");
     interrupt(&terminal, &mut generation);
@@ -96,6 +108,7 @@ fn exercise_interrupt(worker_host: bool) {
     let mut reopened = open_terminal(&binary, &workspace, &home, worker_host, true);
     reopened.resize(40, 140);
     reopened.wait("CONTINUED_IN_PLACE");
+    reopened.command("/tool-interface code-only", "Tool interface");
     submit_prompt(&reopened, "D_CONTINUE_AFTER_REOPEN");
     complete(
         &listener,

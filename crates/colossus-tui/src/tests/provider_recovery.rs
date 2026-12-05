@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 fn failure_event(code: &str, http_status: Option<u16>) -> RunEventEnvelope {
     RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "failed-provider-run".into(),
         session_id: "019f-test".into(),
@@ -509,6 +510,7 @@ async fn provider_recovery_retry_keeps_the_model_of_a_redirected_send() {
     let mut state = TuiState::from_snapshot(snapshot());
     let model = RecoverySendModel {
         options: colossus_contracts::WorkflowAgentOptions {
+            tool_interface: None,
             model_profile: Some("selected-local-model".into()),
             reasoning_effort: Some(colossus_contracts::ReasoningEffort::High),
         },

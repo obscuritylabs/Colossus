@@ -491,6 +491,7 @@ fn renders_shared_hosted_chat_with_private_disposable_caches() {
             Err("shared hosted chat requires verified database TLS")
         );
         let chat = config.chat.unwrap();
+        assert!(chat.code_evaluator.is_none());
         assert_eq!(
             chat.home.to_str().unwrap(),
             "/var/lib/colossus-chat/private"
@@ -554,6 +555,90 @@ fn renders_shared_hosted_chat_with_private_disposable_caches() {
                 .any(|v| v["kind"] == "PersistentVolumeClaim")
         );
     }
+}
+
+#[test]
+#[ignore = "static Helm tier; cargo xtask check helm"]
+fn hosted_code_evaluator_uses_only_its_private_pod_ipc_volume() {
+    let documents = render(json!({
+        "postgres": {"enabled": false},
+        "database": {"external": {"existingSecret": "database"}},
+        "chat": {
+            "enabled": true,
+            "codeEvaluator": {"enabled": true},
+            "existingSecret": "chat-state",
+            "anchor": {"endpoint": "https://anchors.example.com/v1/anchors"}
+        }
+    }));
+    let pod = &resource(&documents, "Deployment", "server")["spec"]["template"]["spec"];
+    let evaluator = &pod["containers"][1];
+    assert_eq!(evaluator["name"], "code-evaluator");
+    assert_eq!(
+        evaluator["command"],
+        json!(["/usr/local/bin/colossus-code-evaluator"])
+    );
+    assert_eq!(
+        evaluator["args"],
+        json!([
+            "serve",
+            "/run/colossus-code-evaluator/private/evaluator.sock",
+            "/run/colossus-code-evaluator/private/key"
+        ])
+    );
+    assert_eq!(
+        evaluator["volumeMounts"],
+        json!([{"name": "evaluator-ipc", "mountPath": "/run/colossus-code-evaluator"}])
+    );
+    assert!(evaluator["env"].is_null());
+    assert!(evaluator["ports"].is_null());
+    assert_eq!(evaluator["securityContext"]["readOnlyRootFilesystem"], true);
+    assert_eq!(
+        evaluator["securityContext"]["allowPrivilegeEscalation"],
+        false
+    );
+    assert_eq!(
+        evaluator["securityContext"]["capabilities"]["drop"],
+        json!(["ALL"])
+    );
+    assert_eq!(
+        evaluator["securityContext"]["seccompProfile"]["type"],
+        "RuntimeDefault"
+    );
+    let volume = pod["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|volume| volume["name"] == "evaluator-ipc")
+        .unwrap();
+    assert_eq!(volume["emptyDir"]["medium"], "Memory");
+    let control_plane_mounts = pod["containers"][0]["volumeMounts"].as_array().unwrap();
+    assert!(
+        control_plane_mounts
+            .iter()
+            .any(|mount| { mount["name"] == "evaluator-ipc" && mount["readOnly"] == true })
+    );
+    assert_eq!(pod["initContainers"][1]["name"], "prepare-code-evaluator");
+    assert_eq!(
+        resource(&documents, "Deployment", "documentation")["spec"]["template"]["spec"]
+            ["containers"].as_array().unwrap().len(),
+        1
+    );
+    let config = named(
+        &documents,
+        "ConfigMap",
+        "colossus-colossus-control-plane-config",
+    );
+    let config: Config =
+        serde_json::from_str(config["data"]["control-plane.json"].as_str().unwrap()).unwrap();
+    let evaluator_config = config.chat.unwrap().code_evaluator.unwrap();
+    assert_eq!(
+        evaluator_config.socket,
+        Path::new("/run/colossus-code-evaluator/private/evaluator.sock")
+    );
+    assert_eq!(
+        evaluator_config.key_file,
+        Path::new("/run/colossus-code-evaluator/private/key")
+    );
 }
 
 #[test]

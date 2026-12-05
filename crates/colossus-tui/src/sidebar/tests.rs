@@ -148,6 +148,7 @@ fn sidebar_refreshes_and_mcp_events_are_fenced_to_the_selected_session() {
     handle_run_event(
         &mut state,
         RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             session_id: "other".into(),
             run_id: "run".into(),

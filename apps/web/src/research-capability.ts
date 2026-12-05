@@ -1,11 +1,44 @@
 import { useEffect, useState } from "react";
 import { projectPath, request, type FleetNode } from "./api";
 import { configuredModels, type ConfiguredModel } from "./model-catalog";
+import {
+  CODE_MODE_CAPABILITY,
+  isToolInterface,
+  type ToolInterfaceProfile,
+} from "@colossus/ui/lib/tool-interface";
 
 interface ResourceReply {
   connection_id?: string;
   kind: string;
-  value?: { capabilities?: unknown; model_profiles?: unknown };
+  value?: {
+    capabilities?: unknown;
+    model_profiles?: unknown;
+    tool_interface_profiles?: unknown;
+  };
+}
+
+function interfaceProfiles(value: unknown): ToolInterfaceProfile[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (
+      !entry ||
+      typeof entry.role !== "string" ||
+      !isToolInterface(entry.default_interface) ||
+      !Array.isArray(entry.allowed_interfaces) ||
+      !entry.allowed_interfaces.every(isToolInterface)
+    )
+      return [];
+    return [
+      {
+        role: entry.role,
+        defaultInterface: entry.default_interface,
+        allowedInterfaces: entry.allowed_interfaces,
+        ...(typeof entry.unavailable_reason === "string"
+          ? { unavailableReason: entry.unavailable_reason }
+          : {}),
+      },
+    ];
+  });
 }
 
 /** Capability facts stay in the host and belong to the exact authenticated connection. */
@@ -26,6 +59,9 @@ export function useRunModeCapabilities(
   );
   const advertisedGoal = Boolean(
     target?.presence?.capabilities.includes("goal.create"),
+  );
+  const advertisedCode = Boolean(
+    target?.presence?.capabilities.includes(CODE_MODE_CAPABILITY),
   );
   const advertisedPlans = Boolean(
     target?.presence?.capabilities.includes("plans.continue"),
@@ -48,6 +84,7 @@ export function useRunModeCapabilities(
     plans: boolean;
     modelProfiles: ConfiguredModel[];
     modelLoading: boolean;
+    interfaces: ToolInterfaceProfile[];
   }>({
     scope: "",
     modelScope: "",
@@ -56,6 +93,7 @@ export function useRunModeCapabilities(
     plans: false,
     modelProfiles: [],
     modelLoading: false,
+    interfaces: [],
   });
   useEffect(() => {
     const empty = {
@@ -66,13 +104,17 @@ export function useRunModeCapabilities(
       plans: false,
       modelProfiles: [],
       modelLoading: false,
+      interfaces: [],
     };
     setState(empty);
     if (
       !target ||
       !ready ||
       disabled ||
-      (advertisedResearch && advertisedGoal && !advertisedModels)
+      (advertisedResearch &&
+        advertisedGoal &&
+        !advertisedModels &&
+        !advertisedCode)
     )
       return;
     const abort = new AbortController();
@@ -105,6 +147,9 @@ export function useRunModeCapabilities(
           goal: valid && capabilities.includes("goal.create"),
           plans: valid && capabilities.includes("plans.continue"),
           modelLoading: modelsAvailable,
+          interfaces: valid
+            ? interfaceProfiles(reply.value?.tool_interface_profiles)
+            : [],
         };
         setState(context);
         if (!modelsAvailable) return;
@@ -145,10 +190,12 @@ export function useRunModeCapabilities(
     advertisedGoal,
     advertisedPlans,
     advertisedModels,
+    advertisedCode,
   ]);
   const current = ready && !disabled;
   const resolved = state.scope === scope;
   return {
+    interfaces: current && resolved ? state.interfaces : [],
     research: current && (advertisedResearch || (resolved && state.research)),
     goal: current && (advertisedGoal || (resolved && state.goal)),
     plans: current && (advertisedPlans || (resolved && state.plans)),

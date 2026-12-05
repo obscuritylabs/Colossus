@@ -237,9 +237,25 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
             event_type: "tool.call.started.v1".into(),
             actor: system_actor("agent"),
             context: run.clone(),
-            payload: json!({"turn":1,"call_id":"possibly-executed","name":"test.write"}),
+            payload: json!({"turn":1,"call_id":"possibly-executed","name":"code.exec"}),
         })
         .unwrap();
+    let child = ExecutionContext {
+        code_cell: Some(colossus_contracts::CodeCellLineage {
+            cell_id: "owned-cell".into(),
+            outer_call_id: "earlier-start".into(),
+            ordinal: 1,
+            child_tool: "test.write".into(),
+        }),
+        ..run.clone()
+    };
+    for (version, kind) in [(1, "code.child.started.v1"), (2, "code.child.completed.v1")] {
+        runtime.journal.append(NewEvent {
+            event_version:1,stream_id:format!("run:{}",pending.run_id),expected_stream_version:version,
+            classification:EventClassification::Domain,event_type:kind.into(),actor:system_actor("agent"),context:child.clone(),
+            payload:json!({"turn":1,"dispatch_call_id":"possibly-executed","call_id":"child-write","name":"test.write","outcome":"tool.outcome_unknown"}),
+        }).unwrap();
+    }
     runtime.native_session_lifecycle.begin_run(&run).unwrap();
     assert!(
         runtime
@@ -261,10 +277,16 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
     assert_eq!(evidence.turn, Some(1));
     assert_eq!(
         evidence.calls,
-        [SessionRecoveryToolCall {
-            id: "possibly-executed".into(),
-            name: Some("test.write".into())
-        }]
+        [
+            SessionRecoveryToolCall {
+                id: "possibly-executed".into(),
+                name: Some("code.exec".into())
+            },
+            SessionRecoveryToolCall {
+                id: "child-write".into(),
+                name: Some("test.write".into())
+            }
+        ]
     );
     assert!(matches!(
         runtime

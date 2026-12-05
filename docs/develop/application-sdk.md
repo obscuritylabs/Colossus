@@ -647,6 +647,25 @@ pending/unknown attempts, rejected output and provider failures can return no te
 Hosts can retain Local next-step extraction as a fallback;
 prediction availability must never block an ordinary conversation turn.
 
+### Run tool interface
+
+`tools.code_mode.v1` advertises per-run selection. Read the entry for the
+execution role in `ServerInfo.tool_interface_profiles` for its default, permitted
+overrides and availability. Research uses the `research_worker` entry.
+All four SDKs accept `direct`, `hybrid` and `code_only` on run creation.
+On gRPC an explicit choice uses `CreateRunWithToolInterface`. A worker that
+lacks this RPC rejects the request, including during a rolling downgrade.
+Omitting the selector uses `CreateRun` and retains legacy idempotency.
+For connected Fleet runs, an explicit selection, including `direct`, requires
+the current connector to advertise that profile for the selected role. Leaving
+the selector unset preserves ordinary Direct runs with older connectors. If a
+replacement connector loses the profile before dispatch, the task fails as
+unsupported. If an earlier dispatch may have started, inspect the recorded
+unknown outcome before retrying.
+The accepted run carries its effective profile. Watch its released tool activity
+for `parent_call_id` and `child_ordinal` when rendering a child under its cell.
+See [running with a tool interface](../use/agent-runs.md#choose-the-tool-interface-for-a-run).
+
 ### Model selection
 
 `agent_runs.model_selection` advertises optional `model_profile` and `reasoning_effort`

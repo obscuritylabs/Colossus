@@ -30,7 +30,7 @@ of only content-bearing or sensitive results.
 policy:
   kind: opa
   base_url: https://opa.internal.example
-  decision_path: /v1/data/colossus/effect
+  decision_path: colossus/effect
   ca_pem_path: /etc/colossus/opa-ca.pem
   identity_pem_path: /etc/colossus/opa-client.pem
   full_content_disclosure_acknowledged: true

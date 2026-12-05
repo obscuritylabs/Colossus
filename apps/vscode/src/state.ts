@@ -23,6 +23,7 @@ export function runView(run: Run): RunView {
     sessionId: run.sessionId,
     title: run.title || "Untitled conversation",
     role: run.role,
+    ...(run.toolInterface ? { toolInterface: run.toolInterface } : {}),
     mode: label(runModeToJSON(run.mode), "RUN_MODE_"),
     status: label(runStatusToJSON(run.status), "RUN_STATUS_"),
     createdAt: date(run.createdAt),

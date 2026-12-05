@@ -1,5 +1,6 @@
 use super::*;
 use crate::always_on::AlwaysOnHost;
+use crate::operation_names::operation_accepts_tool_interface;
 
 const PUBLIC_RUN_SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 const PUBLIC_TRANSPORT_FORCE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1248,192 +1249,222 @@ where
     )?;
     let request_id = request.request_id.clone();
     let requests_drain = operation_requests_drain(&request.operation);
-    match request.operation {
-        WorkerOperation::RunInteractive {
-            request,
-            model_options,
-            terminal_model,
-            saved_terminal_model,
-            approval_mode,
-            sandbox_boundary_acknowledgement,
-        } => {
-            handle_interactive_connection(
-                stream,
-                runtime.as_ref(),
-                InteractiveConnectionContext {
-                    key,
-                    request_id: &request_id,
-                    connection_nonce: &connection_nonce,
-                    settle_without_client: matches!(
-                        &request,
-                        InteractiveWorkerRequest::GitHubPullRequest { .. }
-                    ),
-                },
+    if request.tool_interface.is_some() && !operation_accepts_tool_interface(&request.operation) {
+        return Err(WorkerError::Protocol(
+            "tool interface selection requires an agent operation".into(),
+        ));
+    }
+    let tool_interface = request.tool_interface;
+    let execute = async {
+        match request.operation {
+            WorkerOperation::RunInteractive {
                 request,
+                model_options,
+                terminal_model,
+                saved_terminal_model,
                 approval_mode,
                 sandbox_boundary_acknowledgement,
-                InteractiveModelSelection {
-                    configured: model_options,
-                    terminal: terminal_model,
-                    saved: saved_terminal_model.map(|model| *model),
+            } => {
+                handle_interactive_connection(
+                    stream,
+                    runtime.as_ref(),
+                    InteractiveConnectionContext {
+                        key,
+                        request_id: &request_id,
+                        connection_nonce: &connection_nonce,
+                        settle_without_client: matches!(
+                            &request,
+                            InteractiveWorkerRequest::GitHubPullRequest { .. }
+                        ),
+                    },
+                    request,
+                    approval_mode,
+                    sandbox_boundary_acknowledgement,
+                    InteractiveModelSelection {
+                        configured: model_options,
+                        terminal: terminal_model,
+                        saved: saved_terminal_model.map(|model| *model),
+                    },
+                )
+                .await
+            }
+            WorkerOperation::RunModel {
+                role,
+                instructions,
+                prompt,
+                attachments,
+                max_turns,
+                session_id,
+                explicit_skills,
+                sticky_skills,
+            } => {
+                let mut observer = IpcRunObserver {
+                    stream: &mut stream,
+                    key,
+                    request_id: &request_id,
+                    sequence: 0,
+                };
+                let attachment_paths = attachments
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .collect::<Vec<_>>();
+                let prompt = match prepare_model_content(&runtime, &prompt, &attachment_paths).await
+                {
+                    Ok(prompt) => prompt,
+                    Err(error) => {
+                        observer.error(error.to_string()).await?;
+                        return Ok(false);
+                    }
+                };
+                let control = RunControl::default();
+                let result = runtime
+                    .run_with_mode_with_skills_stream_controlled_content(
+                        AgentRunMode::Execute,
+                        &role,
+                        &instructions,
+                        &prompt,
+                        max_turns,
+                        session_id.as_deref(),
+                        &explicit_skills,
+                        &sticky_skills,
+                        false,
+                        &mut observer,
+                        &control,
+                    )
+                    .await;
+                match result {
+                    Ok(AgentRunOutcome::Completed { result }) => {
+                        observer.complete(serde_json::to_value(result)?).await?
+                    }
+                    Ok(AgentRunOutcome::Cancelled { .. }) => {
+                        observer
+                            .error("run was cancelled before completion".into())
+                            .await?
+                    }
+                    Err(error) => observer.error(error.to_string()).await?,
+                }
+                Ok(false)
+            }
+            WorkerOperation::RunPlan {
+                role,
+                instructions,
+                prompt,
+                attachments,
+                max_turns,
+                session_id,
+                explicit_skills,
+                sticky_skills,
+            } => {
+                let mut observer = IpcRunObserver {
+                    stream: &mut stream,
+                    key,
+                    request_id: &request_id,
+                    sequence: 0,
+                };
+                let attachment_paths = attachments
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .collect::<Vec<_>>();
+                let prompt = match prepare_model_content(&runtime, &prompt, &attachment_paths).await
+                {
+                    Ok(prompt) => prompt,
+                    Err(error) => {
+                        observer.error(error.to_string()).await?;
+                        return Ok(false);
+                    }
+                };
+                let control = RunControl::default();
+                let result = runtime
+                    .run_with_mode_with_skills_stream_controlled_content(
+                        AgentRunMode::Plan(colossus_contracts::PlanDraftTarget::Create),
+                        &role,
+                        &instructions,
+                        &prompt,
+                        max_turns,
+                        session_id.as_deref(),
+                        &explicit_skills,
+                        &sticky_skills,
+                        false,
+                        &mut observer,
+                        &control,
+                    )
+                    .await;
+                match result {
+                    Ok(AgentRunOutcome::Completed { result }) => {
+                        observer.complete(serde_json::to_value(result)?).await?
+                    }
+                    Ok(AgentRunOutcome::Cancelled { .. }) => {
+                        observer
+                            .error("run was cancelled before completion".into())
+                            .await?
+                    }
+                    Err(error) => observer.error(error.to_string()).await?,
+                }
+                Ok(false)
+            }
+            operation => {
+                let shutdown = matches!(operation, WorkerOperation::Shutdown);
+                let ping = matches!(operation, WorkerOperation::Ping);
+                let mut result = match operation {
+                    WorkerOperation::AlwaysOn { command } => always_on
+                        .as_ref()
+                        .ok_or_else(|| {
+                            WorkerError::Protocol("Always On is unavailable for this worker".into())
+                        })
+                        .and_then(|host| host.command(&runtime, command))
+                        .and_then(|profile| Ok(serde_json::to_value(profile)?)),
+                    operation => {
+                        dispatch(
+                            &runtime,
+                            operation,
+                            maintenance,
+                            &approval_mode,
+                            observability_diagnostics.as_ref(),
+                        )
+                        .await
+                    }
+                };
+                if ping && let Ok(value) = &mut result {
+                    value["tool_interface_profiles"] = serde_json::to_value([
+                        runtime.tool_interface_profile("primary", true),
+                        runtime.tool_interface_profile("research_worker", true),
+                    ])?;
+                }
+                if ping
+                    && let (Ok(value), Some(identity)) =
+                        (&mut result, managed_configuration_identity)
+                {
+                    value["managed_configuration_identity"] = Value::String(identity);
+                }
+                let succeeded = result.is_ok();
+                if succeeded && requests_drain {
+                    // Durable work is committed at this point. Request its drain before
+                    // response I/O so a disconnect cannot suppress scheduling.
+                    request_background_drain(drain_requests);
+                }
+                let content = match result {
+                    Ok(result) => WorkerFrameContent::Complete { result },
+                    Err(error) => WorkerFrameContent::Error {
+                        message: bounded_error(&error.to_string()),
+                    },
+                };
+                write_signed_frame(&mut stream, key, &request_id, 1, content).await?;
+                Ok(shutdown && succeeded)
+            }
+        }
+    };
+    if let Some(interface) = tool_interface {
+        runtime
+            .with_model_selection(
+                colossus_contracts::WorkflowAgentOptions {
+                    tool_interface: Some(interface),
+                    ..Default::default()
                 },
+                Box::pin(execute),
             )
             .await
-        }
-        WorkerOperation::RunModel {
-            role,
-            instructions,
-            prompt,
-            attachments,
-            max_turns,
-            session_id,
-            explicit_skills,
-            sticky_skills,
-        } => {
-            let mut observer = IpcRunObserver {
-                stream: &mut stream,
-                key,
-                request_id: &request_id,
-                sequence: 0,
-            };
-            let attachment_paths = attachments
-                .into_iter()
-                .map(PathBuf::from)
-                .collect::<Vec<_>>();
-            let prompt = match prepare_model_content(&runtime, &prompt, &attachment_paths).await {
-                Ok(prompt) => prompt,
-                Err(error) => {
-                    observer.error(error.to_string()).await?;
-                    return Ok(false);
-                }
-            };
-            let control = RunControl::default();
-            let result = runtime
-                .run_with_mode_with_skills_stream_controlled_content(
-                    AgentRunMode::Execute,
-                    &role,
-                    &instructions,
-                    &prompt,
-                    max_turns,
-                    session_id.as_deref(),
-                    &explicit_skills,
-                    &sticky_skills,
-                    false,
-                    &mut observer,
-                    &control,
-                )
-                .await;
-            match result {
-                Ok(AgentRunOutcome::Completed { result }) => {
-                    observer.complete(serde_json::to_value(result)?).await?
-                }
-                Ok(AgentRunOutcome::Cancelled { .. }) => {
-                    observer
-                        .error("run was cancelled before completion".into())
-                        .await?
-                }
-                Err(error) => observer.error(error.to_string()).await?,
-            }
-            Ok(false)
-        }
-        WorkerOperation::RunPlan {
-            role,
-            instructions,
-            prompt,
-            attachments,
-            max_turns,
-            session_id,
-            explicit_skills,
-            sticky_skills,
-        } => {
-            let mut observer = IpcRunObserver {
-                stream: &mut stream,
-                key,
-                request_id: &request_id,
-                sequence: 0,
-            };
-            let attachment_paths = attachments
-                .into_iter()
-                .map(PathBuf::from)
-                .collect::<Vec<_>>();
-            let prompt = match prepare_model_content(&runtime, &prompt, &attachment_paths).await {
-                Ok(prompt) => prompt,
-                Err(error) => {
-                    observer.error(error.to_string()).await?;
-                    return Ok(false);
-                }
-            };
-            let control = RunControl::default();
-            let result = runtime
-                .run_with_mode_with_skills_stream_controlled_content(
-                    AgentRunMode::Plan(colossus_contracts::PlanDraftTarget::Create),
-                    &role,
-                    &instructions,
-                    &prompt,
-                    max_turns,
-                    session_id.as_deref(),
-                    &explicit_skills,
-                    &sticky_skills,
-                    false,
-                    &mut observer,
-                    &control,
-                )
-                .await;
-            match result {
-                Ok(AgentRunOutcome::Completed { result }) => {
-                    observer.complete(serde_json::to_value(result)?).await?
-                }
-                Ok(AgentRunOutcome::Cancelled { .. }) => {
-                    observer
-                        .error("run was cancelled before completion".into())
-                        .await?
-                }
-                Err(error) => observer.error(error.to_string()).await?,
-            }
-            Ok(false)
-        }
-        operation => {
-            let shutdown = matches!(operation, WorkerOperation::Shutdown);
-            let ping = matches!(operation, WorkerOperation::Ping);
-            let mut result = match operation {
-                WorkerOperation::AlwaysOn { command } => always_on
-                    .as_ref()
-                    .ok_or_else(|| {
-                        WorkerError::Protocol("Always On is unavailable for this worker".into())
-                    })
-                    .and_then(|host| host.command(&runtime, command))
-                    .and_then(|profile| Ok(serde_json::to_value(profile)?)),
-                operation => {
-                    dispatch(
-                        &runtime,
-                        operation,
-                        maintenance,
-                        &approval_mode,
-                        observability_diagnostics.as_ref(),
-                    )
-                    .await
-                }
-            };
-            if ping
-                && let (Ok(value), Some(identity)) = (&mut result, managed_configuration_identity)
-            {
-                value["managed_configuration_identity"] = Value::String(identity);
-            }
-            let succeeded = result.is_ok();
-            if succeeded && requests_drain {
-                // Durable work is committed at this point. Request its drain before
-                // response I/O so a disconnect cannot suppress scheduling.
-                request_background_drain(drain_requests);
-            }
-            let content = match result {
-                Ok(result) => WorkerFrameContent::Complete { result },
-                Err(error) => WorkerFrameContent::Error {
-                    message: bounded_error(&error.to_string()),
-                },
-            };
-            write_signed_frame(&mut stream, key, &request_id, 1, content).await?;
-            Ok(shutdown && succeeded)
-        }
+    } else {
+        execute.await
     }
 }
 

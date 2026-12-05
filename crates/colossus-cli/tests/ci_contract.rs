@@ -880,10 +880,31 @@ fn premerge_requires_an_authorized_label_and_representative_platforms() {
             "pre-merge tier is missing {required}"
         );
     }
-    for forbidden in ["macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"] {
+    let packages = job(jobs, "code-mode-packages");
+    assert_eq!(field(packages, "needs").as_str(), Some("eligibility"));
+    assert_eq!(
+        field(packages, "if").as_str(),
+        Some(
+            "needs.eligibility.result == 'success' && needs.eligibility.outputs.code_mode_packages == 'true'"
+        )
+    );
+    assert_eq!(
+        field(packages, "runs-on").as_str(),
+        Some("${{ matrix.runner }}")
+    );
+    let targets = packages["strategy"]["matrix"]["include"]
+        .as_array()
+        .expect("installer platform matrix");
+    for runner in ["macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"] {
         assert!(
-            !source.contains(forbidden),
-            "pre-merge tier contains {forbidden}"
+            targets
+                .iter()
+                .any(|entry| entry["runner"].as_str() == Some(runner))
+        );
+        assert_eq!(
+            source.matches(runner).count(),
+            1,
+            "only the gated installer matrix may allocate {runner}"
         );
     }
     assert_eq!(

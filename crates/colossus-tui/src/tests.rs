@@ -1455,6 +1455,7 @@ fn plan_write_events_select_the_exact_canonical_revision() {
     handle_run_event(
         &mut state,
         RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: "run-plan".into(),
             session_id: "019f-test".into(),
@@ -2610,6 +2611,7 @@ fn live_web_fetch_result_rebuilds_when_event_mode_changes() {
         arguments: serde_json::json!({"url": "https://example.com/live"}),
     };
     let envelope = |event| RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run-live-fetch".into(),
         session_id: "019f-test".into(),
@@ -2822,6 +2824,7 @@ fn tool_boundary_releases_intermediate_commentary_and_tool_result_to_native_hist
     state.transcript.clear();
     state.transcript_sources.clear();
     let envelope = |event| RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run-tool-history".into(),
         session_id: "019f-test".into(),
@@ -2914,6 +2917,7 @@ fn delegated_child_updates_are_visible_in_activity_and_history() {
     state.transcript.clear();
     state.transcript_sources.clear();
     let envelope = |status, output: &str| RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run-parent".into(),
         session_id: "019f-test".into(),
@@ -3117,6 +3121,7 @@ fn native_history_insertion_fills_the_row_above_a_bottom_anchored_viewport() {
 #[test]
 fn on_raw_and_off_stream_modes_keep_their_distinct_transcript_contracts() {
     let envelope = |event| RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run-stream".into(),
         session_id: "019f-test".into(),
@@ -4215,6 +4220,7 @@ fn provider_recovery_updates_the_activity_rail_without_transcript_noise() {
         ),
     };
     let event = |retry| RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run-retry".into(),
         session_id: "session-retry".into(),

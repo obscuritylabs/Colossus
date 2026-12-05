@@ -3,6 +3,7 @@ use colossus_contracts::always_on::AlwaysOnProfile;
 use colossus_worker::AlwaysOnCommand;
 
 pub(super) struct WorkerDispatchOptions {
+    pub(super) tool_interface: Option<colossus_contracts::ToolInterface>,
     pub(super) approval_mode: Option<ApprovalMode>,
     pub(super) screen_mode: ScreenMode,
     pub(super) worker_required: bool,
@@ -43,6 +44,7 @@ pub(super) async fn dispatch_to_worker_if_active(
     options: WorkerDispatchOptions,
 ) -> Result<bool, Box<dyn Error>> {
     let WorkerDispatchOptions {
+        tool_interface,
         approval_mode,
         screen_mode,
         worker_required,
@@ -76,8 +78,19 @@ pub(super) async fn dispatch_to_worker_if_active(
         }
         return Ok(false);
     };
+    let mut client = client.with_tool_interface(tool_interface);
     match client.ping().await {
-        Ok(status) => validate_selected_worker(&status, workspace, config.storage.adapter)?,
+        Ok(status) => {
+            validate_selected_worker(&status, workspace, config.storage.adapter)?;
+            if let Some(interface) = tool_interface
+                && status.get("tool_interface_profiles").is_none()
+            {
+                if interface != colossus_contracts::ToolInterface::Direct {
+                    return Err("Update the worker to use code mode.".into());
+                }
+                client = client.with_tool_interface(None);
+            }
+        }
         Err(error) if worker_probe_allows_embedded_fallback(&error, worker_required) => {
             return Ok(false);
         }

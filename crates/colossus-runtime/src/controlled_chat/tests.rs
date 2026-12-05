@@ -92,6 +92,7 @@ fn controlled_chat_host_denied_internal_roles_never_fall_back_or_accept_a_model_
                 .model_route_with_options(
                     role,
                     &colossus_contracts::WorkflowAgentOptions {
+                        tool_interface: None,
                         model_profile: Some(primary.model_profile.clone()),
                         reasoning_effort: None,
                     }

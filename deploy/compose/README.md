@@ -22,6 +22,14 @@ The one-shot bootstrap container creates **Local Colossus** with Chat enabled an
 the offline Echo provider. Configure real providers in the application's normal
 connection settings when ready. No Desktop/CLI credentials are imported.
 
+To offer Hybrid and Code-only interfaces on a fresh installation, use
+`pwsh ./init.ps1 -EnableCodeMode` with a release that includes
+`colossus-code-evaluator`. The initializer selects `compose.code-mode.yaml`.
+The evaluator has no network and runs each cell in a separate worker. Tool calls
+use the conversation's existing grants and the Control Plane's policy. To enable
+it on an existing installation, follow the
+[Compose upgrade instructions](https://obscuritylabs.github.io/Colossus/cloud/deployment/compose/#enable-code-mode).
+
 Use Compose normally afterward:
 
 ```sh
@@ -48,8 +56,7 @@ checkpoint custody and high availability, see the
 [Cloud deployment guides](https://obscuritylabs.github.io/Colossus/cloud/deployment/).
 Agents receive no Docker socket or native host execution.
 
-The GitHub **Compose smoke tests** workflow only tests a temporary CI stack; it
-does not deploy your installation. Developers can run `node smoke.cjs` with Node
-22+ against a fresh Echo demo to verify HTTPS, authentication, streaming and a
-retained conversation. It refuses a non-Echo provider and reuses its saved task
-on subsequent runs.
+Developers can run `node smoke.cjs` with Node 22+ against a fresh Echo demo to
+verify HTTPS, authentication and streaming. With Code Mode enabled it requests
+a Code-only run. Run the command again after a restart to verify the same task
+and assistant response.

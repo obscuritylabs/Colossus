@@ -268,6 +268,12 @@ impl SidecarLifecycle for NativeSidecarLifecycle {
                 }
             };
             let capabilities = running.transports().primary.capabilities();
+            let tool_interface_profiles = running.transports().primary.tool_interface_profiles();
+            let connector_tool_interface_profiles = running
+                .transports()
+                .connector
+                .as_ref()
+                .map_or_else(Vec::new, |transport| transport.tool_interface_profiles());
             let model_profiles = running.transports().primary.model_profiles();
             let connector_model_profiles = running
                 .transports()
@@ -322,6 +328,8 @@ impl SidecarLifecycle for NativeSidecarLifecycle {
                 capabilities,
                 connector_capabilities,
                 model_profiles,
+                tool_interface_profiles,
+                connector_tool_interface_profiles,
                 connector_model_profiles,
             }))
         }
@@ -1020,6 +1028,8 @@ struct ManagedSidecarBackend {
     capabilities: ServerCapabilities,
     connector_capabilities: ServerCapabilities,
     model_profiles: Vec<crate::ConfiguredModelProfile>,
+    tool_interface_profiles: Vec<crate::ToolInterfaceProfile>,
+    connector_tool_interface_profiles: Vec<crate::ToolInterfaceProfile>,
     connector_model_profiles: Vec<crate::ConfiguredModelProfile>,
 }
 
@@ -1063,6 +1073,12 @@ impl Backend for ManagedSidecarBackend {
     }
     fn connector_capabilities(&self) -> ServerCapabilities {
         self.connector_capabilities.clone()
+    }
+    fn tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.tool_interface_profiles.clone()
+    }
+    fn connector_tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.connector_tool_interface_profiles.clone()
     }
     fn model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {
         self.model_profiles.clone()
@@ -2754,6 +2770,7 @@ mod tests {
 
     fn approval_run() -> crate::Run {
         crate::Run {
+            tool_interface: Default::default(),
             plugin_skill_ids: Vec::new(),
             run_id: "run-approval".into(),
             session_id: "session-approval".into(),
@@ -3572,6 +3589,8 @@ mod tests {
                 capabilities: ServerCapabilities::default(),
                 connector_capabilities: ServerCapabilities::default(),
                 model_profiles: Vec::new(),
+                tool_interface_profiles: Vec::new(),
+                connector_tool_interface_profiles: Vec::new(),
                 connector_model_profiles: Vec::new(),
             },
             root,

@@ -23,6 +23,7 @@ pub struct RuntimeOpenOptions {
     pub(super) model_network_tools: bool,
     /// Trusted cloud-chat composition, independent of public application grants.
     pub(super) controlled_chat: bool,
+    pub(super) code_evaluator: Option<Arc<dyn colossus_ports::CodeModeEvaluator>>,
     /// Host-denied logical routes; retained even when their profiles are filtered out.
     /// Public configuration and per-run model preferences cannot remove these denials.
     pub(super) unavailable_model_roles: BTreeSet<String>,
@@ -40,6 +41,16 @@ pub struct RuntimeOpenOptions {
 }
 
 impl RuntimeOpenOptions {
+    /// Supply an isolated evaluator from trusted placement composition.
+    #[must_use]
+    pub fn with_code_evaluator(
+        mut self,
+        evaluator: Arc<dyn colossus_ports::CodeModeEvaluator>,
+    ) -> Self {
+        self.code_evaluator = Some(evaluator);
+        self
+    }
+
     /// Install a verified normal-user native computer supervisor from trusted composition.
     /// Configuration and public SDK requests never nominate its executable or native identities.
     #[must_use]
@@ -67,6 +78,7 @@ impl RuntimeOpenOptions {
             automatic_agent_instructions: true,
             model_network_tools: true,
             controlled_chat: false,
+            code_evaluator: None,
             unavailable_model_roles: BTreeSet::new(),
             shared_storage: None,
             oauth_credential_vault: None,

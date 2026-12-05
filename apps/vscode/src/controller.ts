@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationUsage } from "@colossus/ui/lib/conversation-usage";
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import {
   CreateRunRequest,
   InteractionStatus,
@@ -13,13 +14,16 @@ import {
   type RunUpdate,
 } from "@obscuritylabs/colossus-sdk/gen/colossus/api/v1alpha1/agent_run";
 
-import { safeError, type WorkerClient } from "./connection.js";
+import { safeError, unsupportedRpc, type WorkerClient } from "./connection.js";
 import { modelProfiles, validateModelSelection } from "./model-selection.js";
 import {
   initialView,
   isResearchOptions,
+  isToolInterface,
   isWorkMode,
   supportsResearch,
+  supportsCapability,
+  validIterations,
   type ContextView,
   type ModelSelection,
   type ModelSelectionUpdate,
@@ -101,6 +105,28 @@ export class WorkController {
     this.view.connected = true;
     this.view.connecting = false;
     this.view.version = client.info.serverVersion;
+    for (const [target, field] of [
+      [role, "toolInterfaceProfile"],
+      ["research_worker", "researchToolInterfaceProfile"],
+    ] as const) {
+      const profile = client.info.toolInterfaceProfiles?.find(
+        (entry) => entry.role === target,
+      );
+      if (
+        !profile ||
+        !isToolInterface(profile.defaultInterface) ||
+        !profile.allowedInterfaces.every(isToolInterface)
+      )
+        continue;
+      this.view[field] = {
+        role: target,
+        defaultInterface: profile.defaultInterface,
+        allowedInterfaces: profile.allowedInterfaces,
+        ...(profile.unavailableReason
+          ? { unavailableReason: profile.unavailableReason }
+          : {}),
+      };
+    }
     this.view.modelSelectionContext = randomUUID();
     this.view.capabilities = client.info.capabilities.map(
       ({ name, enabled, detail }) => ({ name, enabled, detail }),
@@ -139,6 +165,8 @@ export class WorkController {
     this.view.plans = [];
     this.view.sessions = [];
     this.view.capabilities = [];
+    delete this.view.toolInterfaceProfile;
+    delete this.view.researchToolInterfaceProfile;
     this.view.modelProfiles = [];
     this.view.modelSelection = {};
     this.view.modelSelectionContext = "";
@@ -529,6 +557,8 @@ export class WorkController {
     mode: WorkMode,
     research?: ResearchOptions,
     selection: ModelSelection = {},
+    toolInterface?: ToolInterface,
+    goalMaxIterations?: number,
   ) {
     if (this.view.busy || this.uncertain)
       throw new UserError(
@@ -536,6 +566,26 @@ export class WorkController {
       );
     const client = this.requireClient();
     if (!isWorkMode(mode)) throw new UserError("Choose a supported run mode.");
+    const profile =
+      mode === "research"
+        ? this.view.researchToolInterfaceProfile
+        : this.view.toolInterfaceProfile;
+    if (
+      toolInterface &&
+      (!supportsCapability(client.info.capabilities, "tools.code_mode.v1") ||
+        !profile?.allowedInterfaces.includes(toolInterface))
+    )
+      throw new UserError(
+        "The connected worker cannot honor this tool interface for the selected agent.",
+      );
+    if (
+      mode === "goal" &&
+      (!supportsCapability(client.info.capabilities, "goal.create") ||
+        !validIterations(goalMaxIterations))
+    )
+      throw new UserError(
+        "Goal requires a connected worker with Goal support and 1–50 iterations.",
+      );
     if (mode === "research") {
       if (!supportsResearch(client.info.capabilities))
         throw new UserError(
@@ -575,13 +625,19 @@ export class WorkController {
         CreateRunRequest.fromPartial({
           input: [{ content: { $case: "text", value: { text: input } } }],
           sessionId: this.view.sessionId || undefined,
+          ...(toolInterface ? { toolInterface } : {}),
+          ...(mode === "goal" && goalMaxIterations !== undefined
+            ? { goalMaxIterations }
+            : {}),
           role: this.role,
           mode:
             mode === "research"
               ? RunMode.RUN_MODE_RESEARCH
-              : mode === "plan"
-                ? RunMode.RUN_MODE_PLAN
-                : RunMode.RUN_MODE_EXECUTE,
+              : mode === "goal"
+                ? RunMode.RUN_MODE_GOAL
+                : mode === "plan"
+                  ? RunMode.RUN_MODE_PLAN
+                  : RunMode.RUN_MODE_EXECUTE,
           ...(mode === "research" && research
             ? {
                 researchDepth: {
@@ -633,6 +689,16 @@ export class WorkController {
       });
     } catch (error) {
       if (epoch !== this.epoch) return;
+      if (!created && toolInterface && unsupportedRpc(error)) {
+        this.view.busy = false;
+        this.view.status = "Run not started";
+        this.error(
+          new UserError(
+            "The worker no longer supports tool interface selection. Reconnect to refresh its capabilities.",
+          ),
+        );
+        return;
+      }
       this.uncertain = !created;
       this.view.busy = !created;
       this.view.status = created

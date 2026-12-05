@@ -147,7 +147,13 @@ function render() {
   const status = node("div", "", "inspection-status");
   status.append(
     node("span", run.status, "state-badge"),
-    node("span", `${run.mode} · ${run.role}`, "muted"),
+    node(
+      "span",
+      [run.mode, run.role, run.toolInterface?.replaceAll("_", " ")]
+        .filter(Boolean)
+        .join(" · "),
+      "muted",
+    ),
     node(
       "span",
       `Read ${new Date(view.observedAt).toLocaleTimeString()}`,

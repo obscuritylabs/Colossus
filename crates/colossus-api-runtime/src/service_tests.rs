@@ -431,6 +431,36 @@ async fn research_preserves_tool_ceiling_and_public_conversation_boundary(runtim
         &[],
         &["filesystem.search"],
     );
+    for (model_profile, reasoning_effort) in [
+        (Some("offline".to_owned()), None),
+        (None, Some(colossus_contracts::ReasoningEffort::High)),
+    ] {
+        let mut unsupported = research.clone();
+        unsupported.model_profile = model_profile;
+        unsupported.reasoning_effort = reasoning_effort;
+        let error = service
+            .create_run(&owner, unsupported)
+            .await
+            .expect_err("Research phases own their configured model and reasoning options");
+        assert_eq!(error.reason, colossus_api::ApiErrorReason::InvalidArgument);
+    }
+    let listed = service
+        .list_runs(
+            &owner,
+            colossus_api::ListRunsRequest {
+                session_id: None,
+                statuses: Vec::new(),
+                page_size: 1,
+                page_token: None,
+                include_archived: true,
+            },
+        )
+        .await
+        .expect("list caller's runs");
+    assert!(
+        listed.runs.is_empty(),
+        "rejected Research preferences allocated a run"
+    );
     runtime
         .create_application_session(
             "runtime-ceiling-session",
@@ -445,6 +475,7 @@ async fn research_preserves_tool_ceiling_and_public_conversation_boundary(runtim
             colossus_contracts::ResearchDepth::Quick,
             vec![colossus_contracts::ResearchSourceKind::Repo],
             colossus_runtime::ResearchRunContext {
+                tool_interface: None,
                 actor: owner.actor(),
                 allowed_tools: Vec::new(),
                 message_run_id: Some("runtime-ceiling-run".into()),
@@ -530,6 +561,7 @@ async fn caller_owned_text_artifacts_are_rendered_as_bounded_run_input(runtime: 
         .await
         .expect("upload artifact");
     let request = CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         input: vec![
@@ -622,6 +654,7 @@ async fn caller_owned_images_preserve_public_part_order_and_owner_boundaries(
         .await
         .expect("upload image artifact");
     let request = CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         input: vec![
@@ -684,6 +717,7 @@ async fn caller_owned_images_preserve_public_part_order_and_owner_boundaries(
 
 fn request(idempotency_key: &str, prompt: &str) -> CreateRunRequest {
     CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         input: vec![ContentPart::Text {
@@ -723,6 +757,21 @@ async fn policy_metadata_is_scoped_path_free_and_updates_with_native_mode(runtim
     );
     let api = RuntimeAgentRunApi::new(Arc::clone(&runtime), router, "primary", "Metadata fixture");
     let reader = caller_with_exact_scopes("app:policy-reader", "policy-read", &[scopes::RUNS_READ]);
+    assert!(api.tool_interface_profiles(&reader).is_empty());
+    let researcher =
+        caller_with_scopes_and_tools("app:research", "research-metadata", &[], &["web.search"]);
+    let profiles = api.tool_interface_profiles(&researcher);
+    assert!(
+        profiles
+            .iter()
+            .any(|profile| profile.role == "research_worker")
+    );
+    assert!(profiles.iter().all(|profile| {
+        profile
+            .allowed_interfaces
+            .iter()
+            .all(|value| *value == colossus_api::ToolInterface::Direct)
+    }));
     let first = api
         .get_runtime_policy_posture(&reader)
         .await

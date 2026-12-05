@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn code_worker_uses_the_os_local_app_data_and_an_exclusive_package() {
+    let local = current_user_local_app_data_directory().expect("OS local application data");
+    assert!(local.is_absolute() && local.is_dir());
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).expect("fixture nonce");
+    let mut profile =
+        crate::ExclusiveAppContainerProfile::create_code_worker(nonce).expect("fresh code profile");
+    assert!(crate::ExclusiveAppContainerProfile::create_code_worker(nonce).is_err());
+    assert!(
+        crate::ExclusiveAppContainerProfile::create(&format!(
+            "colossus.code.{:032x}",
+            u128::from_be_bytes(nonce)
+        ))
+        .is_err()
+    );
+    profile.close().expect("remove exact code profile");
+}
+
+#[test]
 fn profile_path_requires_a_complete_bounded_absolute_native_value() {
     let value = "C:\\Users\\native-profile\0"
         .encode_utf16()

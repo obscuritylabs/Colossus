@@ -1,4 +1,5 @@
 import { Button } from "@colossus/ui";
+import { toolInterfaceLabel } from "@colossus/ui/lib/tool-interface";
 import { Button as LinkButton } from "@colossus/ui/components/ui/button";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -166,6 +167,9 @@ export function TaskDetail({
           {connected ? "Live event stream" : "Reconnecting event stream"}
         </span>
         <span>{task.request.role}</span>
+        {task.snapshot?.run.tool_interface && (
+          <span>{toolInterfaceLabel(task.snapshot.run.tool_interface)}</span>
+        )}
         <span title={task.task_id}>Task {task.task_id.slice(0, 8)}</span>
         <Button
           variant="secondary"

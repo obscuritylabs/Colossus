@@ -6,6 +6,10 @@ mod process_support;
 #[path = "approval_smoke/commands.rs"]
 mod command_approval;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[path = "approval_smoke/code_mode.rs"]
+mod code_mode;
+
 #[path = "support/terminal.rs"]
 #[allow(dead_code)]
 mod terminal_support;
@@ -35,11 +39,10 @@ const PROVIDER_SEQUENCE_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn command(binary: &Path, config: &Path) -> process_support::IsolatedCommand {
     let mut command = Command::new(binary);
-    let isolated_home = process_support::isolate_user_home(
-        &mut command,
-        config.parent().expect("config directory"),
-    );
+    let workspace = config.parent().expect("fixture workspace");
+    let isolated_home = process_support::isolate_user_home(&mut command, workspace);
     command
+        .current_dir(workspace)
         .arg("--config")
         .arg(config)
         .env("COLOSSUS_APPROVAL_TEST_JOURNAL_KEY", JOURNAL_KEY)

@@ -44,11 +44,12 @@ def assert_compatible_server_info(
 class AgentRuns:
     """Thin asynchronous methods over generated AgentRunService stubs."""
 
-    __slots__ = ("_pb2", "_stub")
+    __slots__ = ("_code_mode_supported", "_pb2", "_stub")
 
     def __init__(self, stub: Any, pb2: ModuleType) -> None:
         self._stub = stub
         self._pb2 = pb2
+        self._code_mode_supported = False
 
     async def get_runtime_policy_posture(self) -> RuntimePolicyPosture:
         """Read released policy metadata once; malformed responses fail closed."""
@@ -60,6 +61,19 @@ class AgentRuns:
     async def create_run(self, request: Any) -> Any:
         """Create a run once; the SDK does not retry this effectful call."""
 
+        if request.HasField("tool_interface") and request.tool_interface != "direct":
+            if request.tool_interface not in {"hybrid", "code_only"}:
+                raise ValueError("unknown tool interface")
+            if not self._code_mode_supported:
+                raise ValueError("the connected target does not support code mode")
+        if request.HasField("tool_interface"):
+            response = await self._stub.CreateRunWithToolInterface(
+                self._pb2.CreateRunWithToolInterfaceRequest(request=request)
+            )
+            result = self._pb2.CreateRunResponse()
+            if response.HasField("run"):
+                result.run.CopyFrom(response.run)
+            return result
         return await self._stub.CreateRun(request)
 
     async def get_run(self, run_id: str) -> Any:
@@ -269,6 +283,10 @@ class ColossusClient:
                 server_info,
                 expected_instance_id,
                 expected_deployment_mode,
+            )
+            client.agent_runs._code_mode_supported = any(
+                capability.enabled and capability.name == "tools.code_mode.v1"
+                for capability in response.server_info.capabilities
             )
         except BaseException:
             await client.close()

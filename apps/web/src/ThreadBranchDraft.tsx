@@ -24,12 +24,15 @@ export interface AsideDraftSource extends ForkDraftSource {
 }
 
 function branchComposerRequest(source: Task): RunRequest {
+  const toolInterface =
+    source.snapshot?.run.tool_interface ?? source.request.tool_interface;
   return {
     input: [],
     plugin_skill_ids: [],
     session_id: null,
     end_user_id: null,
     role: source.request.role,
+    ...(toolInterface ? { tool_interface: toolInterface } : {}),
     mode: "execute",
     research_depth: null,
     research_sources: [],

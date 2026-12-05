@@ -8,6 +8,8 @@ use std::{collections::BTreeSet, sync::Arc};
 mod branches;
 #[path = "tests/discovery_snapshots.rs"]
 mod discovery_snapshots;
+#[path = "tests/fleet_interfaces.rs"]
+mod fleet_interfaces;
 #[path = "tests/hosted.rs"]
 mod hosted;
 #[path = "tests/inventory.rs"]
@@ -125,6 +127,7 @@ async fn fixture() -> (CloudRepository, CloudCaller, CloudNode) {
 }
 pub(crate) fn request() -> CreateRunRequest {
     CreateRunRequest {
+        tool_interface: None,
         model_profile: None,
         reasoning_effort: None,
         plugin_skill_ids: vec![],
@@ -549,6 +552,7 @@ async fn certificate_rotation_reconciles_lost_ack_and_rejects_old_leaf_or_revoca
 pub(crate) fn snapshot() -> GetRunResponse {
     GetRunResponse {
         run: Run {
+            tool_interface: Default::default(),
             plugin_skill_ids: vec![],
             run_id: "run-a".into(),
             session_id: "session-a".into(),

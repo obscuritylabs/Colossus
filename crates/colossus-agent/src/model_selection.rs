@@ -13,10 +13,19 @@ tokio::task_local! {
 /// tasks. Workflows and delegated children retain their own explicit routes. This
 /// changes no role, tool ceiling, policy, credential, or execution authority.
 pub fn scope_model_selection<F: Future>(
-    options: WorkflowAgentOptions,
+    mut options: WorkflowAgentOptions,
     future: F,
 ) -> impl Future<Output = F::Output> {
+    options.tool_interface = options.tool_interface.or_else(current_tool_interface);
     MODEL_SELECTION.scope(options, future)
+}
+
+/// Tool interface explicitly selected for this root invocation.
+pub fn current_tool_interface() -> Option<colossus_contracts::ToolInterface> {
+    MODEL_SELECTION
+        .try_with(|options| options.tool_interface)
+        .ok()
+        .flatten()
 }
 
 pub(super) fn current_model_selection() -> Option<WorkflowAgentOptions> {

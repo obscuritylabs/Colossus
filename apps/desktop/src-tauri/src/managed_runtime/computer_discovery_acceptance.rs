@@ -134,6 +134,7 @@ async fn native_computer_discovery_child() {
             .create_run(CreateRunRequest {
                 model_profile: None,
                 reasoning_effort: None,
+                tool_interface: None,
                 plugin_skill_ids: Vec::new(),
                 input: vec![InputContentPart::Text(
                     "Discover +computer tools only. Do not control the computer.".into(),

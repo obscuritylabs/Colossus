@@ -65,6 +65,7 @@ export async function runPrompt(
   prompt: string,
   options: {
     readonly mode?: RunMode;
+    readonly toolInterface?: "direct" | "hybrid" | "code_only";
     readonly goalMaxIterations?: number;
     readonly maxTurns?: number;
     readonly signal?: AbortSignal;
@@ -78,6 +79,7 @@ export async function runPrompt(
         {
           input: [{ content: { $case: "text", value: { text: prompt } } }],
           role: "primary",
+          toolInterface: options.toolInterface,
           mode: options.mode ?? RunMode.RUN_MODE_EXECUTE,
           goalMaxIterations:
             options.mode === RunMode.RUN_MODE_GOAL

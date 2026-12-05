@@ -70,6 +70,9 @@ pub struct ChatConfig {
     /// Absence retains only the explicit single-process local development setup.
     #[serde(default)]
     pub shared: Option<ChatSharedConfig>,
+    /// Optional operator-owned local placement for code cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_evaluator: Option<crate::code_evaluator::CodeEvaluatorConfig>,
     /// Bound resident tenant runtimes per worker process, independently from browser sessions.
     #[serde(default = "default_chat_limit")]
     pub max_active_runtimes: usize,
@@ -199,6 +202,9 @@ fn initial_chat_revision() -> u64 {
 
 impl ChatConfig {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if let Some(evaluator) = &self.code_evaluator {
+            evaluator.validate()?;
+        }
         if let Some(shared) = &self.shared {
             shared
                 .keys

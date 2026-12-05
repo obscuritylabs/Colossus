@@ -476,6 +476,15 @@ export function safeError(error: unknown): string {
   return "The operation could not be completed. Check the worker, enrollment, and workspace, then reconnect. Actions are never replayed automatically.";
 }
 
+export function unsupportedRpc(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === grpc.status.UNIMPLEMENTED
+  );
+}
+
 export class WorkerClient {
   private listTail: Promise<void> = Promise.resolve();
   private closed = false;
@@ -501,14 +510,19 @@ export class WorkerClient {
     return new AgentCommunication(this.communicationClient);
   }
   create(request: CreateRunRequest) {
-    return rpc<CreateRunResponse>((cb) =>
-      this.runs.createRun(
-        request,
-        new grpc.Metadata(),
-        { deadline: Date.now() + 30_000 },
-        cb,
-      ),
-    );
+    const metadata = new grpc.Metadata();
+    const options = { deadline: Date.now() + 30_000 };
+    return rpc<CreateRunResponse>((cb) => {
+      if (request.toolInterface !== undefined) {
+        return this.runs.createRunWithToolInterface(
+          { request },
+          metadata,
+          options,
+          cb,
+        );
+      }
+      return this.runs.createRun(request, metadata, options, cb);
+    });
   }
   get(runId: string) {
     return rpc<GetRunResponse>((cb) =>

@@ -340,6 +340,7 @@ mod tests {
             ],
         );
         let request = CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             input: vec![ContentPart::Text {
@@ -486,6 +487,7 @@ mod tests {
             ],
         );
         let request = CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             input: vec![ContentPart::Text {

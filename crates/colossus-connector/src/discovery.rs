@@ -7,6 +7,7 @@ use tonic::Status;
 pub(crate) async fn discover(
     runs: &dyn AgentRunClient,
     request: wire::DiscoverRuns,
+    interface_readback: bool,
 ) -> Result<wire::ReleasedDiscoveryPage, Status> {
     if request.sync_id.is_empty()
         || request.sync_id.len() > 128
@@ -45,9 +46,22 @@ pub(crate) async fn discover(
     })
     .await
     .map_err(|_| Status::deadline_exceeded("local discovery timeout"))??;
+    released_page(request, page, interface_readback)
+}
+
+fn released_page(
+    request: wire::DiscoverRuns,
+    page: colossus_sdk::ListVisibleRunsResponse,
+    interface_readback: bool,
+) -> Result<wire::ReleasedDiscoveryPage, Status> {
     // Discovery carries identities and lifecycle. Durable Watch owns released text,
     // so terminal output cannot multiply the inventory page's memory budget.
     let mut released = page.runs;
+    if !interface_readback {
+        // Preserve the SDK's page cursor while exposing only records a strict
+        // older controller can represent and subsequently watch.
+        released.retain(|entry| entry.run.tool_interface == colossus_sdk::ToolInterface::Direct);
+    }
     for value in &mut released {
         if let Some(colossus_sdk::RunTerminal::Result(result)) = &mut value.run.terminal {
             result.output.clear();
@@ -63,4 +77,42 @@ pub(crate) async fn discover(
             .map(|page| page.next_page_token)
             .unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use colossus_sdk::{ListVisibleRunsResponse, PageResponse, ToolInterface, VisibleRun};
+
+    #[test]
+    fn a_mixed_history_page_keeps_legacy_direct_rows_and_the_runtime_cursor() {
+        let direct: VisibleRun = serde_json::from_value(serde_json::json!({
+            "run": {"plugin_skill_ids": [], "run_id":"direct", "session_id":"s", "title":"Task",
+                "role":"primary", "mode":"execute", "status":"running", "created_at":"t", "updated_at":"t",
+                "last_sequence":0, "pending_interaction_count":0, "etag":"v1", "archived":false},
+            "controllable": true, "continuable": true
+        })).unwrap();
+        let mut code = direct.clone();
+        code.run.run_id = "code".into();
+        code.run.tool_interface = ToolInterface::CodeOnly;
+        let request = wire::DiscoverRuns {
+            sync_id: "sync".into(),
+            page_token: "page".into(),
+            ..Default::default()
+        };
+        let source = ListVisibleRunsResponse {
+            runs: vec![direct.clone(), code.clone()],
+            page: Some(PageResponse {
+                next_page_token: "next".into(),
+            }),
+        };
+        for (readback, expected) in [(false, vec![direct.clone()]), (true, vec![direct, code])] {
+            let page = released_page(request.clone(), source.clone(), readback).unwrap();
+            assert_eq!(page.next_page_token, "next");
+            assert_eq!(
+                colossus_cloud_protocol::decode::<Vec<VisibleRun>>(&page.runs_json).unwrap(),
+                expected
+            );
+        }
+    }
 }

@@ -59,6 +59,7 @@ use tempfile::tempdir;
 
 #[path = "agent_tools_search_tests.rs"]
 mod agent_tools_search_tests;
+mod code_mode_handles;
 
 #[test]
 fn research_outer_timeout_contains_every_bounded_nested_operation() {

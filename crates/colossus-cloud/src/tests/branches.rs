@@ -83,6 +83,33 @@ async fn replace_source(
 }
 
 #[tokio::test]
+async fn explicit_profile_rejection_leaves_the_parent_revision_and_queue_intact() {
+    let (repo, caller, node) = fixture().await;
+    let (parent, source) =
+        released_source(&repo, &caller, &node, "source", RunStatus::Completed).await;
+    let mut fork = branch(&parent, &source, "explicit", CloudBranchKind::Fork);
+    fork.request.tool_interface = Some(ToolInterface::CodeOnly);
+    assert!(matches!(
+        repo.create_thread_branch(&caller, &parent.thread_id, fork.clone())
+            .await,
+        Err(CloudError::Conflict)
+    ));
+    assert!(matches!(
+        repo.send_message(&caller, &parent.thread_id, parent.revision, fork.request)
+            .await,
+        Err(CloudError::Conflict)
+    ));
+    assert_eq!(
+        repo.get_thread(&caller, &parent.thread_id)
+            .await
+            .unwrap()
+            .thread,
+        parent
+    );
+    assert_eq!(repo.list_tasks(&caller, None, 10).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn branches_are_atomic_source_bound_and_replay_before_changed_parent_revision() {
     let (repo, alice, node) = fixture().await;
     let (parent, source) =

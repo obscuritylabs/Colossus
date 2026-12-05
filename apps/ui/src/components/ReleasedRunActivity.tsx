@@ -1,8 +1,13 @@
+import type { ReactNode } from "react";
 import {
   ConversationActivity,
   type ConversationActivityTone,
 } from "./ConversationActivity.js";
-import { toolActivityLabel } from "../lib/tool-activity.js";
+import { groupCellCalls, toolActivityLabel } from "../lib/tool-activity.js";
+import {
+  toolInterfaceLabel,
+  type ToolInterface,
+} from "../lib/tool-interface.js";
 import {
   IconChevronDown,
   IconPlug,
@@ -29,6 +34,8 @@ const statusLabel = (value: string) =>
     .join(" ");
 
 type ReleasedTool = {
+  parent_call_id?: string;
+  child_ordinal?: number;
   call_id: string;
   tool_name: string;
   state: string;
@@ -67,6 +74,13 @@ function toolsAndNotes(updates: ReleasedUpdate[]): ActivityItem[] {
       typeof raw.state === "string"
     ) {
       const activity: ReleasedTool = {
+        ...(typeof raw.parent_call_id === "string"
+          ? { parent_call_id: raw.parent_call_id }
+          : {}),
+        ...(typeof raw.child_ordinal === "number" &&
+        Number.isSafeInteger(raw.child_ordinal)
+          ? { child_ordinal: raw.child_ordinal }
+          : {}),
         call_id: typeof raw.call_id === "string" ? raw.call_id : "",
         tool_name: raw.tool_name,
         state: raw.state,
@@ -133,18 +147,99 @@ function preview(activity: ReleasedTool) {
 }
 
 /** Released activity presentation. Hosts retain task identity, transport and capability decisions. */
+function renderActivity(
+  item: ActivityItem,
+  children: ActivityItem[] = [],
+): ReactNode {
+  if (item.type === "note")
+    return (
+      <div className="shared-activity-item" key={item.key}>
+        {item.reasoning ? <IconSparkles size={16} aria-hidden="true" /> : null}
+        <p className="shared-preserve-lines">{item.text}</p>
+      </div>
+    );
+  const latest = item.history.at(-1)!,
+    activity = latest.activity,
+    input = [...item.history].reverse().find((entry) => entry.activity.input)
+      ?.activity.input,
+    isMcpCall = activity.tool_name.startsWith("mcp.");
+  return (
+    <details
+      className="shared-activity-item shared-activity-tool"
+      data-state={activity.state}
+      data-child={activity.parent_call_id ? true : undefined}
+      key={item.key}
+    >
+      <summary>
+        {isMcpCall ? (
+          <IconPlug size={16} aria-hidden="true" />
+        ) : (
+          <IconTool size={16} aria-hidden="true" />
+        )}
+        <strong>
+          {activity.parent_call_id &&
+            `Cell call ${activity.child_ordinal ?? ""} · `}
+          {toolActivityLabel(activity.summary, activity.tool_name)}
+        </strong>
+        <span className="shared-activity-meta">
+          {statusLabel(activity.state)}
+        </span>
+        <time
+          className="shared-activity-meta"
+          dateTime={latest.update.created_at}
+        >
+          {time(latest.update.created_at)}
+        </time>
+        <IconChevronDown size={15} aria-hidden="true" />
+      </summary>
+      <p className="shared-activity-meta">{activity.tool_name}</p>
+      {activity.parent_call_id && (
+        <p className="shared-activity-meta">
+          Parent code cell {activity.parent_call_id}
+        </p>
+      )}
+      <ol className="shared-activity-history">
+        {item.history.map(({ activity, update }) => (
+          <li key={`${update.run_id}:${update.sequence}`}>
+            <span className="shared-activity-meta">
+              {statusLabel(activity.state)}
+            </span>
+            <span>{activity.summary}</span>
+          </li>
+        ))}
+      </ol>
+      {input ? (
+        <section className="shared-activity-detail" aria-label="Tool input">
+          <strong>Input</strong>
+          <pre>{input}</pre>
+        </section>
+      ) : null}
+      <section
+        className="shared-activity-detail"
+        aria-label="Tool output preview"
+      >
+        <strong>Preview</strong>
+        <pre>{preview(activity)}</pre>
+      </section>
+      {children.map((child) => renderActivity(child))}
+    </details>
+  );
+}
+
 export function ReleasedRunActivity({
   status,
   updates,
   label,
   terminal,
   updatedAt,
+  toolInterface,
 }: {
   status: string;
   updates: ReleasedUpdate[];
   label: string;
   terminal?: unknown;
   updatedAt?: string | undefined;
+  toolInterface?: ToolInterface | undefined;
 }) {
   const items = toolsAndNotes(updates),
     result = record(record(terminal)?.result),
@@ -195,6 +290,17 @@ export function ReleasedRunActivity({
           : ["cancelled", "interrupted"].includes(status)
             ? "Stopped"
             : statusLabel(status);
+  const groups = groupCellCalls(
+    items,
+    (item) => item.key,
+    (item) => {
+      if (item.type !== "tool") return undefined;
+      const entry = item.history.at(-1)!;
+      return entry.activity.parent_call_id
+        ? `${entry.update.run_id}:${entry.activity.parent_call_id}`
+        : undefined;
+    },
+  );
   return (
     <ConversationActivity
       ariaLabel={label}
@@ -203,6 +309,7 @@ export function ReleasedRunActivity({
         `${actions} ${actions === 1 ? "action" : "actions"}`,
         notes ? `${notes} ${notes === 1 ? "note" : "notes"}` : null,
         duration,
+        toolInterface && toolInterfaceLabel(toolInterface),
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -213,78 +320,7 @@ export function ReleasedRunActivity({
         !terminalStatuses.has(status) || exceptions > 0 || tone === "danger"
       }
     >
-      {items.map((item) => {
-        if (item.type === "note")
-          return (
-            <div className="shared-activity-item" key={item.key}>
-              {item.reasoning ? (
-                <IconSparkles size={16} aria-hidden="true" />
-              ) : null}
-              <p className="shared-preserve-lines">{item.text}</p>
-            </div>
-          );
-        const latest = item.history.at(-1)!,
-          activity = latest.activity,
-          input = [...item.history]
-            .reverse()
-            .find((entry) => entry.activity.input)?.activity.input,
-          isMcpCall = activity.tool_name.startsWith("mcp.");
-        return (
-          <details
-            className="shared-activity-item shared-activity-tool"
-            data-state={activity.state}
-            key={item.key}
-          >
-            <summary>
-              {isMcpCall ? (
-                <IconPlug size={16} aria-hidden="true" />
-              ) : (
-                <IconTool size={16} aria-hidden="true" />
-              )}
-              <strong>
-                {toolActivityLabel(activity.summary, activity.tool_name)}
-              </strong>
-              <span className="shared-activity-meta">
-                {statusLabel(activity.state)}
-              </span>
-              <time
-                className="shared-activity-meta"
-                dateTime={latest.update.created_at}
-              >
-                {time(latest.update.created_at)}
-              </time>
-              <IconChevronDown size={15} aria-hidden="true" />
-            </summary>
-            <p className="shared-activity-meta">{activity.tool_name}</p>
-            <ol className="shared-activity-history">
-              {item.history.map(({ activity, update }) => (
-                <li key={`${update.run_id}:${update.sequence}`}>
-                  <span className="shared-activity-meta">
-                    {statusLabel(activity.state)}
-                  </span>
-                  <span>{activity.summary}</span>
-                </li>
-              ))}
-            </ol>
-            {input ? (
-              <section
-                className="shared-activity-detail"
-                aria-label="Tool input"
-              >
-                <strong>Input</strong>
-                <pre>{input}</pre>
-              </section>
-            ) : null}
-            <section
-              className="shared-activity-detail"
-              aria-label="Tool output preview"
-            >
-              <strong>Preview</strong>
-              <pre>{preview(activity)}</pre>
-            </section>
-          </details>
-        );
-      })}
+      {groups.map(({ row, children }) => renderActivity(row, children))}
     </ConversationActivity>
   );
 }

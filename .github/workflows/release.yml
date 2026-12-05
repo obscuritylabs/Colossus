@@ -1419,6 +1419,21 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges colossus-control-plane:release --help
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint colossus-chat-anchor colossus-control-plane:release --version
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint colossus-chat-anchor colossus-control-plane:release --help
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev --entrypoint /bin/sh colossus-control-plane:release -eu <<'SH'
+          umask 077
+          ipc=$(mktemp -d)
+          head -c 32 /dev/urandom > "$ipc/key"
+          colossus-code-evaluator serve "$ipc/socket" "$ipc/key" &
+          evaluator=$!
+          trap 'kill "$evaluator" 2>/dev/null || true' EXIT
+          for _ in 1 2 3 4 5; do
+            if test -S "$ipc/socket"; then break; fi
+            kill -0 "$evaluator"
+            sleep 1
+          done
+          colossus-code-evaluator check "$ipc/socket" "$ipc/key"
+          SH
       - name: Package matching server, web, deployment, and offline Docker assets
         env:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
@@ -1433,6 +1448,7 @@ jobs:
           trap 'docker rm "$container" >/dev/null 2>&1 || true' EXIT
           docker cp "$container:/usr/local/bin/colossus-control-plane" "$stage/bin/"
           docker cp "$container:/usr/local/bin/colossus-chat-anchor" "$stage/bin/"
+          docker cp "$container:/usr/local/bin/colossus-code-evaluator" "$stage/bin/"
           docker cp "$container:/opt/colossus/web/." "$stage/web/"
           cp -R deploy/control-plane/. "$stage/deploy/"
           cp -R deploy/compose "$stage/deploy/compose"

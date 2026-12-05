@@ -463,6 +463,7 @@ async fn exercise(tab_retarget: bool) {
         .create_run(
             &caller,
             CreateRunRequest {
+                tool_interface: None,
                 model_profile: None,
                 reasoning_effort: None,
                 input: vec![ContentPart::Text {

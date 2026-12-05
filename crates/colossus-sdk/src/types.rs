@@ -277,6 +277,12 @@ pub struct RunBranch {
 )]
 #[cfg_attr(feature = "serialization", serde(deny_unknown_fields))]
 pub struct CreateRunRequest {
+    /// Optional request for a specific model-facing tool interface.
+    #[cfg_attr(
+        feature = "serialization",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub tool_interface: Option<colossus_api::ToolInterface>,
     /// Existing configured model profile; absent uses the logical role's route.
     #[cfg_attr(
         feature = "serialization",
@@ -424,6 +430,12 @@ pub enum RunTerminal {
 )]
 #[cfg_attr(feature = "serialization", serde(deny_unknown_fields))]
 pub struct Run {
+    /// Effective tool interface captured at admission. Historical runs used direct tools.
+    #[cfg_attr(
+        feature = "serialization",
+        serde(default, skip_serializing_if = "direct_tool_interface")
+    )]
+    pub tool_interface: colossus_api::ToolInterface,
     /// Qualified Agent Plugin skills requested for this run.
     pub plugin_skill_ids: Vec<String>,
     /// Stable run identifier.
@@ -1075,6 +1087,18 @@ pub enum ToolActivityState {
 )]
 #[cfg_attr(feature = "serialization", serde(deny_unknown_fields))]
 pub struct ToolActivity {
+    /// Provider call identifier of the parent cell, recorded by the host.
+    #[cfg_attr(
+        feature = "serialization",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub parent_call_id: Option<String>,
+    /// One-based ordinal inside the parent evaluation.
+    #[cfg_attr(
+        feature = "serialization",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub child_ordinal: Option<u32>,
     /// Provider call identifier.
     pub call_id: String,
     /// Registered public tool name.
@@ -1348,6 +1372,11 @@ pub type RunUpdateStream = std::pin::Pin<
 #[cfg(feature = "serialization")]
 fn zero_goal_iterations(value: &u32) -> bool {
     *value == 0
+}
+
+#[cfg(feature = "serialization")]
+fn direct_tool_interface(value: &colossus_api::ToolInterface) -> bool {
+    *value == colossus_api::ToolInterface::Direct
 }
 
 #[cfg(feature = "serialization")]

@@ -23,6 +23,8 @@ import {
   ResearchControls,
   RESEARCH_SOURCE_OPTIONS,
 } from "@colossus/ui/components/ResearchControls";
+import { ToolInterfaceSelect } from "@colossus/ui/components/ToolInterfaceSelect";
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import "@colossus/ui/styles/research-controls.css";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from "react";
@@ -34,6 +36,7 @@ import type {
   ApprovalMode,
   ArtifactReference,
   CommandError,
+  DesktopToolInterfaceProfile,
   ResearchDepth,
   ResearchSourceKind,
   RunMode,
@@ -93,6 +96,9 @@ interface WorkComposerProps {
   approvalModeChanging: boolean;
   modelContext?: ComposerModelContext;
   modelSelection?: ComposerModelSelection;
+  toolInterface?: ToolInterface | undefined;
+  toolInterfaceProfile?: DesktopToolInterfaceProfile | undefined;
+  onToolInterfaceChange?: ((value: ToolInterface | "") => void) | undefined;
   onModelSelectionChange?:
     ((selection: ComposerModelSelection) => void) | undefined;
   onOpenModelSettings?: () => void;
@@ -165,6 +171,9 @@ export function WorkComposer({
   approvalModeChanging,
   modelContext,
   modelSelection,
+  toolInterface,
+  toolInterfaceProfile,
+  onToolInterfaceChange,
   onModelSelectionChange,
   onOpenModelSettings,
   canCompose,
@@ -393,6 +402,24 @@ export function WorkComposer({
             }
             onOpenSettings={onOpenModelSettings}
           />
+          {onToolInterfaceChange ? (
+            <ToolInterfaceSelect
+              value={toolInterface ?? ""}
+              onChange={onToolInterfaceChange}
+              disabled={
+                !canCompose ||
+                submitting ||
+                !toolInterfaceProfile?.allowedInterfaces.length
+              }
+              defaultInterface={toolInterfaceProfile?.defaultInterface}
+              allowedInterfaces={toolInterfaceProfile?.allowedInterfaces ?? []}
+              unavailableReason={
+                toolInterfaceProfile === undefined
+                  ? "Tool interface choices are unavailable for this agent."
+                  : toolInterfaceProfile.unavailableReason
+              }
+            />
+          ) : null}
           {contextActions}
         </div>
         <div className="composer-run-actions">

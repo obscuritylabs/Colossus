@@ -128,6 +128,11 @@ pub fn model_definitions(registry: &dyn ToolRegistry) -> Vec<ModelToolDefinition
 }
 
 fn validate_spec(spec: &ToolSpec) -> Result<(), ToolCatalogError> {
+    if spec.name == CODE_EXEC {
+        return Err(ToolCatalogError::Invalid(
+            "code.exec is reserved by the run harness".into(),
+        ));
+    }
     if spec.name.is_empty()
         || spec.description.is_empty()
         || spec.max_output_bytes == 0

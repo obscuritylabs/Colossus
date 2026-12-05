@@ -13,6 +13,7 @@ mod image_preview_timing;
 
 use crate::{
     conversation_runs::ConversationSource,
+    desktop_dto::CODE_MODE_CAPABILITY,
     desktop_settings::{AsideSetting, SettingsStore},
     dto::{
         ArtifactContentDto, ArtifactReferenceDto, AsideDto, CancelRunInput, CommandErrorDto,
@@ -287,6 +288,15 @@ pub(crate) async fn create_run(
         request.resolve_mentions(&available);
     }
     let request = request.into_sdk()?;
+    if request.tool_interface.is_some()
+        && !target
+            .target
+            .client
+            .capabilities()
+            .contains(CODE_MODE_CAPABILITY)
+    {
+        return Err(CommandErrorDto::tool_interface_unavailable());
+    }
     let managed_run_creation = if matches!(
         target.target.consent,
         TargetConsentContext::ManagedLocal
@@ -484,6 +494,7 @@ async fn list_history(
             let mut run = conversation_dto(run, source, continuable);
             if response.listing == Listing::Threads {
                 run.thread_title_revision = Some(title_revision);
+                run.tool_interface = None;
             }
             run.discovery_proof = proof;
             run

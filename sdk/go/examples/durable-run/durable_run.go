@@ -53,7 +53,15 @@ func RunPrompt(
 	prompt string,
 	mode v1alpha1.RunMode,
 	handleInteraction InteractionHandler,
+	toolInterface ...string,
 ) (*Result, error) {
+	var selected *string
+	if len(toolInterface) > 1 {
+		return nil, errors.New("select at most one tool interface")
+	}
+	if len(toolInterface) == 1 {
+		selected = &toolInterface[0]
+	}
 	createKey, err := idempotencyKey("create")
 	if err != nil {
 		return nil, err
@@ -64,6 +72,7 @@ func RunPrompt(
 				Text: &v1alpha1.TextContent{Text: prompt},
 			},
 		}},
+		ToolInterface:  selected,
 		Role:           "primary",
 		Mode:           mode,
 		MaxTurns:       12,

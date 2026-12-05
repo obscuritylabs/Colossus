@@ -142,6 +142,12 @@ pub enum AuditExporterConfig {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentConfig {
+    /// Default model-facing tool surface for interactive agents.
+    pub tool_interface: colossus_contracts::ToolInterface,
+    /// Interfaces the operator permits for all model-facing runs.
+    pub allowed_tool_interfaces: Vec<colossus_contracts::ToolInterface>,
+    /// Optional tool surface overrides keyed by logical role.
+    pub role_tool_interfaces: BTreeMap<String, colossus_contracts::ToolInterface>,
     /// Maximum provider turns in one run.
     pub max_turns: u16,
 }
@@ -149,12 +155,26 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
+            tool_interface: colossus_contracts::ToolInterface::Direct,
+            allowed_tool_interfaces: colossus_contracts::ToolInterface::ALL.to_vec(),
+            role_tool_interfaces: BTreeMap::new(),
             max_turns: DEFAULT_MAX_TURNS,
         }
     }
 }
 
 impl AgentConfig {
+    /// Resolve the request against the configured role default before admission.
+    pub fn tool_interface_for(
+        &self,
+        role: &str,
+        requested: Option<colossus_contracts::ToolInterface>,
+    ) -> colossus_contracts::ToolInterface {
+        requested
+            .or_else(|| self.role_tool_interfaces.get(role).copied())
+            .unwrap_or(self.tool_interface)
+    }
+
     fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -1252,6 +1272,21 @@ impl RuntimeConfig {
             return Err(RuntimeError::Config(
                 "networked OCI sandboxing requires ociProxyImage".into(),
             ));
+        }
+        let interfaces = &config.agent.allowed_tool_interfaces;
+        if interfaces.len() > colossus_contracts::ToolInterface::ALL.len()
+            || interfaces
+                .iter()
+                .enumerate()
+                .any(|(index, value)| interfaces[..index].contains(value))
+            || !interfaces.contains(&config.agent.tool_interface)
+            || config
+                .agent
+                .role_tool_interfaces
+                .values()
+                .any(|value| !interfaces.contains(value))
+        {
+            return Err(RuntimeError::Config("agent.allowedToolInterfaces must contain distinct choices including all configured defaults".into()));
         }
         if !(1..=MAX_TURNS).contains(&config.agent.max_turns) {
             return Err(RuntimeError::Config(format!(

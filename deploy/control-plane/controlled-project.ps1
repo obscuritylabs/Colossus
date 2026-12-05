@@ -9,7 +9,7 @@ function New-ColossusControlledProject {
         'agent.await_message', 'agent.result', 'agent.list', 'goal.update', 'plan.show', 'plan.approve_request', 'memory.create', 'memory.update',
         'memory.list', 'memory.search', 'memory.archive', 'memory.supersede', 'mcp.servers*', 'mcp.search*', 'mcp.tools*', 'mcp.call*', 'web.search*',
         'workflow.definition.list', 'workflow.definition.get', 'workflow.schedule.list', 'workflow.schedule.get')
-    $actions = @('agent.message.read', 'agent.message.send', 'agent.run', 'context.compact', 'context.restore', 'context.show', 'context.snapshots',
+    $actions = @('agent.message.read', 'agent.message.send', 'agent.run', 'code.output.release', 'context.compact', 'context.restore', 'context.show', 'context.snapshots',
         'decision.archive', 'decision.create', 'decision.list', 'decision.supersede', 'decision.update', 'goal.create', 'goal.iteration.record',
         'goal.show', 'goal.update', 'mcp.invoke', 'mcp.tools', 'memory.archive', 'memory.create', 'memory.index.rebuild', 'memory.index.status',
         'memory.index.sync', 'memory.list', 'memory.read', 'memory.search', 'memory.supersede', 'memory.update', 'plan.create', 'plan.discard',

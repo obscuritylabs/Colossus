@@ -1,3 +1,4 @@
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import type {
   ArtifactReference,
   CommandError,
@@ -13,6 +14,7 @@ export type QueuedMessageState = "pending" | "sending" | "failed";
 
 export interface QueuedMessage {
   modelSelection?: import("./composer-model").ComposerModelSelection;
+  toolInterface?: ToolInterface;
   id: string;
   idempotencyKey: string;
   targetId: string;

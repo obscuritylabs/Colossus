@@ -19,25 +19,26 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentRunService_PredictNextPrompt_FullMethodName       = "/colossus.api.v1alpha1.AgentRunService/PredictNextPrompt"
-	AgentRunService_HumanTerminal_FullMethodName           = "/colossus.api.v1alpha1.AgentRunService/HumanTerminal"
-	AgentRunService_ListProcessSessions_FullMethodName     = "/colossus.api.v1alpha1.AgentRunService/ListProcessSessions"
-	AgentRunService_ReadProcessSession_FullMethodName      = "/colossus.api.v1alpha1.AgentRunService/ReadProcessSession"
-	AgentRunService_StopProcessSession_FullMethodName      = "/colossus.api.v1alpha1.AgentRunService/StopProcessSession"
-	AgentRunService_CreateRun_FullMethodName               = "/colossus.api.v1alpha1.AgentRunService/CreateRun"
-	AgentRunService_GetRun_FullMethodName                  = "/colossus.api.v1alpha1.AgentRunService/GetRun"
-	AgentRunService_ListRuns_FullMethodName                = "/colossus.api.v1alpha1.AgentRunService/ListRuns"
-	AgentRunService_ListThreads_FullMethodName             = "/colossus.api.v1alpha1.AgentRunService/ListThreads"
-	AgentRunService_ListSessionActivity_FullMethodName     = "/colossus.api.v1alpha1.AgentRunService/ListSessionActivity"
-	AgentRunService_ReadSessionTranscript_FullMethodName   = "/colossus.api.v1alpha1.AgentRunService/ReadSessionTranscript"
-	AgentRunService_WatchRun_FullMethodName                = "/colossus.api.v1alpha1.AgentRunService/WatchRun"
-	AgentRunService_CancelRun_FullMethodName               = "/colossus.api.v1alpha1.AgentRunService/CancelRun"
-	AgentRunService_ArchiveThread_FullMethodName           = "/colossus.api.v1alpha1.AgentRunService/ArchiveThread"
-	AgentRunService_RestoreThread_FullMethodName           = "/colossus.api.v1alpha1.AgentRunService/RestoreThread"
-	AgentRunService_RespondInteraction_FullMethodName      = "/colossus.api.v1alpha1.AgentRunService/RespondInteraction"
-	AgentRunService_SetWorkspaceSharing_FullMethodName     = "/colossus.api.v1alpha1.AgentRunService/SetWorkspaceSharing"
-	AgentRunService_ListVisibleRuns_FullMethodName         = "/colossus.api.v1alpha1.AgentRunService/ListVisibleRuns"
-	AgentRunService_GetRuntimePolicyPosture_FullMethodName = "/colossus.api.v1alpha1.AgentRunService/GetRuntimePolicyPosture"
+	AgentRunService_PredictNextPrompt_FullMethodName          = "/colossus.api.v1alpha1.AgentRunService/PredictNextPrompt"
+	AgentRunService_HumanTerminal_FullMethodName              = "/colossus.api.v1alpha1.AgentRunService/HumanTerminal"
+	AgentRunService_ListProcessSessions_FullMethodName        = "/colossus.api.v1alpha1.AgentRunService/ListProcessSessions"
+	AgentRunService_ReadProcessSession_FullMethodName         = "/colossus.api.v1alpha1.AgentRunService/ReadProcessSession"
+	AgentRunService_StopProcessSession_FullMethodName         = "/colossus.api.v1alpha1.AgentRunService/StopProcessSession"
+	AgentRunService_CreateRun_FullMethodName                  = "/colossus.api.v1alpha1.AgentRunService/CreateRun"
+	AgentRunService_CreateRunWithToolInterface_FullMethodName = "/colossus.api.v1alpha1.AgentRunService/CreateRunWithToolInterface"
+	AgentRunService_GetRun_FullMethodName                     = "/colossus.api.v1alpha1.AgentRunService/GetRun"
+	AgentRunService_ListRuns_FullMethodName                   = "/colossus.api.v1alpha1.AgentRunService/ListRuns"
+	AgentRunService_ListThreads_FullMethodName                = "/colossus.api.v1alpha1.AgentRunService/ListThreads"
+	AgentRunService_ListSessionActivity_FullMethodName        = "/colossus.api.v1alpha1.AgentRunService/ListSessionActivity"
+	AgentRunService_ReadSessionTranscript_FullMethodName      = "/colossus.api.v1alpha1.AgentRunService/ReadSessionTranscript"
+	AgentRunService_WatchRun_FullMethodName                   = "/colossus.api.v1alpha1.AgentRunService/WatchRun"
+	AgentRunService_CancelRun_FullMethodName                  = "/colossus.api.v1alpha1.AgentRunService/CancelRun"
+	AgentRunService_ArchiveThread_FullMethodName              = "/colossus.api.v1alpha1.AgentRunService/ArchiveThread"
+	AgentRunService_RestoreThread_FullMethodName              = "/colossus.api.v1alpha1.AgentRunService/RestoreThread"
+	AgentRunService_RespondInteraction_FullMethodName         = "/colossus.api.v1alpha1.AgentRunService/RespondInteraction"
+	AgentRunService_SetWorkspaceSharing_FullMethodName        = "/colossus.api.v1alpha1.AgentRunService/SetWorkspaceSharing"
+	AgentRunService_ListVisibleRuns_FullMethodName            = "/colossus.api.v1alpha1.AgentRunService/ListVisibleRuns"
+	AgentRunService_GetRuntimePolicyPosture_FullMethodName    = "/colossus.api.v1alpha1.AgentRunService/GetRuntimePolicyPosture"
 )
 
 // AgentRunServiceClient is the client API for AgentRunService service.
@@ -58,6 +59,9 @@ type AgentRunServiceClient interface {
 	StopProcessSession(ctx context.Context, in *StopProcessSessionRequest, opts ...grpc.CallOption) (*StopProcessSessionResponse, error)
 	// CreateRun durably allocates a run before execution begins.
 	CreateRun(ctx context.Context, in *CreateRunRequest, opts ...grpc.CallOption) (*CreateRunResponse, error)
+	// CreateRunWithToolInterface requires an explicit profile. Older services reject
+	// this method before creating a run, even after a transport reconnect.
+	CreateRunWithToolInterface(ctx context.Context, in *CreateRunWithToolInterfaceRequest, opts ...grpc.CallOption) (*CreateRunWithToolInterfaceResponse, error)
 	// GetRun reconstructs one run and its terminal outcome, when present.
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	// ListRuns returns a stable page of durable runs.
@@ -148,6 +152,16 @@ func (c *agentRunServiceClient) CreateRun(ctx context.Context, in *CreateRunRequ
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateRunResponse)
 	err := c.cc.Invoke(ctx, AgentRunService_CreateRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentRunServiceClient) CreateRunWithToolInterface(ctx context.Context, in *CreateRunWithToolInterfaceRequest, opts ...grpc.CallOption) (*CreateRunWithToolInterfaceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateRunWithToolInterfaceResponse)
+	err := c.cc.Invoke(ctx, AgentRunService_CreateRunWithToolInterface_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -311,6 +325,9 @@ type AgentRunServiceServer interface {
 	StopProcessSession(context.Context, *StopProcessSessionRequest) (*StopProcessSessionResponse, error)
 	// CreateRun durably allocates a run before execution begins.
 	CreateRun(context.Context, *CreateRunRequest) (*CreateRunResponse, error)
+	// CreateRunWithToolInterface requires an explicit profile. Older services reject
+	// this method before creating a run, even after a transport reconnect.
+	CreateRunWithToolInterface(context.Context, *CreateRunWithToolInterfaceRequest) (*CreateRunWithToolInterfaceResponse, error)
 	// GetRun reconstructs one run and its terminal outcome, when present.
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	// ListRuns returns a stable page of durable runs.
@@ -364,6 +381,9 @@ func (UnimplementedAgentRunServiceServer) StopProcessSession(context.Context, *S
 }
 func (UnimplementedAgentRunServiceServer) CreateRun(context.Context, *CreateRunRequest) (*CreateRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateRun not implemented")
+}
+func (UnimplementedAgentRunServiceServer) CreateRunWithToolInterface(context.Context, *CreateRunWithToolInterfaceRequest) (*CreateRunWithToolInterfaceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateRunWithToolInterface not implemented")
 }
 func (UnimplementedAgentRunServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
@@ -529,6 +549,24 @@ func _AgentRunService_CreateRun_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentRunServiceServer).CreateRun(ctx, req.(*CreateRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentRunService_CreateRunWithToolInterface_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateRunWithToolInterfaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRunServiceServer).CreateRunWithToolInterface(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRunService_CreateRunWithToolInterface_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRunServiceServer).CreateRunWithToolInterface(ctx, req.(*CreateRunWithToolInterfaceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -790,6 +828,10 @@ var AgentRunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateRun",
 			Handler:    _AgentRunService_CreateRun_Handler,
+		},
+		{
+			MethodName: "CreateRunWithToolInterface",
+			Handler:    _AgentRunService_CreateRunWithToolInterface_Handler,
 		},
 		{
 			MethodName: "GetRun",

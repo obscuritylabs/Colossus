@@ -25,11 +25,18 @@ const expectedTestInstanceID = "00000000-0000-4000-8000-000000000001"
 type connectorSystemService struct {
 	v1alpha1.UnimplementedSystemServiceServer
 	authenticatedCalls *atomic.Int32
+	advertisesCodeMode *atomic.Bool
 }
 
 type connectorAgentService struct {
 	v1alpha1.UnimplementedAgentRunServiceServer
-	response *v1alpha1.GetRunResponse
+	response      *v1alpha1.GetRunResponse
+	legacyCreates atomic.Int32
+}
+
+func (service *connectorAgentService) CreateRun(context.Context, *v1alpha1.CreateRunRequest) (*v1alpha1.CreateRunResponse, error) {
+	service.legacyCreates.Add(1)
+	return &v1alpha1.CreateRunResponse{}, nil
 }
 
 func (service *connectorAgentService) GetRun(ctx context.Context, _ *v1alpha1.GetRunRequest) (*v1alpha1.GetRunResponse, error) {
@@ -53,8 +60,12 @@ func (service *connectorSystemService) GetServerInfo(
 		return nil, status.Error(codes.Unauthenticated, "invalid bearer credential")
 	}
 	service.authenticatedCalls.Add(1)
+	info := compatibleServerInfo()
+	if service.advertisesCodeMode.Load() {
+		info.Capabilities = []*v1alpha1.Capability{{Name: "tools.code_mode.v1", Enabled: true}}
+	}
 	return &v1alpha1.GetServerInfoResponse{
-		ServerInfo: compatibleServerInfo(),
+		ServerInfo: info,
 	}, nil
 }
 
@@ -135,12 +146,13 @@ func TestConnectorVerifiesPinnedTLSBearerAndLiveIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	authenticatedCalls := &atomic.Int32{}
+	advertisesCodeMode := &atomic.Bool{}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
 		Certificates: []tls.Certificate{serverCertificate},
 		MinVersion:   tls.VersionTLS13,
 	})))
 	v1alpha1.RegisterSystemServiceServer(server, &connectorSystemService{
-		authenticatedCalls: authenticatedCalls,
+		authenticatedCalls: authenticatedCalls, advertisesCodeMode: advertisesCodeMode,
 	})
 	largeApproval := &v1alpha1.GetRunResponse{PendingInteractions: []*v1alpha1.Interaction{{
 		Content: &v1alpha1.Interaction_Approval{Approval: &v1alpha1.ApprovalInteraction{
@@ -153,7 +165,8 @@ func TestConnectorVerifiesPinnedTLSBearerAndLiveIdentity(t *testing.T) {
 	if proto.Size(largeApproval) <= 4*1024*1024 {
 		t.Fatal("fixture must exceed the old transport limit after adding its envelope")
 	}
-	v1alpha1.RegisterAgentRunServiceServer(server, &connectorAgentService{response: largeApproval})
+	agentService := &connectorAgentService{response: largeApproval}
+	v1alpha1.RegisterAgentRunServiceServer(server, agentService)
 	go func() {
 		_ = server.Serve(listener)
 	}()
@@ -199,8 +212,31 @@ func TestConnectorVerifiesPinnedTLSBearerAndLiveIdentity(t *testing.T) {
 	if !proto.Equal(received, largeApproval) {
 		t.Fatal("maximum command context changed in transport")
 	}
+	selected := "hybrid"
+	_, err = v1alpha1.NewAgentRunServiceClient(connection).CreateRun(ctx, &v1alpha1.CreateRunRequest{ToolInterface: &selected})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("expected local capability rejection before CreateRun, got %v", err)
+	}
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
+	}
+
+	advertisesCodeMode.Store(true)
+	capable, err := Dial(ctx, descriptor, certificatePEM, expectedTestInstanceID, pin,
+		v1alpha1.DeploymentMode_DEPLOYMENT_MODE_SHARED_DAEMON, credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer capable.Close()
+	runs := v1alpha1.NewAgentRunServiceClient(capable)
+	for _, selection := range []string{"direct", "hybrid", "code_only"} {
+		_, err := runs.CreateRun(ctx, &v1alpha1.CreateRunRequest{ToolInterface: &selection})
+		if status.Code(err) != codes.Unimplemented || agentService.legacyCreates.Load() != 0 {
+			t.Fatalf("downgraded target accepted or replayed explicit create: %v, %d legacy calls", err, agentService.legacyCreates.Load())
+		}
+	}
+	if _, err := runs.CreateRun(ctx, &v1alpha1.CreateRunRequest{}); err != nil || agentService.legacyCreates.Load() != 1 {
+		t.Fatalf("legacy omission failed: %v, %d calls", err, agentService.legacyCreates.Load())
 	}
 
 	wrongLeafPEM, err := os.ReadFile(filepath.Join("..", "testdata", "leaf.pem"))
@@ -231,7 +267,7 @@ func TestConnectorVerifiesPinnedTLSBearerAndLiveIdentity(t *testing.T) {
 		_ = connection.Close()
 		t.Fatal("expected connector to reject an unrelated trusted leaf")
 	}
-	if got := authenticatedCalls.Load(); got != 1 {
-		t.Fatalf("authenticated calls after wrong-leaf attempt = %d, want 1", got)
+	if got := authenticatedCalls.Load(); got != 2 {
+		t.Fatalf("authenticated calls after wrong-leaf attempt = %d, want 2", got)
 	}
 }

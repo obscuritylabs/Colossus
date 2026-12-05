@@ -419,6 +419,79 @@ func (x *ConfiguredModelProfile) GetDefaultRoles() []string {
 	return nil
 }
 
+// ToolInterfaceProfile describes operator and placement support for one role.
+type ToolInterfaceProfile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// role is a caller-authorized logical role.
+	Role string `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
+	// default_interface is the effective default for this role.
+	DefaultInterface string `protobuf:"bytes,2,opt,name=default_interface,json=defaultInterface,proto3" json:"default_interface,omitempty"`
+	// allowed_interfaces lists usable overrides in stable display order.
+	AllowedInterfaces []string `protobuf:"bytes,3,rep,name=allowed_interfaces,json=allowedInterfaces,proto3" json:"allowed_interfaces,omitempty"`
+	// unavailable_reason explains omitted choices without revealing private policy.
+	UnavailableReason *string `protobuf:"bytes,4,opt,name=unavailable_reason,json=unavailableReason,proto3,oneof" json:"unavailable_reason,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ToolInterfaceProfile) Reset() {
+	*x = ToolInterfaceProfile{}
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolInterfaceProfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolInterfaceProfile) ProtoMessage() {}
+
+func (x *ToolInterfaceProfile) ProtoReflect() protoreflect.Message {
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolInterfaceProfile.ProtoReflect.Descriptor instead.
+func (*ToolInterfaceProfile) Descriptor() ([]byte, []int) {
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ToolInterfaceProfile) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ToolInterfaceProfile) GetDefaultInterface() string {
+	if x != nil {
+		return x.DefaultInterface
+	}
+	return ""
+}
+
+func (x *ToolInterfaceProfile) GetAllowedInterfaces() []string {
+	if x != nil {
+		return x.AllowedInterfaces
+	}
+	return nil
+}
+
+func (x *ToolInterfaceProfile) GetUnavailableReason() string {
+	if x != nil && x.UnavailableReason != nil {
+		return *x.UnavailableReason
+	}
+	return ""
+}
+
 // ServerInfo contains credential-free compatibility information.
 type ServerInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -441,13 +514,15 @@ type ServerInfo struct {
 	// model_profiles lists up to 256 configured choices for callers with runs:execute.
 	// Older servers can omit it; clients must not infer model-selection support.
 	ModelProfiles []*ConfiguredModelProfile `protobuf:"bytes,9,rep,name=model_profiles,json=modelProfiles,proto3" json:"model_profiles,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// tool_interface_profiles contains caller-visible role defaults and allowed overrides.
+	ToolInterfaceProfiles []*ToolInterfaceProfile `protobuf:"bytes,10,rep,name=tool_interface_profiles,json=toolInterfaceProfiles,proto3" json:"tool_interface_profiles,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ServerInfo) Reset() {
 	*x = ServerInfo{}
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[4]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -459,7 +534,7 @@ func (x *ServerInfo) String() string {
 func (*ServerInfo) ProtoMessage() {}
 
 func (x *ServerInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[4]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -472,7 +547,7 @@ func (x *ServerInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerInfo.ProtoReflect.Descriptor instead.
 func (*ServerInfo) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{4}
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ServerInfo) GetInstanceId() string {
@@ -538,6 +613,13 @@ func (x *ServerInfo) GetModelProfiles() []*ConfiguredModelProfile {
 	return nil
 }
 
+func (x *ServerInfo) GetToolInterfaceProfiles() []*ToolInterfaceProfile {
+	if x != nil {
+		return x.ToolInterfaceProfiles
+	}
+	return nil
+}
+
 // GetServerInfoRequest requests compatibility metadata.
 type GetServerInfoRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -547,7 +629,7 @@ type GetServerInfoRequest struct {
 
 func (x *GetServerInfoRequest) Reset() {
 	*x = GetServerInfoRequest{}
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[5]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +641,7 @@ func (x *GetServerInfoRequest) String() string {
 func (*GetServerInfoRequest) ProtoMessage() {}
 
 func (x *GetServerInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[5]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +654,7 @@ func (x *GetServerInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetServerInfoRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{5}
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{6}
 }
 
 // GetServerInfoResponse returns compatibility metadata.
@@ -586,7 +668,7 @@ type GetServerInfoResponse struct {
 
 func (x *GetServerInfoResponse) Reset() {
 	*x = GetServerInfoResponse{}
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[6]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -598,7 +680,7 @@ func (x *GetServerInfoResponse) String() string {
 func (*GetServerInfoResponse) ProtoMessage() {}
 
 func (x *GetServerInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[6]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -611,7 +693,7 @@ func (x *GetServerInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetServerInfoResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{6}
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetServerInfoResponse) GetServerInfo() *ServerInfo {
@@ -636,7 +718,7 @@ type ReadinessCheck struct {
 
 func (x *ReadinessCheck) Reset() {
 	*x = ReadinessCheck{}
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[7]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -648,7 +730,7 @@ func (x *ReadinessCheck) String() string {
 func (*ReadinessCheck) ProtoMessage() {}
 
 func (x *ReadinessCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[7]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -661,7 +743,7 @@ func (x *ReadinessCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadinessCheck.ProtoReflect.Descriptor instead.
 func (*ReadinessCheck) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{7}
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ReadinessCheck) GetName() string {
@@ -694,7 +776,7 @@ type GetReadinessRequest struct {
 
 func (x *GetReadinessRequest) Reset() {
 	*x = GetReadinessRequest{}
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[8]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -706,7 +788,7 @@ func (x *GetReadinessRequest) String() string {
 func (*GetReadinessRequest) ProtoMessage() {}
 
 func (x *GetReadinessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[8]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -719,7 +801,7 @@ func (x *GetReadinessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReadinessRequest.ProtoReflect.Descriptor instead.
 func (*GetReadinessRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{8}
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{9}
 }
 
 // GetReadinessResponse returns caller-visible readiness.
@@ -735,7 +817,7 @@ type GetReadinessResponse struct {
 
 func (x *GetReadinessResponse) Reset() {
 	*x = GetReadinessResponse{}
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[9]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -747,7 +829,7 @@ func (x *GetReadinessResponse) String() string {
 func (*GetReadinessResponse) ProtoMessage() {}
 
 func (x *GetReadinessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[9]
+	mi := &file_colossus_api_v1alpha1_system_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -760,7 +842,7 @@ func (x *GetReadinessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReadinessResponse.ProtoReflect.Descriptor instead.
 func (*GetReadinessResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{9}
+	return file_colossus_api_v1alpha1_system_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetReadinessResponse) GetStatus() ReadinessStatus {
@@ -804,7 +886,13 @@ const file_colossus_api_v1alpha1_system_proto_rawDesc = "" +
 	"\x10provider_profile\x18\x04 \x01(\tR\x0fproviderProfile\x12.\n" +
 	"\x10reasoning_effort\x18\x05 \x01(\tH\x00R\x0freasoningEffort\x88\x01\x01\x12#\n" +
 	"\rdefault_roles\x18\x06 \x03(\tR\fdefaultRolesB\x13\n" +
-	"\x11_reasoning_effort\"\xa5\x04\n" +
+	"\x11_reasoning_effort\"\xd1\x01\n" +
+	"\x14ToolInterfaceProfile\x12\x12\n" +
+	"\x04role\x18\x01 \x01(\tR\x04role\x12+\n" +
+	"\x11default_interface\x18\x02 \x01(\tR\x10defaultInterface\x12-\n" +
+	"\x12allowed_interfaces\x18\x03 \x03(\tR\x11allowedInterfaces\x122\n" +
+	"\x12unavailable_reason\x18\x04 \x01(\tH\x00R\x11unavailableReason\x88\x01\x01B\x15\n" +
+	"\x13_unavailable_reason\"\x8a\x05\n" +
 	"\n" +
 	"ServerInfo\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
@@ -817,7 +905,9 @@ const file_colossus_api_v1alpha1_system_proto_rawDesc = "" +
 	"\fdeprecations\x18\a \x03(\v2%.colossus.api.v1alpha1.ApiDeprecationR\fdeprecations\x12;\n" +
 	"\vserver_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"serverTime\x12T\n" +
-	"\x0emodel_profiles\x18\t \x03(\v2-.colossus.api.v1alpha1.ConfiguredModelProfileR\rmodelProfiles\"\x16\n" +
+	"\x0emodel_profiles\x18\t \x03(\v2-.colossus.api.v1alpha1.ConfiguredModelProfileR\rmodelProfiles\x12c\n" +
+	"\x17tool_interface_profiles\x18\n" +
+	" \x03(\v2+.colossus.api.v1alpha1.ToolInterfaceProfileR\x15toolInterfaceProfiles\"\x16\n" +
 	"\x14GetServerInfoRequest\"[\n" +
 	"\x15GetServerInfoResponse\x12B\n" +
 	"\vserver_info\x18\x01 \x01(\v2!.colossus.api.v1alpha1.ServerInfoR\n" +
@@ -858,7 +948,7 @@ func file_colossus_api_v1alpha1_system_proto_rawDescGZIP() []byte {
 }
 
 var file_colossus_api_v1alpha1_system_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_colossus_api_v1alpha1_system_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_colossus_api_v1alpha1_system_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_colossus_api_v1alpha1_system_proto_goTypes = []any{
 	(DeploymentMode)(0),            // 0: colossus.api.v1alpha1.DeploymentMode
 	(ReadinessStatus)(0),           // 1: colossus.api.v1alpha1.ReadinessStatus
@@ -866,35 +956,37 @@ var file_colossus_api_v1alpha1_system_proto_goTypes = []any{
 	(*ApiLimit)(nil),               // 3: colossus.api.v1alpha1.ApiLimit
 	(*ApiDeprecation)(nil),         // 4: colossus.api.v1alpha1.ApiDeprecation
 	(*ConfiguredModelProfile)(nil), // 5: colossus.api.v1alpha1.ConfiguredModelProfile
-	(*ServerInfo)(nil),             // 6: colossus.api.v1alpha1.ServerInfo
-	(*GetServerInfoRequest)(nil),   // 7: colossus.api.v1alpha1.GetServerInfoRequest
-	(*GetServerInfoResponse)(nil),  // 8: colossus.api.v1alpha1.GetServerInfoResponse
-	(*ReadinessCheck)(nil),         // 9: colossus.api.v1alpha1.ReadinessCheck
-	(*GetReadinessRequest)(nil),    // 10: colossus.api.v1alpha1.GetReadinessRequest
-	(*GetReadinessResponse)(nil),   // 11: colossus.api.v1alpha1.GetReadinessResponse
-	(*timestamppb.Timestamp)(nil),  // 12: google.protobuf.Timestamp
+	(*ToolInterfaceProfile)(nil),   // 6: colossus.api.v1alpha1.ToolInterfaceProfile
+	(*ServerInfo)(nil),             // 7: colossus.api.v1alpha1.ServerInfo
+	(*GetServerInfoRequest)(nil),   // 8: colossus.api.v1alpha1.GetServerInfoRequest
+	(*GetServerInfoResponse)(nil),  // 9: colossus.api.v1alpha1.GetServerInfoResponse
+	(*ReadinessCheck)(nil),         // 10: colossus.api.v1alpha1.ReadinessCheck
+	(*GetReadinessRequest)(nil),    // 11: colossus.api.v1alpha1.GetReadinessRequest
+	(*GetReadinessResponse)(nil),   // 12: colossus.api.v1alpha1.GetReadinessResponse
+	(*timestamppb.Timestamp)(nil),  // 13: google.protobuf.Timestamp
 }
 var file_colossus_api_v1alpha1_system_proto_depIdxs = []int32{
-	12, // 0: colossus.api.v1alpha1.ApiDeprecation.removal_not_before:type_name -> google.protobuf.Timestamp
+	13, // 0: colossus.api.v1alpha1.ApiDeprecation.removal_not_before:type_name -> google.protobuf.Timestamp
 	0,  // 1: colossus.api.v1alpha1.ServerInfo.deployment_mode:type_name -> colossus.api.v1alpha1.DeploymentMode
 	2,  // 2: colossus.api.v1alpha1.ServerInfo.capabilities:type_name -> colossus.api.v1alpha1.Capability
 	3,  // 3: colossus.api.v1alpha1.ServerInfo.limits:type_name -> colossus.api.v1alpha1.ApiLimit
 	4,  // 4: colossus.api.v1alpha1.ServerInfo.deprecations:type_name -> colossus.api.v1alpha1.ApiDeprecation
-	12, // 5: colossus.api.v1alpha1.ServerInfo.server_time:type_name -> google.protobuf.Timestamp
+	13, // 5: colossus.api.v1alpha1.ServerInfo.server_time:type_name -> google.protobuf.Timestamp
 	5,  // 6: colossus.api.v1alpha1.ServerInfo.model_profiles:type_name -> colossus.api.v1alpha1.ConfiguredModelProfile
-	6,  // 7: colossus.api.v1alpha1.GetServerInfoResponse.server_info:type_name -> colossus.api.v1alpha1.ServerInfo
-	1,  // 8: colossus.api.v1alpha1.ReadinessCheck.status:type_name -> colossus.api.v1alpha1.ReadinessStatus
-	1,  // 9: colossus.api.v1alpha1.GetReadinessResponse.status:type_name -> colossus.api.v1alpha1.ReadinessStatus
-	9,  // 10: colossus.api.v1alpha1.GetReadinessResponse.checks:type_name -> colossus.api.v1alpha1.ReadinessCheck
-	7,  // 11: colossus.api.v1alpha1.SystemService.GetServerInfo:input_type -> colossus.api.v1alpha1.GetServerInfoRequest
-	10, // 12: colossus.api.v1alpha1.SystemService.GetReadiness:input_type -> colossus.api.v1alpha1.GetReadinessRequest
-	8,  // 13: colossus.api.v1alpha1.SystemService.GetServerInfo:output_type -> colossus.api.v1alpha1.GetServerInfoResponse
-	11, // 14: colossus.api.v1alpha1.SystemService.GetReadiness:output_type -> colossus.api.v1alpha1.GetReadinessResponse
-	13, // [13:15] is the sub-list for method output_type
-	11, // [11:13] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	6,  // 7: colossus.api.v1alpha1.ServerInfo.tool_interface_profiles:type_name -> colossus.api.v1alpha1.ToolInterfaceProfile
+	7,  // 8: colossus.api.v1alpha1.GetServerInfoResponse.server_info:type_name -> colossus.api.v1alpha1.ServerInfo
+	1,  // 9: colossus.api.v1alpha1.ReadinessCheck.status:type_name -> colossus.api.v1alpha1.ReadinessStatus
+	1,  // 10: colossus.api.v1alpha1.GetReadinessResponse.status:type_name -> colossus.api.v1alpha1.ReadinessStatus
+	10, // 11: colossus.api.v1alpha1.GetReadinessResponse.checks:type_name -> colossus.api.v1alpha1.ReadinessCheck
+	8,  // 12: colossus.api.v1alpha1.SystemService.GetServerInfo:input_type -> colossus.api.v1alpha1.GetServerInfoRequest
+	11, // 13: colossus.api.v1alpha1.SystemService.GetReadiness:input_type -> colossus.api.v1alpha1.GetReadinessRequest
+	9,  // 14: colossus.api.v1alpha1.SystemService.GetServerInfo:output_type -> colossus.api.v1alpha1.GetServerInfoResponse
+	12, // 15: colossus.api.v1alpha1.SystemService.GetReadiness:output_type -> colossus.api.v1alpha1.GetReadinessResponse
+	14, // [14:16] is the sub-list for method output_type
+	12, // [12:14] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_colossus_api_v1alpha1_system_proto_init() }
@@ -903,13 +995,14 @@ func file_colossus_api_v1alpha1_system_proto_init() {
 		return
 	}
 	file_colossus_api_v1alpha1_system_proto_msgTypes[3].OneofWrappers = []any{}
+	file_colossus_api_v1alpha1_system_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_colossus_api_v1alpha1_system_proto_rawDesc), len(file_colossus_api_v1alpha1_system_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

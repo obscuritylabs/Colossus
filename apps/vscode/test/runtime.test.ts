@@ -20,6 +20,7 @@ import { Status } from "@obscuritylabs/colossus-sdk/gen/google/rpc/status";
 import {
   AgentRunServiceService,
   CreateRunRequest,
+  type CreateRunResponse,
   Interaction,
   InteractionStatus,
   Run,
@@ -59,6 +60,7 @@ async function until(condition: () => boolean) {
 async function fixture(
   researchCapability?: boolean,
   modelCapability?: boolean,
+  profiledEndpoint?: "available" | "removed",
 ) {
   const home = await realpath(
     await mkdtemp(join(tmpdir(), "colossus-vscode-runtime-")),
@@ -225,30 +227,65 @@ async function fixture(
                 ],
               }
             : {}),
+          ...(profiledEndpoint
+            ? {
+                capabilities: [
+                  { name: "tools.code_mode.v1", enabled: true, detail: "" },
+                ],
+                toolInterfaceProfiles: [
+                  {
+                    role: "primary",
+                    defaultInterface: "direct",
+                    allowedInterfaces: ["direct", "code_only"],
+                  },
+                ],
+              }
+            : {}),
         }),
       });
     },
   } satisfies Partial<SystemServiceServer>);
+  function create(
+    request: CreateRunRequest,
+    callback: grpc.sendUnaryData<CreateRunResponse>,
+  ) {
+    creates++;
+    createRequests.push(request);
+    run.mode = request.mode;
+    run.toolInterface = request.toolInterface;
+    assert.equal(request.role, "primary");
+    assert.ok(request.idempotencyKey);
+    assert.ok(request.input.length > 0);
+    emit({ $case: "state", value: { status: RunStatus.RUN_STATUS_RUNNING } });
+    emit({ $case: "outputDelta", value: { text: "Working " } });
+    emit({ $case: "interaction", value: pending });
+    if (uncertainCreate)
+      callback({
+        code: grpc.status.UNAVAILABLE,
+        details: "Unknown fixture outcome",
+        name: "Error",
+        message: "Unknown",
+      });
+    else callback(null, { run });
+  }
   server.addService(AgentRunServiceService, {
     createRun(call, callback) {
       auth(call);
-      creates++;
-      createRequests.push(call.request);
-      run.mode = call.request.mode;
-      assert.equal(call.request.role, "primary");
-      assert.ok(call.request.idempotencyKey);
-      assert.ok(call.request.input.length > 0);
-      emit({ $case: "state", value: { status: RunStatus.RUN_STATUS_RUNNING } });
-      emit({ $case: "outputDelta", value: { text: "Working " } });
-      emit({ $case: "interaction", value: pending });
-      if (uncertainCreate)
+      assert.equal(call.request.toolInterface, undefined);
+      create(call.request, callback);
+    },
+    createRunWithToolInterface(call, callback) {
+      auth(call);
+      if (profiledEndpoint !== "available") {
         callback({
-          code: grpc.status.UNAVAILABLE,
-          details: "Unknown fixture outcome",
-          name: "Error",
-          message: "Unknown",
+          code: grpc.status.UNIMPLEMENTED,
+          message: "Method unavailable",
         });
-      else callback(null, { run });
+        return;
+      }
+      const request = call.request.request;
+      assert.ok(request?.toolInterface);
+      create(request, callback);
     },
     getRun(call, callback) {
       auth(call);
@@ -743,11 +780,37 @@ test("a real authenticated worker rejection identifies the handshake without lea
   }
 });
 
-test("pinned authenticated client streams, restores approvals across disconnect, and recovers released run history", async () => {
-  const f = await fixture();
+test("pinned code-only run restores the child and its pending approval across disconnect", async () => {
+  const f = await fixture(undefined, undefined, "available");
   try {
     const first = await f.controller();
-    await first.send("Inspect code", "plan");
+    await first.send(
+      "Inspect the workspace",
+      "execute",
+      undefined,
+      {},
+      "code_only",
+    );
+    assert.equal(f.createRequests[0]?.toolInterface, "code_only");
+    for (const activity of [
+      {
+        callId: "cell-a",
+        toolName: "code.exec",
+        state: ToolActivityState.TOOL_ACTIVITY_STATE_STARTED,
+      },
+      {
+        callId: "command-a",
+        parentCallId: "cell-a",
+        childOrdinal: 1,
+        toolName: "shell.run",
+        state: ToolActivityState.TOOL_ACTIVITY_STATE_WAITING_APPROVAL,
+      },
+    ]) {
+      f.emit({
+        $case: "toolActivity",
+        value: ToolActivity.fromPartial(activity),
+      });
+    }
     await until(
       () =>
         first.view.interactions.length === 1 &&
@@ -762,6 +825,14 @@ test("pinned authenticated client streams, restores approvals across disconnect,
         resumed.view.messages.some((m) => m.text === "Working "),
     );
     assert.equal(f.creates, 1);
+    await until(() =>
+      resumed.view.tools.some(
+        (t) =>
+          t.parentCallId === "cell-a" &&
+          t.childOrdinal === 1 &&
+          t.name === "shell.run",
+      ),
+    );
     await resumed.respond("interaction-1");
     await until(
       () =>
@@ -774,6 +845,25 @@ test("pinned authenticated client streams, restores approvals across disconnect,
       resumed.view.messages.filter((m) => m.text === "Working done.").length,
       1,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test("a worker downgrade after handshake never starts an explicit profile via legacy CreateRun", async () => {
+  const f = await fixture(undefined, undefined, "removed");
+  try {
+    const controller = await f.controller();
+    await controller.send(
+      "Inspect the workspace",
+      "execute",
+      undefined,
+      {},
+      "code_only",
+    );
+    assert.equal(f.creates, 0);
+    assert.equal(controller.view.busy, false);
+    assert.match(controller.view.error, /no longer supports tool interface/);
   } finally {
     await f.close();
   }

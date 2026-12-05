@@ -64,6 +64,8 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
         certificate = (testdata / "connector-cert.pem").read_bytes()
         private_key = (testdata / "connector-key.pem").read_bytes()
         authenticated_calls = 0
+        advertises_code_mode = False
+        legacy_creates = 0
 
         class SystemService(system_pb2_grpc.SystemServiceServicer):
             async def GetServerInfo(self, _request: object, context: object) -> object:
@@ -79,6 +81,11 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                         instance_id=EXPECTED_INSTANCE_ID,
                         api_packages=["colossus.api.v1alpha1"],
                         deployment_mode=1,
+                        capabilities=(
+                            [system_pb2.Capability(name="tools.code_mode.v1", enabled=True)]
+                            if advertises_code_mode
+                            else []
+                        ),
                     )
                 )
 
@@ -101,6 +108,11 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(large_approval.ByteSize(), 4 * 1024 * 1024)
 
         class AgentService(agent_run_pb2_grpc.AgentRunServiceServicer):
+            async def CreateRun(self, _request: object, _context: object) -> object:
+                nonlocal legacy_creates
+                legacy_creates += 1
+                return agent_run_pb2.CreateRunResponse()
+
             async def GetRun(self, _request: object, context: object) -> object:
                 metadata = dict(context.invocation_metadata())  # type: ignore[attr-defined]
                 self_outer.assertEqual(metadata.get("authorization"), "Bearer connector-test-token")
@@ -135,8 +147,34 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                 StaticBearerCredential("connector-test-token"),
             )
             self.assertEqual(authenticated_calls, 1)
+            with self.assertRaisesRegex(ValueError, "does not support code mode"):
+                await client.agent_runs.create_run(
+                    agent_run_pb2.CreateRunRequest(tool_interface="code_only")
+                )
             self.assertEqual(await client.agent_runs.get_run("run-1"), large_approval)
             await client.close()
+
+            advertises_code_mode = True
+            capable = await ColossusClient.connect(
+                descriptor,
+                certificate,
+                EXPECTED_INSTANCE_ID,
+                pin,
+                1,
+                StaticBearerCredential("connector-test-token"),
+            )
+            try:
+                for selected in ("direct", "hybrid", "code_only"):
+                    with self.assertRaises(grpc.aio.AioRpcError) as unavailable:
+                        await capable.agent_runs.create_run(
+                            agent_run_pb2.CreateRunRequest(tool_interface=selected)
+                        )
+                    self.assertEqual(unavailable.exception.code(), grpc.StatusCode.UNIMPLEMENTED)
+                self.assertEqual(legacy_creates, 0)
+                await capable.agent_runs.create_run(agent_run_pb2.CreateRunRequest())
+                self.assertEqual(legacy_creates, 1)
+            finally:
+                await capable.close()
 
             wrong_leaf = (testdata / "leaf.pem").read_bytes()
             wrong_pin = certificate_sha256(wrong_leaf)
@@ -159,7 +197,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                     1,
                     StaticBearerCredential("wrong-leaf-token"),
                 )
-            self.assertEqual(authenticated_calls, 1)
+            self.assertEqual(authenticated_calls, 2)
         finally:
             await server.stop(None)
 

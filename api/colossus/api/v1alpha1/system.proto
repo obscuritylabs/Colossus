@@ -89,6 +89,18 @@ message ConfiguredModelProfile {
   repeated string default_roles = 6;
 }
 
+// ToolInterfaceProfile describes operator and placement support for one role.
+message ToolInterfaceProfile {
+  // role is a caller-authorized logical role.
+  string role = 1;
+  // default_interface is the effective default for this role.
+  string default_interface = 2;
+  // allowed_interfaces lists usable overrides in stable display order.
+  repeated string allowed_interfaces = 3;
+  // unavailable_reason explains omitted choices without revealing private policy.
+  optional string unavailable_reason = 4;
+}
+
 // ServerInfo contains credential-free compatibility information.
 message ServerInfo {
   // instance_id is the stable non-secret identity of this Colossus instance.
@@ -118,6 +130,9 @@ message ServerInfo {
   // model_profiles lists up to 256 configured choices for callers with runs:execute.
   // Older servers can omit it; clients must not infer model-selection support.
   repeated ConfiguredModelProfile model_profiles = 9;
+
+  // tool_interface_profiles contains caller-visible role defaults and allowed overrides.
+  repeated ToolInterfaceProfile tool_interface_profiles = 10;
 }
 
 // GetServerInfoRequest requests compatibility metadata.

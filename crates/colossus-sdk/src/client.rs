@@ -101,6 +101,11 @@ impl Colossus {
     pub fn connector_capabilities(&self) -> ServerCapabilities {
         self.backend.connector_capabilities()
     }
+    /// Tool interface choices from the authenticated connector grant.
+    pub fn connector_tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.backend.connector_tool_interface_profiles()
+    }
+
     /// Return configured choices authenticated using the dedicated cloud grant.
     pub fn connector_model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {
         self.backend.connector_model_profiles()
@@ -110,6 +115,11 @@ impl Colossus {
     pub fn capabilities(&self) -> ServerCapabilities {
         self.backend.capabilities()
     }
+    /// Tool interface choices from the authenticated primary grant.
+    pub fn tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.backend.tool_interface_profiles()
+    }
+
     /// Return credential-free model choices captured from authenticated server info.
     pub fn model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {
         self.backend.model_profiles()

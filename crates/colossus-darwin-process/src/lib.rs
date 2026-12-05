@@ -86,6 +86,11 @@ pub use snapshot::{DarwinProcessSnapshot, EmptyProcessDomainEvidence};
 pub use stream_observer::DarwinStreamDisconnectObserver;
 
 #[cfg(target_os = "macos")]
+mod code_worker;
+#[cfg(target_os = "macos")]
+pub use code_worker::{restrict_code_worker, verify_code_worker_image};
+
+#[cfg(target_os = "macos")]
 pub use macos::{
     DESKTOP_TUI_AUTH_INPUT_FD, DESKTOP_TUI_AUTH_OUTPUT_FD, DarwinChild, DarwinDirectChildCleanup,
     DesktopTuiAuthenticationChannels, SpawnedPipes, SpawnedTty, spawn_suspended_pipes,

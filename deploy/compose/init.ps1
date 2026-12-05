@@ -6,7 +6,8 @@ param(
     [ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string] $Name = 'colossus',
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$')][string] $HostName = 'localhost',
     [ValidateRange(1,65535)][int] $Port = 9443,
-    [ValidateRange(1,65535)][int] $ConnectorPort = 9444
+    [ValidateRange(1,65535)][int] $ConnectorPort = 9444,
+    [switch] $EnableCodeMode
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -102,12 +103,21 @@ Write-Private 'admin-login.txt' "Username: admin`nPassword: $adminPassword`n"
 $config=Get-Content (Join-Path $PSScriptRoot 'config/control-plane.example.json') -Raw | ConvertFrom-Json -AsHashtable
 $config.public_origin="https://$($HostName):$Port"; $config.grpc_endpoint="https://$($HostName):$ConnectorPort"
 $config.chat.projects.local=New-ColossusControlledProject
+if ($EnableCodeMode) {
+    $config.chat.code_evaluator=@{socket='/run/colossus-code-evaluator/evaluator.sock'; key_file='/run/colossus-code-evaluator/key'}
+} else {
+    $actions=$config.chat.projects.local.runtime.access.actions
+    $actions.allow=@($actions.allow | Where-Object { $_ -cne 'code.output.release' })
+}
 $config.chat.projects.local.runtime.storage.path='/var/lib/colossus/chat/template.redb'
 $config.chat.projects.local.runtime.storage.keys.anchor_path='/var/lib/colossus/chat/template.anchor'
 Write-Private 'material/controller/config.json' ($config | ConvertTo-Json -Depth 40)
 Write-Private 'material/anchor/config.json' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'config/anchor.example.json')))
 $environment=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '.env.example')).Replace('v0.11.11-preview.5',$ReleaseTag).Replace('COMPOSE_PROJECT_NAME=colossus',"COMPOSE_PROJECT_NAME=$Name").Replace('=9443',"=$Port").Replace('=9444',"=$ConnectorPort")
 $environment=$environment.Replace('COLOSSUS_PUBLIC_ORIGIN=https://localhost:9443',"COLOSSUS_PUBLIC_ORIGIN=https://$($HostName):$Port")
+if ($EnableCodeMode) {
+    $environment += "`nCOMPOSE_PATH_SEPARATOR=|`nCOMPOSE_FILE=compose.yaml|compose.code-mode.yaml`n"
+}
 $file=[IO.File]::Open((Join-Path $PSScriptRoot '.env'),[IO.FileMode]::CreateNew)
 try { $bytes=[Text.UTF8Encoding]::new($false).GetBytes($environment); $file.Write($bytes) } finally { $file.Dispose() }
 Write-Output "Initialized. Run docker compose up -d --wait, then open https://$($HostName):$Port."

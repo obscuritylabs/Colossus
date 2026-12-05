@@ -91,6 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         BTreeMap::from([(provider_id.clone(), authentication)]);
     project_config.codex_auth_path = codex_auth_path;
     let configuration = ChatConfig {
+        code_evaluator: None,
         shared: None,
         home: root.path().join("host"),
         wrapping_key_variable: "COLOSSUS_CHAT_WRAPPING_KEY".into(),

@@ -82,6 +82,7 @@ pub(super) async fn run(client: &Colossus, session_id: Option<String>) -> anyhow
         .create_run(CreateRunRequest {
             model_profile: None,
             reasoning_effort: None,
+            tool_interface: None,
             input: vec![InputContentPart::Text(
                 "Execute the next isolated process acceptance case.".into(),
             )],

@@ -9,7 +9,7 @@ use colossus_sdk::{
     RunBranchContextMode, RunCancellation, RunFailure, RunMode, RunResult, RunStatus, RunTerminal,
     RunUpdate, RunUpdateKind, SdkError, SessionActivity, SessionActivityContent,
     SessionActivityKind, SessionActivityLane, SessionActivityStatus, SessionMessage, TokenUsage,
-    ToolActivity, ToolActivityState, WatchRunRequest,
+    ToolActivity, ToolActivityState, ToolInterface, WatchRunRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -132,6 +132,15 @@ impl CommandErrorDto {
 
     pub(crate) fn busy(message: &str) -> Self {
         Self::local("busy", message, true, false)
+    }
+
+    pub(crate) fn tool_interface_unavailable() -> Self {
+        Self::local(
+            "tool_interface_unavailable",
+            "The selected Colossus runtime does not support tool interface overrides.",
+            false,
+            false,
+        )
     }
 
     pub(crate) fn invalid(field: &str, description: &str) -> Self {
@@ -718,6 +727,8 @@ pub(crate) struct RunDto {
     pub(crate) thread_title_revision: Option<u64>,
     pub(crate) role: String,
     pub(crate) mode: RunModeDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) tool_interface: Option<ToolInterface>,
     pub(crate) status: RunStatusDto,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
@@ -743,6 +754,7 @@ impl From<Run> for RunDto {
             thread_title_revision: (value.title_revision != 0).then_some(value.title_revision),
             role: value.role,
             mode: value.mode.into(),
+            tool_interface: Some(value.tool_interface),
             status: value.status.into(),
             created_at: value.created_at,
             updated_at: value.updated_at,
@@ -939,6 +951,10 @@ impl From<ToolActivityState> for ToolActivityStateDto {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ToolActivityDto {
     pub(crate) call_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) parent_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) child_ordinal: Option<u32>,
     pub(crate) tool_name: String,
     pub(crate) state: ToolActivityStateDto,
     pub(crate) summary: String,
@@ -950,6 +966,8 @@ impl From<ToolActivity> for ToolActivityDto {
     fn from(value: ToolActivity) -> Self {
         Self {
             call_id: value.call_id,
+            parent_call_id: value.parent_call_id,
+            child_ordinal: value.child_ordinal,
             tool_name: value.tool_name,
             state: value.state.into(),
             summary: value.summary,
@@ -1554,6 +1572,8 @@ pub(crate) struct CreateRunInput {
     model_profile: Option<String>,
     #[serde(default)]
     reasoning_effort: Option<colossus_sdk::ReasoningEffort>,
+    #[serde(default)]
+    tool_interface: Option<ToolInterface>,
     prompt: String,
     // Parsing is presentation only. This never skips SDK/runtime selection validation.
     #[serde(default)]
@@ -1692,6 +1712,7 @@ impl CreateRunInput {
         Ok(CreateRunRequest {
             model_profile: self.model_profile,
             reasoning_effort: self.reasoning_effort,
+            tool_interface: self.tool_interface,
             input,
             plugin_skill_ids: self.plugin_skill_ids,
             session_id: self.session_id,
@@ -2234,6 +2255,47 @@ mod tests {
         assert_eq!(request.session_id.as_deref(), Some("session-existing"));
         value["reasoningEffort"] = json!("unknown");
         assert!(serde_json::from_value::<CreateRunInput>(value).is_err());
+    }
+
+    #[test]
+    fn create_input_preserves_optional_tool_interface_and_rejects_unknown_values() {
+        let mut value = json!({
+            "prompt": "Continue this conversation", "role": "primary", "mode": "plan",
+            "maxTurns": 0, "idempotencyKey": "tool-interface-test",
+        });
+        for (name, expected) in [
+            (None, None),
+            (Some("direct"), Some(ToolInterface::Direct)),
+            (Some("hybrid"), Some(ToolInterface::Hybrid)),
+            (Some("code_only"), Some(ToolInterface::CodeOnly)),
+        ] {
+            if let Some(name) = name {
+                value["toolInterface"] = json!(name);
+            }
+            let input: CreateRunInput = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(input.into_sdk().unwrap().tool_interface, expected);
+        }
+        value["toolInterface"] = json!("unknown");
+        assert!(serde_json::from_value::<CreateRunInput>(value).is_err());
+    }
+
+    #[test]
+    fn tool_activity_projects_the_native_child_identity() {
+        let activity = ToolActivity {
+            call_id: "child-2".into(),
+            parent_call_id: Some("evaluation".into()),
+            child_ordinal: Some(2),
+            tool_name: "filesystem.read".into(),
+            state: ToolActivityState::Completed,
+            summary: "Read completed".into(),
+            input: None,
+            preview: None,
+        };
+        let dto = serde_json::to_value(ToolActivityDto::from(activity)).unwrap();
+        assert_eq!(dto["callId"], "child-2");
+        assert_eq!(dto["parentCallId"], "evaluation");
+        assert_eq!(dto["childOrdinal"], 2);
+        assert_eq!(dto["state"], "completed");
     }
 
     #[test]

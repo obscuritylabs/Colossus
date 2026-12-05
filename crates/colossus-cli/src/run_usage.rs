@@ -369,6 +369,7 @@ mod tests {
 
     fn observed_event(run_id: &str, session_id: &str) -> RunEventEnvelope {
         RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: run_id.into(),
             session_id: session_id.into(),

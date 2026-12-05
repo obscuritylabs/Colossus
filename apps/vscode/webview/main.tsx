@@ -1,4 +1,10 @@
 import { ConversationComposerFrame } from "@colossus/ui/conversation";
+import {
+  GoalControls,
+  DEFAULT_GOAL_ITERATIONS,
+} from "@colossus/ui/components/GoalControls";
+import { ToolInterfaceSelect } from "@colossus/ui/components/ToolInterfaceSelect";
+import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import {
@@ -12,6 +18,9 @@ import {
   isResearchDepth,
   isResearchSources,
   supportsResearch,
+  isToolInterface,
+  supportsCapability,
+  validIterations,
   type ResearchDepth,
   type ResearchOptions,
   type ResearchSource,
@@ -27,9 +36,21 @@ import { ComposerModelPicker } from "./model-picker.js";
 declare function acquireVsCodeApi(): {
   postMessage(message: ViewAction): void;
   getState():
-    | ({ draft?: string; mode?: WorkMode } & Partial<ResearchOptions>)
+    | ({
+        draft?: string;
+        mode?: WorkMode;
+        toolInterface?: ToolInterface | "";
+        goalMaxIterations?: number;
+      } & Partial<ResearchOptions>)
     | undefined;
-  setState(state: { draft: string; mode: WorkMode } & ResearchOptions): void;
+  setState(
+    state: {
+      draft: string;
+      mode: WorkMode;
+      toolInterface: ToolInterface | "";
+      goalMaxIterations: number;
+    } & ResearchOptions,
+  ): void;
 };
 const api = acquireVsCodeApi();
 const app = element<HTMLDivElement>("app");
@@ -47,6 +68,14 @@ brandMarks(app);
 const composerRoot = createRoot(element("composer-fields"));
 const persisted = api.getState();
 let draft = persisted?.draft ?? "";
+let toolInterface: ToolInterface | "" = isToolInterface(
+  persisted?.toolInterface,
+)
+  ? persisted.toolInterface
+  : "";
+let goalMaxIterations = validIterations(persisted?.goalMaxIterations)
+  ? persisted.goalMaxIterations
+  : DEFAULT_GOAL_ITERATIONS;
 const mode: { value: WorkMode } = {
   value: isWorkMode(persisted?.mode) ? persisted.mode : "plan",
 };
@@ -67,16 +96,37 @@ let preferences = DEFAULT_PREFERENCES;
 let initializedPreferences = false;
 let view: WorkView | undefined;
 let submittedText: string | undefined;
+let submittedInterface: ToolInterface | "" = "";
 let submittedAfter = new Set<string>();
 let contextOpen = false;
 function saveDraft() {
-  api.setState({ draft, mode: mode.value, researchDepth, researchSources });
+  api.setState({
+    draft,
+    mode: mode.value,
+    researchDepth,
+    researchSources,
+    toolInterface,
+    goalMaxIterations,
+  });
+}
+function selectedInterfaceProfile() {
+  return mode.value === "research"
+    ? view?.researchToolInterfaceProfile
+    : view?.toolInterfaceProfile;
 }
 function canSend() {
   return (
     !!view?.connected &&
     !view.busy &&
     !!draft.trim() &&
+    (!toolInterface ||
+      (supportsCapability(view.capabilities, "tools.code_mode.v1") &&
+        selectedInterfaceProfile()?.allowedInterfaces.includes(
+          toolInterface,
+        ) === true)) &&
+    (mode.value !== "goal" ||
+      (supportsCapability(view.capabilities, "goal.create") &&
+        validIterations(goalMaxIterations))) &&
     (mode.value !== "research" ||
       (supportsResearch(view.capabilities) && researchSources.length > 0))
   );
@@ -117,6 +167,13 @@ function renderComposer() {
                   { value: "plan", label: "Plan" },
                   { value: "execute", label: "Execute" },
                   {
+                    value: "goal",
+                    label: "Goal",
+                    disabled:
+                      !view ||
+                      !supportsCapability(view.capabilities, "goal.create"),
+                  },
+                  {
                     value: "research",
                     label: "Research",
                     disabled: !view || !supportsResearch(view.capabilities),
@@ -132,6 +189,40 @@ function renderComposer() {
                   renderComposer();
                 }}
               />
+              {view && (
+                <ToolInterfaceSelect
+                  value={toolInterface}
+                  allowedInterfaces={
+                    supportsCapability(view.capabilities, "tools.code_mode.v1")
+                      ? (selectedInterfaceProfile()?.allowedInterfaces ?? [])
+                      : []
+                  }
+                  defaultInterface={
+                    selectedInterfaceProfile()?.defaultInterface
+                  }
+                  unavailableReason={
+                    selectedInterfaceProfile()?.unavailableReason ||
+                    (!selectedInterfaceProfile()
+                      ? "The worker has not advertised tool interface choices for this agent."
+                      : undefined)
+                  }
+                  disabled={
+                    !view.connected ||
+                    view.busy ||
+                    (!toolInterface &&
+                      (!selectedInterfaceProfile()?.allowedInterfaces.length ||
+                        !supportsCapability(
+                          view.capabilities,
+                          "tools.code_mode.v1",
+                        )))
+                  }
+                  onChange={(value) => {
+                    toolInterface = value;
+                    saveDraft();
+                    renderComposer();
+                  }}
+                />
+              )}
               {view && mode.value !== "research" ? (
                 <ComposerModelPicker
                   view={view}
@@ -179,6 +270,17 @@ function renderComposer() {
           </div>
         }
       >
+        {mode.value === "goal" && (
+          <GoalControls
+            value={goalMaxIterations}
+            disabled={!view?.connected || view.busy}
+            onChange={(value) => {
+              goalMaxIterations = value;
+              saveDraft();
+              renderComposer();
+            }}
+          />
+        )}
         <ComposerInput
           id="prompt"
           aria-label="Task for Colossus"
@@ -288,26 +390,41 @@ button("history", "openWorkspace");
 function send() {
   if (!canSend() || !view) return;
   submittedText = draft;
+  submittedInterface = toolInterface;
   submittedAfter = new Set(
     view.messages.filter((m) => m.role === "user").map((m) => m.id),
   );
+  const profile = toolInterface ? { toolInterface } : {};
   post(
     mode.value === "research"
       ? {
           type: "send",
           text: submittedText,
           mode: "research",
+          ...profile,
           researchDepth,
           researchSources: [...researchSources],
         }
-      : {
-          type: "send",
-          text: submittedText,
-          mode: mode.value,
-          ...(Object.keys(view.modelSelection).length
-            ? { modelSelection: { ...view.modelSelection } }
-            : {}),
-        },
+      : mode.value === "goal"
+        ? {
+            type: "send",
+            text: submittedText,
+            mode: "goal",
+            goalMaxIterations,
+            ...profile,
+            ...(Object.keys(view.modelSelection).length
+              ? { modelSelection: { ...view.modelSelection } }
+              : {}),
+          }
+        : {
+            type: "send",
+            text: submittedText,
+            mode: mode.value,
+            ...profile,
+            ...(Object.keys(view.modelSelection).length
+              ? { modelSelection: { ...view.modelSelection } }
+              : {}),
+          },
   );
 }
 const conversation = new Conversation(
@@ -348,6 +465,7 @@ function render(next: WorkView) {
     )
   ) {
     if (draft === submittedText) draft = "";
+    if (toolInterface === submittedInterface) toolInterface = "";
     submittedText = undefined;
     mode.value = next.mode;
     saveDraft();

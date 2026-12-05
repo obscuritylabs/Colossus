@@ -6,6 +6,7 @@ fn receive(workspace: &mut Workspace, session: &str, run: &str, event: RunEvent)
         WorkspaceEvent::Session {
             id: session.into(),
             event: Box::new(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: run.into(),
                 session_id: session.into(),

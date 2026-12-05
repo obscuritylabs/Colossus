@@ -664,9 +664,15 @@ impl GatewayModelProvider {
                 return Ok(None);
             };
             let current_tools = colossus_tools::model_definitions(tools);
+            let code = colossus_tools::agent_code_mode_definition();
             if state.route_binding != route_binding
                 || state.plan.binding != request_binding
-                || saved.tools.iter().any(|tool| !current_tools.contains(tool))
+                || saved.tools.iter().any(|tool| {
+                    !(current_tools.contains(tool)
+                        || (tool.name == code.name
+                            && tool.input_schema == code.input_schema
+                            && tool.description.starts_with(&code.description)))
+                })
             {
                 return Ok(None);
             }

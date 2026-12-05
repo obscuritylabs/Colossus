@@ -6,6 +6,8 @@ mod announcements;
 mod auth;
 mod certificates;
 mod chat;
+/// Private evaluator service and operator-provided placement configuration.
+pub mod code_evaluator;
 mod hosted;
 pub use hosted::shared::import_codex_auth;
 mod chat_credentials;

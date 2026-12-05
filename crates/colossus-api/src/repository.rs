@@ -55,6 +55,8 @@ const MAX_THREAD_STREAM_EVENTS: u64 = 4_096;
 #[serde(deny_unknown_fields)]
 struct CreateFingerprint<'request> {
     #[serde(skip_serializing_if = "Option::is_none")]
+    tool_interface: Option<crate::ToolInterface>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     model_profile: Option<&'request str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<crate::ReasoningEffort>,
@@ -90,6 +92,9 @@ struct RunCreated {
     role: String,
     mode: crate::RunMode,
     skill_ids: Vec<String>,
+    // Preserve the caller's original request and freeze a resolved role default separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resolved_tool_interface: Option<crate::ToolInterface>,
     execution: RunExecutionRequest,
 }
 
@@ -378,6 +383,7 @@ impl EventSourcedRunRepository {
             .collect::<Vec<_>>();
         skill_ids.sort_unstable();
         let canonical = serde_json::to_vec(&CreateFingerprint {
+            tool_interface: request.tool_interface,
             model_profile: request.model_profile.as_deref(),
             reasoning_effort: request.reasoning_effort,
             input: &request.input,
@@ -1185,6 +1191,9 @@ impl RunRepository for EventSourcedRunRepository {
             role: new_run.role().into(),
             mode: request.mode,
             skill_ids: request.skill_ids.clone(),
+            resolved_tool_interface: (new_run.tool_interface()
+                != request.tool_interface.unwrap_or_default())
+            .then_some(new_run.tool_interface()),
             execution: RunExecutionRequest::capture(caller, request),
         })
         .map_err(|_| invariant(caller, "the initial run could not be encoded"))?;
@@ -2049,6 +2058,7 @@ fn canonical_session_title(payload: &serde_json::Value) -> Option<&str> {
 
 fn initial_run(envelope: &EventEnvelope, new_run: &NewRun, request: &CreateRunRequest) -> Run {
     Run {
+        tool_interface: new_run.tool_interface(),
         id: new_run.id().into(),
         session_id: new_run.session_id().into(),
         title: request.display_title(),
@@ -2075,6 +2085,10 @@ fn initial_run_from_created(envelope: &EventEnvelope, created: &RunCreated) -> R
     Run {
         id: created.id.clone(),
         session_id: created.session_id.clone(),
+        tool_interface: created
+            .resolved_tool_interface
+            .or(created.execution.request.tool_interface)
+            .unwrap_or_default(),
         title: created.execution.request.display_title(),
         title_revision: 0,
         status: RunStatus::Queued,

@@ -191,7 +191,11 @@ impl CloudRepository {
         match (&command.command, &reply) {
             (Command::Create { .. }, CloudReply::Run { run }) => {
                 crate::validate_identifier(&run.run.run_id)?;
-                if run.run.role != task.request.role
+                if task
+                    .request
+                    .tool_interface
+                    .is_some_and(|interface| interface != run.run.tool_interface)
+                    || run.run.role != task.request.role
                     || run.run.mode != task.request.mode
                     || run
                         .pending_interactions
@@ -403,6 +407,10 @@ impl CloudRepository {
             let mut task = self.task(&node.project_id, task_id).await?;
             if task.node_id != node.node_id
                 || task.run_id.as_deref() != Some(&snapshot.run.run_id)
+                || task
+                    .request
+                    .tool_interface
+                    .is_some_and(|interface| interface != snapshot.run.tool_interface)
                 || task
                     .snapshot
                     .as_ref()

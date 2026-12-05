@@ -278,6 +278,29 @@ pub(crate) struct DesktopStatusDto {
     pub(crate) additional_ca_bundle: CaBundleStatusDto,
     pub(crate) client_identity: ClientIdentityStatusDto,
     pub(crate) capabilities: DesktopCapabilitiesDto,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tool_interface_profiles: Vec<ToolInterfaceProfileDto>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ToolInterfaceProfileDto {
+    role: String,
+    default_interface: colossus_sdk::ToolInterface,
+    allowed_interfaces: Vec<colossus_sdk::ToolInterface>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_reason: Option<String>,
+}
+
+impl From<colossus_sdk::ToolInterfaceProfile> for ToolInterfaceProfileDto {
+    fn from(profile: colossus_sdk::ToolInterfaceProfile) -> Self {
+        Self {
+            role: profile.role,
+            default_interface: profile.default_interface,
+            allowed_interfaces: profile.allowed_interfaces,
+            unavailable_reason: profile.unavailable_reason,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -350,6 +373,8 @@ impl ClientIdentityStatusDto {
     }
 }
 
+pub(crate) const CODE_MODE_CAPABILITY: &str = "tools.code_mode.v1";
+
 /// Renderer-safe features advertised for the selected authenticated runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -357,6 +382,7 @@ impl ClientIdentityStatusDto {
 pub(crate) struct DesktopCapabilitiesDto {
     pub(crate) goal: bool,
     pub(crate) research: bool,
+    pub(crate) code_mode: bool,
     pub(crate) delegation: bool,
     pub(crate) plugins: bool,
     pub(crate) plugin_skill_selection: bool,

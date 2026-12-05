@@ -118,6 +118,7 @@ async fn plan_continuation_requires_an_advertised_runtime_capability() {
     let client = Colossus::from_backend(TestBackend::new(BackendKind::Daemon));
     let error = client
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: Vec::new(),
@@ -583,6 +584,7 @@ impl AgentRunClient for CheckedSnapshotClient {
         self.gets.fetch_add(1, Ordering::AcqRel);
         Ok(GetRunResponse {
             run: Run {
+                tool_interface: Default::default(),
                 plugin_skill_ids: Vec::new(),
                 run_id: self.run_id.clone(),
                 session_id: "session-1".into(),
@@ -933,6 +935,7 @@ impl AgentRunClient for TerminalSnapshotWatchClient {
         self.gets.fetch_add(1, Ordering::AcqRel);
         Ok(GetRunResponse {
             run: Run {
+                tool_interface: Default::default(),
                 plugin_skill_ids: Vec::new(),
                 run_id: self.run_id.clone(),
                 session_id: "session-1".into(),

@@ -145,6 +145,7 @@ pub struct GrpcBackend {
     plugins: Arc<plugins::GrpcPluginClient>,
     workflows: Arc<workflows::GrpcWorkflowClient>,
     capabilities: ServerCapabilities,
+    tool_interface_profiles: Vec<crate::ToolInterfaceProfile>,
     model_profiles: Vec<crate::ConfiguredModelProfile>,
     closed: watch::Sender<bool>,
 }
@@ -191,10 +192,11 @@ impl GrpcBackend {
             credential_provider,
             closed: closed.clone(),
             plugin_selection: std::sync::atomic::AtomicBool::new(false),
+            code_mode: std::sync::atomic::AtomicBool::new(false),
             model_selection: std::sync::atomic::AtomicBool::new(false),
             prompt_prediction: std::sync::atomic::AtomicBool::new(false),
         });
-        let (capabilities, model_profiles) = verify_server_identity(
+        let (capabilities, model_profiles, tool_interface_profiles) = verify_server_identity(
             agent_runs.as_ref(),
             options.expected_instance_id,
             options.api_major,
@@ -203,6 +205,10 @@ impl GrpcBackend {
         .await?;
         agent_runs.plugin_selection.store(
             capabilities.contains("plugins.skill_selection"),
+            std::sync::atomic::Ordering::Release,
+        );
+        agent_runs.code_mode.store(
+            capabilities.contains("tools.code_mode.v1"),
             std::sync::atomic::Ordering::Release,
         );
         agent_runs.model_selection.store(
@@ -225,6 +231,7 @@ impl GrpcBackend {
             }),
             artifacts,
             capabilities,
+            tool_interface_profiles,
             model_profiles,
             closed,
         })
@@ -278,6 +285,10 @@ impl Backend for GrpcBackend {
     fn capabilities(&self) -> ServerCapabilities {
         self.capabilities.clone()
     }
+    fn tool_interface_profiles(&self) -> Vec<crate::ToolInterfaceProfile> {
+        self.tool_interface_profiles.clone()
+    }
+
     fn model_profiles(&self) -> Vec<crate::ConfiguredModelProfile> {
         self.model_profiles.clone()
     }
@@ -312,6 +323,7 @@ struct GrpcAgentRunClient {
     credential_provider: Arc<dyn CredentialProvider>,
     closed: watch::Sender<bool>,
     plugin_selection: std::sync::atomic::AtomicBool,
+    code_mode: std::sync::atomic::AtomicBool,
     model_selection: std::sync::atomic::AtomicBool,
     prompt_prediction: std::sync::atomic::AtomicBool,
 }
@@ -461,7 +473,11 @@ async fn verify_server_identity(
     expected_instance_id: crate::InstanceId,
     api_major: crate::ApiMajor,
     backend_kind: BackendKind,
-) -> SdkResult<(ServerCapabilities, Vec<crate::ConfiguredModelProfile>)> {
+) -> SdkResult<(
+    ServerCapabilities,
+    Vec<crate::ConfiguredModelProfile>,
+    Vec<crate::ToolInterfaceProfile>,
+)> {
     let request = client
         .request(proto::GetServerInfoRequest {})
         .await
@@ -529,7 +545,9 @@ async fn verify_server_identity(
         .collect::<Vec<_>>();
     let capabilities = ServerCapabilities::from_enabled(enabled);
     let model_profiles = crate::model_catalog::decode(info.model_profiles, &capabilities)?;
-    Ok((capabilities, model_profiles))
+    let profiles =
+        crate::model_catalog::decode_tool_interfaces(info.tool_interface_profiles, &capabilities)?;
+    Ok((capabilities, model_profiles, profiles))
 }
 
 fn connect_api_error(error: ApiError) -> SdkError {
@@ -934,6 +952,16 @@ impl AgentRunClient for GrpcAgentRunClient {
     }
 
     async fn create_run(&self, request: CreateRunRequest) -> ApiResult<CreateRunResponse> {
+        if request
+            .tool_interface
+            .is_some_and(|interface| interface != crate::ToolInterface::Direct)
+            && !self.code_mode.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(ApiError::failed_precondition(
+                ApiErrorReason::InvalidRunTransition,
+                "the connected target does not support code mode",
+            ));
+        }
         if (request.model_profile.is_some() || request.reasoning_effort.is_some())
             && !self
                 .model_selection
@@ -954,16 +982,39 @@ impl AgentRunClient for GrpcAgentRunClient {
                 "the connected target does not support Agent Plugin skill selection",
             ));
         }
-        let request = proto_create_request(request)?;
-        let request = self.request(request).await?;
-        let response = self
-            .client()
-            .create_run(request)
-            .await
-            .map_err(api_error_from_status)?
-            .into_inner();
+        let create = proto_create_request(request)?;
+        let run = if create.tool_interface.is_some() {
+            let request = self
+                .request(proto::CreateRunWithToolInterfaceRequest {
+                    request: Some(create),
+                })
+                .await?;
+            self.client()
+                .create_run_with_tool_interface(request)
+                .await
+                .map_err(|status| {
+                    if status.code() == Code::Unimplemented {
+                        ApiError::failed_precondition(
+                            ApiErrorReason::InvalidRunTransition,
+                            "the connected target cannot honor an explicit tool interface",
+                        )
+                    } else {
+                        api_error_from_status(status)
+                    }
+                })?
+                .into_inner()
+                .run
+        } else {
+            let request = self.request(create).await?;
+            self.client()
+                .create_run(request)
+                .await
+                .map_err(api_error_from_status)?
+                .into_inner()
+                .run
+        };
         Ok(CreateRunResponse {
-            run: run_from_proto(required(response.run)?)?,
+            run: run_from_proto(required(run)?)?,
         })
     }
 
@@ -1622,6 +1673,9 @@ fn proto_create_request(value: CreateRunRequest) -> ApiResult<proto::CreateRunRe
         })
         .transpose()?;
     Ok(proto::CreateRunRequest {
+        tool_interface: value
+            .tool_interface
+            .map(|interface| interface.as_str().into()),
         model_profile: value.model_profile,
         reasoning_effort: value.reasoning_effort.map(|effort| effort.as_str().into()),
         plugin_skill_ids: value.plugin_skill_ids,
@@ -1685,6 +1739,13 @@ fn run_from_proto(value: proto::Run) -> ApiResult<Run> {
         _ => return Err(protocol_error()),
     }
     Ok(Run {
+        tool_interface: value
+            .tool_interface
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| protocol_error())?
+            .unwrap_or_default(),
         run_id: value.run_id,
         plugin_skill_ids: value.plugin_skill_ids,
         session_id: value.session_id,
@@ -1981,6 +2042,13 @@ fn update_from_proto(value: proto::RunUpdate) -> ApiResult<RunUpdate> {
         }
         run_update::Update::ToolActivity(activity) => {
             validate_identifier(&activity.call_id)?;
+            match (&activity.parent_call_id, activity.child_ordinal) {
+                (None, None) => {}
+                (Some(parent), Some(1..)) if parent != &activity.call_id => {
+                    validate_identifier(parent)?
+                }
+                _ => return Err(protocol_error()),
+            }
             validate_identifier(&activity.tool_name)?;
             validate_text(&activity.summary, MAX_SUMMARY_BYTES)?;
             if let Some(input) = &activity.input {
@@ -1990,6 +2058,8 @@ fn update_from_proto(value: proto::RunUpdate) -> ApiResult<RunUpdate> {
                 validate_text(preview, MAX_SUMMARY_BYTES)?;
             }
             RunUpdateKind::ToolActivity(ToolActivity {
+                parent_call_id: activity.parent_call_id,
+                child_ordinal: activity.child_ordinal,
                 call_id: activity.call_id,
                 tool_name: activity.tool_name,
                 state: tool_state_from_proto(activity.state)?,
@@ -3032,6 +3102,7 @@ mod tests {
 
     fn core_run(run_id: String) -> CoreRun {
         CoreRun {
+            tool_interface: Default::default(),
             id: run_id,
             session_id: "session-1".into(),
             title: "Test run".into(),
@@ -3137,6 +3208,7 @@ mod tests {
     #[test]
     fn proto_run_rejects_terminal_payload_mismatch() {
         let run = proto::Run {
+            tool_interface: Default::default(),
             plugin_skill_ids: Vec::new(),
             run_id: "run-1".into(),
             session_id: "session-1".into(),
@@ -3175,6 +3247,7 @@ mod tests {
     #[test]
     fn proto_run_preserves_title_revisions_and_legacy_title_fallback() {
         let mut run = proto::Run {
+            tool_interface: Default::default(),
             plugin_skill_ids: Vec::new(),
             run_id: "run-1".into(),
             session_id: "session-1".into(),
@@ -3647,6 +3720,7 @@ mod tests {
         assert_eq!(catalog[0].default_roles, ["assistant"]);
         assert!(goal_backend.connector_model_profiles().is_empty());
         let goal_request = CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             input: vec![InputContentPart::Text("Verify the outcome.".into())],

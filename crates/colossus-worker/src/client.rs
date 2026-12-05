@@ -1,4 +1,5 @@
 use super::*;
+use crate::operation_names::operation_accepts_tool_interface;
 
 /// Client-side handler for authenticated worker approval and input prompts.
 #[async_trait]
@@ -15,11 +16,39 @@ pub trait WorkerPromptHandler: Send + Sync {
 /// Authenticated one-request-per-connection worker client.
 #[derive(Clone)]
 pub struct WorkerClient {
+    tool_interface: Option<colossus_contracts::ToolInterface>,
     endpoint: String,
     authentication_key: WorkerAuthenticationKey,
 }
 
 impl WorkerClient {
+    /// Explicit launch preference used when the session has no override.
+    pub fn default_tool_interface(&self) -> Option<colossus_contracts::ToolInterface> {
+        self.tool_interface
+    }
+
+    fn selected_tool_interface(
+        &self,
+        operation: &WorkerOperation,
+    ) -> Option<colossus_contracts::ToolInterface> {
+        if !operation_accepts_tool_interface(operation) {
+            return None;
+        }
+        match operation {
+            WorkerOperation::RunInteractive {
+                model_options: Some(options),
+                ..
+            } => options.tool_interface.or(self.tool_interface),
+            _ => self.tool_interface,
+        }
+    }
+
+    /// Bind a model-facing interface to agent invocations sent through this client.
+    pub fn with_tool_interface(mut self, value: Option<colossus_contracts::ToolInterface>) -> Self {
+        self.tool_interface = value;
+        self
+    }
+
     /// Resolve a client only when a platform endpoint may currently exist.
     pub fn discover(config: &RuntimeConfig) -> Result<Option<Self>, WorkerError> {
         let endpoint = config.worker_ipc_endpoint()?;
@@ -37,6 +66,7 @@ impl WorkerClient {
         Ok(Some(Self {
             endpoint,
             authentication_key,
+            tool_interface: None,
         }))
     }
 
@@ -59,6 +89,7 @@ impl WorkerClient {
         Ok(Self {
             endpoint,
             authentication_key,
+            tool_interface: None,
         })
     }
 
@@ -75,6 +106,7 @@ impl WorkerClient {
         Ok(Self {
             endpoint,
             authentication_key,
+            tool_interface: None,
         })
     }
 
@@ -92,9 +124,11 @@ impl WorkerClient {
     pub async fn call(&self, operation: WorkerOperation) -> Result<Value, WorkerError> {
         let mut stream = self.connect().await?;
         let connection_nonce = self.handshake(&mut stream).await?;
+        let tool_interface = self.selected_tool_interface(&operation);
         let request = signed_request(
             self.authentication_key.expose(),
             operation,
+            tool_interface,
             &connection_nonce,
         )?;
         write_message(&mut stream, &request, MAX_REQUEST_BYTES).await?;
@@ -137,9 +171,11 @@ impl WorkerClient {
         }
         let mut stream = self.connect().await?;
         let connection_nonce = self.handshake(&mut stream).await?;
+        let tool_interface = self.selected_tool_interface(&operation);
         let request = signed_request(
             self.authentication_key.expose(),
             operation,
+            tool_interface,
             &connection_nonce,
         )?;
         write_message(&mut stream, &request, MAX_REQUEST_BYTES).await?;
@@ -202,9 +238,11 @@ impl WorkerClient {
         if control.is_cancelled() {
             return Err(WorkerError::Cancelled);
         }
+        let tool_interface = self.selected_tool_interface(&operation);
         let request = signed_request(
             self.authentication_key.expose(),
             operation,
+            tool_interface,
             &connection_nonce,
         )?;
         write_message(&mut stream, &request, MAX_REQUEST_BYTES).await?;

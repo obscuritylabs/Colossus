@@ -8,7 +8,18 @@ import {
 } from "react";
 import { Button, ComposerModeSwitch, DropdownSelect } from "@colossus/ui";
 import { Badge } from "@colossus/ui/components/ui/badge";
-import { ConversationComposer, NextPromptSuggestion, useNextPrompt, type NextPromptSource, type NextPromptPrediction } from "@colossus/ui/conversation";
+import { ToolInterfaceSelect } from "@colossus/ui/components/ToolInterfaceSelect";
+import {
+  CODE_MODE_CAPABILITY,
+  type ToolInterface,
+} from "@colossus/ui/lib/tool-interface";
+import {
+  ConversationComposer,
+  NextPromptSuggestion,
+  useNextPrompt,
+  type NextPromptSource,
+  type NextPromptPrediction,
+} from "@colossus/ui/conversation";
 import { type FleetNode } from "./api";
 import { HostedAttachments, type HostedAttachment } from "./HostedAttachments";
 import { workspaceName } from "./workspace-navigation";
@@ -47,6 +58,7 @@ import {
 } from "./plan-continuation";
 
 export interface RunRequest {
+  tool_interface?: ToolInterface;
   model_profile?: string;
   reasoning_effort?: ReasoningEffort;
   plugin_skill_ids: string[];
@@ -120,11 +132,15 @@ export function RunComposer({
   hostedProject?: string | undefined;
   conversationBranch?: boolean;
   nextPromptSource?: NextPromptSource | null | undefined;
-  loadPromptPrediction?: ((signal: AbortSignal) => Promise<NextPromptPrediction | null>) | undefined;
+  loadPromptPrediction?:
+    ((signal: AbortSignal) => Promise<NextPromptPrediction | null>) | undefined;
 }) {
   const modeGroup = useId();
   const [attachments, setAttachments] = useState<HostedAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [toolInterface, setToolInterface] = useState<ToolInterface | "">(
+    initialRequest?.tool_interface ?? "",
+  );
   const [draft, setDraft] = useState(""),
     [mode, setMode] = useState(initialRequest?.mode ?? "execute"),
     [role, setRole] = useState(initialRequest?.role ?? "primary"),
@@ -172,14 +188,49 @@ export function RunComposer({
   );
   const [selectionRevision, setSelectionRevision] = useState(0);
   const target = nodes.find((item) => item.node.node_id === nodeId);
+  const codeAvailable = Boolean(
+    target?.presence?.ready &&
+    !target.node.revoked &&
+    target.presence.capabilities.includes(CODE_MODE_CAPABILITY),
+  );
   const shortcut = useContext(SendShortcutContext);
   const predictionMode = useContext(NextPromptModeContext);
-  const nextPrompt = useNextPrompt({ source: nextPromptSource, mode: predictionMode, draft, busy: busy || running || disabled || uploading || Boolean(planContinuation) || attachments.length > 0, load: target?.presence?.ready && target.presence.capabilities.includes("composer.prediction.v1") ? loadPromptPrediction : undefined });
+  const nextPrompt = useNextPrompt({
+    source: nextPromptSource,
+    mode: predictionMode,
+    draft,
+    busy:
+      busy ||
+      running ||
+      disabled ||
+      uploading ||
+      Boolean(planContinuation) ||
+      attachments.length > 0,
+    load:
+      target?.presence?.ready &&
+      target.presence.capabilities.includes("composer.prediction.v1")
+        ? loadPromptPrediction
+        : undefined,
+  });
   const acceptNextPrompt = () => {
-    if (!draft && nextPrompt.text && !busy && !running && !disabled) { updateDraft(nextPrompt.text); input.current?.focus(); }
+    if (!draft && nextPrompt.text && !busy && !running && !disabled) {
+      updateDraft(nextPrompt.text);
+      input.current?.focus();
+    }
   };
   const posture = target?.node.policy;
   const capabilities = useRunModeCapabilities(target, disabled);
+  const profileRole =
+    mode === "research" ? "research_worker" : (planContinuation?.role ?? role);
+  const interfaceProfile = capabilities.interfaces.find(
+    (entry) => entry.role === profileRole,
+  );
+  const allowedInterfaces = codeAvailable
+    ? (interfaceProfile?.allowedInterfaces ?? [])
+    : [];
+  const interfaceBlocked = Boolean(
+    toolInterface && !allowedInterfaces.includes(toolInterface),
+  );
   const [modelChoice, setModelChoice] = useState<{
     scope: string;
     profile: string;
@@ -248,6 +299,7 @@ export function RunComposer({
     nodeId,
     mode,
     selectionRevision,
+    toolInterface,
     planRole: planContinuation?.role,
     planAction: planContinuation ? planAction(planContinuation) : null,
     goalMaxIterations: mode === "goal" ? goalMaxIterations : null,
@@ -277,6 +329,7 @@ export function RunComposer({
       busy ||
       uploading ||
       planBlocked ||
+      interfaceBlocked ||
       (!retained && (researchBlocked || goalBlocked || modelBlocked))
     )
       return;
@@ -291,6 +344,7 @@ export function RunComposer({
         signature,
         intent,
         request: {
+          ...(toolInterface ? { tool_interface: toolInterface } : {}),
           ...(mode !== "research" && profile ? { model_profile: profile } : {}),
           ...(mode !== "research" && effort
             ? { reasoning_effort: effort }
@@ -323,6 +377,9 @@ export function RunComposer({
     );
     if (await onSubmit(submitted.request)) {
       if (draftRevision.current === submittedRevision) updateDraft("");
+      setToolInterface((current) =>
+        current === submitted.request.tool_interface ? "" : current,
+      );
       setAttachments((current) =>
         current.filter((file) => !submittedAttachments.has(file.artifact_id)),
       );
@@ -360,16 +417,31 @@ export function RunComposer({
         planBlocked ||
         (!retained && (researchBlocked || goalBlocked || modelBlocked))
       }
+      submitDisabled={interfaceBlocked}
       busy={busy || uploading}
       running={running}
       onStop={onStop}
       stopping={stopping}
       stopDisabled={stopDisabled}
       shortcut={shortcut}
-      textareaProps={{ onKeyDown: event => {
-        if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && nextPrompt.text) { event.preventDefault(); acceptNextPrompt(); }
-        else if (event.key === "Escape" && nextPrompt.text) { event.preventDefault(); nextPrompt.dismiss(); }
-      } }}
+      textareaProps={{
+        onKeyDown: (event) => {
+          if (
+            event.key === "Tab" &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            nextPrompt.text
+          ) {
+            event.preventDefault();
+            acceptNextPrompt();
+          } else if (event.key === "Escape" && nextPrompt.text) {
+            event.preventDefault();
+            nextPrompt.dismiss();
+          }
+        },
+      }}
       context={
         <>
           {planContinuation ? (
@@ -599,6 +671,21 @@ export function RunComposer({
               </div>
             </details>
           ) : null}
+          <ToolInterfaceSelect
+            value={toolInterface}
+            onChange={setToolInterface}
+            allowedInterfaces={allowedInterfaces}
+            defaultInterface={interfaceProfile?.defaultInterface}
+            unavailableReason={
+              interfaceProfile?.unavailableReason ||
+              (!allowedInterfaces.length
+                ? "The runtime has not advertised any tool interface overrides for this agent."
+                : undefined)
+            }
+            disabled={
+              disabled || busy || (!toolInterface && !allowedInterfaces.length)
+            }
+          />
           {!planContinuation ? (
             <DropdownSelect
               aria-label="Agent role"
@@ -631,19 +718,28 @@ export function RunComposer({
         ) : undefined
       }
       notice={
-        retained
-          ? "The previous submission was not confirmed. Sending again reconciles its original settings."
-          : planBlocked
-            ? "Plan continuation requires the original personal runtime with Plan support. Reconnect or cancel this action."
-            : modelBlocked
-              ? "The selected model is unavailable on this runtime. Choose a configured model or use the role default."
-              : goalBlocked
-                ? "Goal requires an available runtime and an iteration limit from 1 to 50."
-                : researchBlocked
-                  ? "Research requires an available runtime and at least one authorized evidence source."
-                  : target && !target.presence?.ready && !target.node.revoked
-                    ? "This agent is offline. Accepted messages remain queued until it reconnects."
-                    : nextPrompt.text || nextPrompt.auxiliaryTokens != null ? <NextPromptSuggestion text={nextPrompt.text} onAccept={acceptNextPrompt} onDismiss={nextPrompt.dismiss} auxiliaryTokens={nextPrompt.auxiliaryTokens} /> : undefined
+        interfaceBlocked ? (
+          "This runtime cannot honor the selected tool interface. Choose Agent default or reconnect."
+        ) : retained ? (
+          "The previous submission was not confirmed. Sending again reconciles its original settings."
+        ) : planBlocked ? (
+          "Plan continuation requires the original personal runtime with Plan support. Reconnect or cancel this action."
+        ) : modelBlocked ? (
+          "The selected model is unavailable on this runtime. Choose a configured model or use the role default."
+        ) : goalBlocked ? (
+          "Goal requires an available runtime and an iteration limit from 1 to 50."
+        ) : researchBlocked ? (
+          "Research requires an available runtime and at least one authorized evidence source."
+        ) : target && !target.presence?.ready && !target.node.revoked ? (
+          "This agent is offline. Accepted messages remain queued until it reconnects."
+        ) : nextPrompt.text || nextPrompt.auxiliaryTokens != null ? (
+          <NextPromptSuggestion
+            text={nextPrompt.text}
+            onAccept={acceptNextPrompt}
+            onDismiss={nextPrompt.dismiss}
+            auxiliaryTokens={nextPrompt.auxiliaryTokens}
+          />
+        ) : undefined
       }
     />
   );

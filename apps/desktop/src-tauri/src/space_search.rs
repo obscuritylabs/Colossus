@@ -389,6 +389,7 @@ mod tests {
         let mut runs = (0..100)
             .map(|index| RunDto {
                 run_id: format!("run-{index}"),
+                tool_interface: Some(colossus_sdk::ToolInterface::Direct),
                 session_id: format!("thread-{index}"),
                 title: "Shared thread title".into(),
                 thread_title_revision: Some(0),

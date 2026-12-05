@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	v1alpha1 "github.com/obscuritylabs/colossus/sdk/go/gen/colossus/api/v1alpha1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 )
 
 const apiPackage = "colossus.api.v1alpha1"
@@ -65,11 +68,42 @@ func Dial(
 		return nil, err
 	}
 
+	var codeModeSupported atomic.Bool
 	connection, err := grpc.NewClient(
 		target,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
 		grpc.WithPerRPCCredentials(credential),
 		grpc.WithNoProxy(),
+		grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+			if method == v1alpha1.AgentRunService_CreateRun_FullMethodName {
+				request, ok := req.(*v1alpha1.CreateRunRequest)
+				if !ok || request == nil {
+					return status.Error(codes.InvalidArgument, "invalid create run request")
+				}
+				if request.ToolInterface != nil && request.GetToolInterface() != "direct" {
+					if value := request.GetToolInterface(); value != "hybrid" && value != "code_only" {
+						return status.Error(codes.InvalidArgument, "unknown tool interface")
+					}
+					if !codeModeSupported.Load() {
+						return status.Error(codes.FailedPrecondition, "the connected target does not support code mode")
+					}
+				}
+				if request.ToolInterface != nil {
+					response, ok := reply.(*v1alpha1.CreateRunResponse)
+					if !ok {
+						return status.Error(codes.InvalidArgument, "invalid create run response")
+					}
+					var explicit v1alpha1.CreateRunWithToolInterfaceResponse
+					err := invoke(ctx, v1alpha1.AgentRunService_CreateRunWithToolInterface_FullMethodName,
+						&v1alpha1.CreateRunWithToolInterfaceRequest{Request: request}, &explicit, conn, opts...)
+					if err == nil {
+						response.Run = explicit.Run
+					}
+					return err
+				}
+			}
+			return invoke(ctx, method, req, reply, conn, opts...)
+		}),
 		grpc.WithDisableRetry(),
 		grpc.WithDisableServiceConfig(),
 		grpc.WithUserAgent("colossus-go-sdk/0.15.1"),
@@ -98,6 +132,12 @@ func Dial(
 	if err != nil {
 		_ = connection.Close()
 		return nil, err
+	}
+	for _, capability := range response.GetServerInfo().GetCapabilities() {
+		if capability.GetName() == "tools.code_mode.v1" && capability.GetEnabled() {
+			codeModeSupported.Store(true)
+			break
+		}
 	}
 	return connection, nil
 }

@@ -40,6 +40,7 @@ pub(super) async fn emit_large_read(
     ] {
         events
             .send(HostEvent::Run(RunEventEnvelope {
+                code_cell: None,
                 schema_version: 1,
                 run_id: "run-stream-pty".into(),
                 session_id: session.into(),

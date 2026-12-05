@@ -1,0 +1,214 @@
+use hmac::{Hmac, Mac as _};
+use serde::Deserialize;
+use sha2::Sha256;
+use std::{
+    fs::File,
+    io::{self, Read as _},
+    path::Path,
+    time::Duration,
+};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use zeroize::Zeroizing;
+
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+pub(super) const ACK: u8 = 1;
+const VERSION: u8 = 1;
+const DOMAIN: &[u8] = b"colossus-hosted-code-evaluator-v1";
+const NONCE_LENGTH: usize = 32;
+const INIT_LENGTH: usize = 2 + NONCE_LENGTH + 32;
+const READY_LIMIT: usize = 128;
+pub(super) type Key = Zeroizing<[u8; 32]>;
+pub(super) type Binding = [u8; 32];
+
+#[derive(Clone, Copy)]
+pub(super) enum Purpose {
+    Probe = 1,
+    Evaluate = 2,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerReady {
+    #[serde(rename = "type")]
+    message_type: String,
+    version: u8,
+}
+
+pub(super) fn read_key(path: &Path) -> io::Result<Key> {
+    let mut file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() != 32 {
+        return Err(invalid());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(invalid());
+        }
+    }
+    let mut key = Zeroizing::new([0; 32]);
+    file.read_exact(key.as_mut())?;
+    Ok(key)
+}
+
+pub(super) async fn initiate<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    key: &Key,
+    purpose: Purpose,
+    binding: Binding,
+) -> io::Result<()> {
+    let mut hello = [0; INIT_LENGTH];
+    hello[0] = VERSION;
+    hello[1] = purpose as u8;
+    random(&mut hello[2..2 + NONCE_LENGTH])?;
+    hello[2 + NONCE_LENGTH..].copy_from_slice(&binding);
+    stream.write_all(&hello).await?;
+    let mut nonce = [0; NONCE_LENGTH];
+    let mut tag = [0; 32];
+    stream.read_exact(&mut nonce).await?;
+    stream.read_exact(&mut tag).await?;
+    proof(key, b"server", &hello, &nonce)
+        .verify_slice(&tag)
+        .map_err(|_| invalid())?;
+    let reply = proof(key, b"client", &hello, &nonce)
+        .finalize()
+        .into_bytes();
+    stream.write_all(&reply).await?;
+    if stream.read_u8().await? != ACK {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    key: &Key,
+) -> io::Result<Purpose> {
+    let mut hello = [0; INIT_LENGTH];
+    stream.read_exact(&mut hello).await?;
+    let has_binding = hello[2 + NONCE_LENGTH..].iter().any(|byte| *byte != 0);
+    let purpose = match (hello[0], hello[1], has_binding) {
+        (VERSION, 1, false) => Purpose::Probe,
+        (VERSION, 2, true) => Purpose::Evaluate,
+        _ => return Err(invalid()),
+    };
+    let mut nonce = [0; NONCE_LENGTH];
+    random(&mut nonce)?;
+    let response = proof(key, b"server", &hello, &nonce)
+        .finalize()
+        .into_bytes();
+    stream.write_all(&nonce).await?;
+    stream.write_all(&response).await?;
+    let mut reply = [0; 32];
+    stream.read_exact(&mut reply).await?;
+    proof(key, b"client", &hello, &nonce)
+        .verify_slice(&reply)
+        .map_err(|_| invalid())?;
+    Ok(purpose)
+}
+
+/// Read only the trusted worker's versioned readiness packet. Return the exact
+/// bytes for the evaluator so the main engine protocol still owns its handshake.
+pub(super) async fn read_ready(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
+    let mut header = [0; 4];
+    reader.read_exact(&mut header).await?;
+    let size = u32::from_be_bytes(header) as usize;
+    if !(1..=READY_LIMIT).contains(&size) {
+        return Err(invalid());
+    }
+    let mut bytes = header.to_vec();
+    bytes.resize(4 + size, 0);
+    reader.read_exact(&mut bytes[4..]).await?;
+    let ready: WorkerReady = serde_json::from_slice(&bytes[4..]).map_err(|_| invalid())?;
+    if ready.message_type != "ready" || ready.version != VERSION {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+
+fn proof(key: &Key, role: &[u8], hello: &[u8], nonce: &[u8]) -> Hmac<Sha256> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_ref())
+        .expect("fixed-length hosted evaluator HMAC key");
+    mac.update(DOMAIN);
+    mac.update(role);
+    mac.update(hello);
+    mac.update(nonce);
+    mac
+}
+
+fn random(bytes: &mut [u8]) -> io::Result<()> {
+    getrandom::fill(bytes).map_err(|_| io::Error::other("evaluator entropy unavailable"))
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid hosted evaluator handshake",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn binds_both_parties_and_purpose_before_acknowledgement() {
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let key = Zeroizing::new([3; 32]);
+        let (client, server) = tokio::join!(
+            initiate(&mut client, &key, Purpose::Evaluate, [9; 32]),
+            async {
+                assert!(matches!(
+                    accept(&mut server, &key).await?,
+                    Purpose::Evaluate
+                ));
+                server.write_u8(ACK).await
+            }
+        );
+        client.unwrap();
+        server.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mismatched_peer_cannot_receive_ack_or_guest_data() {
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let (client, server) = tokio::join!(
+            async move {
+                initiate(
+                    &mut client,
+                    &Zeroizing::new([3; 32]),
+                    Purpose::Evaluate,
+                    [9; 32],
+                )
+                .await
+            },
+            async move { accept(&mut server, &Zeroizing::new([4; 32])).await }
+        );
+        assert!(client.is_err());
+        assert!(server.is_err());
+    }
+
+    #[tokio::test]
+    async fn guest_connection_requires_an_execution_binding() {
+        let (mut client, mut server) = tokio::io::duplex(256);
+        let key = Zeroizing::new([7; 32]);
+        let (client, server) = tokio::join!(
+            initiate(&mut client, &key, Purpose::Evaluate, [0; 32]),
+            async move { accept(&mut server, &Zeroizing::new([7; 32])).await }
+        );
+        assert!(client.is_err());
+        assert!(server.is_err());
+    }
+
+    #[tokio::test]
+    async fn requires_the_exact_containment_ready_frame() {
+        let mut reader = &b"\0\0\0\x1c{\"type\":\"ready\",\"version\":1}"[..];
+        assert!(read_ready(&mut reader).await.is_ok());
+        let mut reader = &b"\0\0\0\x1c{\"type\":\"ready\",\"version\":2}"[..];
+        assert!(read_ready(&mut reader).await.is_err());
+        let mut reader = &b"\0\0\0\x81"[..];
+        assert!(read_ready(&mut reader).await.is_err());
+    }
+}

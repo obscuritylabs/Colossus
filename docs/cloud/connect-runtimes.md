@@ -15,6 +15,13 @@ its own tools, credentials, policy, and sandbox.
 Select the project in Cloud, open **Fleet**, and create an invitation with the role
 ceiling you intend to grant. Invitations expire after ten minutes and can be used once.
 
+Before enabling explicit tool interfaces on an existing Fleet installation,
+upgrade every Control Plane replica that shares its database. Older replicas
+cannot read stored runs that use the new profiles. During a connector rollout,
+leave the tool interface at the agent default for older runtimes. The web
+composer offers explicit choices once the connected runtime advertises them
+for the selected role. [Run tool interfaces](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
+
 ## Enroll Desktop
 
 1. Select a Managed Local workspace and open **Control Plane** settings.

@@ -2,6 +2,11 @@ use super::*;
 
 /// Reusable application service implementing the durable model/tool loop.
 pub struct AgentService {
+    code_output_release: Option<Arc<dyn colossus_ports::CodeModeOutputRelease>>,
+    pub(super) code_evaluator: Option<Arc<dyn colossus_ports::CodeModeEvaluator>>,
+    tool_interface: colossus_contracts::ToolInterface,
+    role_tool_interfaces: std::collections::BTreeMap<String, colossus_contracts::ToolInterface>,
+    allowed_tool_interfaces: Vec<colossus_contracts::ToolInterface>,
     pub(super) journal: Arc<dyn EventJournal>,
     pub(super) provider: Arc<dyn ModelProvider>,
     pub(super) tools: Arc<dyn ToolRegistry>,
@@ -24,6 +29,11 @@ impl AgentService {
         sessions: Arc<dyn SessionRepository>,
     ) -> Self {
         Self {
+            code_output_release: None,
+            code_evaluator: None,
+            tool_interface: colossus_contracts::ToolInterface::Direct,
+            role_tool_interfaces: Default::default(),
+            allowed_tool_interfaces: vec![colossus_contracts::ToolInterface::Direct],
             journal,
             provider,
             tools,
@@ -35,6 +45,66 @@ impl AgentService {
             lifecycle: None,
             inbox: None,
         }
+    }
+
+    /// Attach the owning runtime's policy gate for computed tool results.
+    #[must_use]
+    pub fn with_code_output_release(
+        mut self,
+        release: Arc<dyn colossus_ports::CodeModeOutputRelease>,
+    ) -> Self {
+        self.code_output_release = Some(release);
+        self
+    }
+
+    pub(super) async fn release_code_output(
+        &self,
+        output: &str,
+        context: &ExecutionContext,
+        identity: colossus_ports::CodeModeReleaseIdentity<'_>,
+    ) -> Result<(), ToolError> {
+        self.code_output_release
+            .as_deref()
+            .ok_or_else(|| ToolError::Denied("code output release policy unavailable".into()))?
+            .release(output, context, identity)
+            .await
+    }
+
+    /// Attach trusted evaluator placement and role defaults.
+    #[must_use]
+    pub fn with_code_mode(
+        mut self,
+        evaluator: Option<Arc<dyn colossus_ports::CodeModeEvaluator>>,
+        default: colossus_contracts::ToolInterface,
+        roles: std::collections::BTreeMap<String, colossus_contracts::ToolInterface>,
+        allowed: Vec<colossus_contracts::ToolInterface>,
+    ) -> Self {
+        self.code_evaluator = evaluator;
+        self.tool_interface = default;
+        self.role_tool_interfaces = roles;
+        self.allowed_tool_interfaces = allowed;
+        self
+    }
+
+    /// Reports isolated evaluator availability on the composed placement.
+    pub fn code_mode_available(&self) -> bool {
+        self.code_evaluator.is_some() && self.code_output_release.is_some()
+    }
+
+    /// Owner-approved tool interface choices for this runtime placement.
+    pub fn allowed_tool_interfaces(&self) -> &[colossus_contracts::ToolInterface] {
+        &self.allowed_tool_interfaces
+    }
+
+    /// Resolve an explicit request, role override, or the configured default.
+    pub fn resolve_tool_interface(
+        &self,
+        role: &str,
+        requested: Option<colossus_contracts::ToolInterface>,
+    ) -> colossus_contracts::ToolInterface {
+        requested
+            .or_else(|| self.role_tool_interfaces.get(role).copied())
+            .unwrap_or(self.tool_interface)
     }
 
     /// Attach canonical Plan reads used to continue an interrupted, already-written draft.

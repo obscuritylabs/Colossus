@@ -1,6 +1,34 @@
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
 
+pub(crate) fn gateway_tool_executor(
+    runtime: &crate::Runtime,
+    workspace: &std::path::Path,
+) -> crate::GatewayToolExecutor {
+    use std::sync::{Arc, OnceLock};
+    let binding = Arc::new(OnceLock::new());
+    binding.set(Arc::downgrade(&runtime.workflows)).unwrap();
+    crate::GatewayToolExecutor {
+        gateway: runtime.gateway.clone(),
+        filesystem: runtime.filesystem_executor.clone(),
+        process: None,
+        process_sessions: Some(runtime.process_sessions.clone()),
+        workflows: Some(binding),
+        http: runtime.http_executor.clone(),
+        work: Some(runtime.work_executor.clone()),
+        memory: None,
+        plugins: None,
+        integrations: None,
+        mcp: None,
+        bound_effects: None,
+        search: None,
+        workspace: workspace.into(),
+        repository_id: "workflow-test".into(),
+        executables: Vec::new(),
+        plugin_skill_roots: Default::default(),
+    }
+}
+
 pub(crate) fn private_tempdir() -> tempfile::TempDir {
     #[cfg(windows)]
     {

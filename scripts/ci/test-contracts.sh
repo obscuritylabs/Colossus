@@ -481,9 +481,12 @@ NODE
 
 # Cover the deployed Control Plane on Linux and keep native client boundaries
 # in their own platform jobs.
-"${NODE:-node}" --input-type=module - "$script_dir/../../.github/workflows/premerge.yml" "$script_dir/../test-desktop-linux-native" <<'NODE'
+"${NODE:-node}" --input-type=module - "$script_dir/../../.github/workflows/premerge.yml" "$script_dir/../test-desktop-linux-native" "$script_dir/code-mode-package-scope.mjs" <<'NODE'
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const workflow = readFileSync(process.argv[2], 'utf8').replaceAll('\r\n', '\n');
 function job(id) {
@@ -496,6 +499,71 @@ function job(id) {
 const macos = job('macos-native');
 const windowsRuntime = job('windows-runtime');
 const windowsDesktop = job('windows-desktop');
+const packages = job('code-mode-packages');
+const eligibility = job('eligibility');
+const checkout = eligibility.split('Check out the trusted package classifier')[1].split('      - name:')[0];
+assert.match(checkout, /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u);
+assert.match(checkout, /path: \.ci-trusted/u);
+assert.match(checkout, /persist-credentials: false/u);
+const scope = eligibility.split('Select native code-mode package acceptance')[1].split('        run: |\n')[1];
+const tmp = mkdtempSync(join(tmpdir(), 'colossus-package-scope-'));
+const classifier = 'scripts/ci/code-mode-package-scope.mjs';
+const file = filename => ({filename, status: 'modified'});
+const docs = file('docs/develop/ci-cd.md');
+const gh = `gh() {
+  if [[ "$*" == *"--paginate --slurp"* ]]; then
+    printf '%s' "$PAGES"
+  elif test -f pr-read; then
+    printf '%s\\t%s\\t%s\\n' "$AFTER_HEAD" "$AFTER_BASE" "$COUNT"
+  else
+    : > pr-read
+    printf 'head\\tbase\\t%s\\n' "$COUNT"
+  fi
+}`;
+function classify(pages, count = pages.flat().length, afterHead = 'head', afterBase = 'base') {
+  const output = join(tmp, 'scope-output');
+  writeFileSync(output, '');
+  rmSync(join(tmp, 'pr-read'), {force: true});
+  execFileSync('bash', ['-c', gh + '\n' + scope], {
+    cwd: tmp, encoding: 'utf8',
+    env: {...process.env, PAGES: JSON.stringify(pages), COUNT: String(count),
+          AFTER_HEAD: afterHead, AFTER_BASE: afterBase, EXPECTED_HEAD_SHA: 'head', EXPECTED_BASE_SHA: 'base',
+          GITHUB_REPOSITORY: 'owner/project', PR_NUMBER: '1', RUNNER_TEMP: '.', GITHUB_OUTPUT: 'scope-output'},
+  });
+  return readFileSync(output, 'utf8').trim();
+}
+try {
+  assert.equal(classify([[docs]]), 'code_mode_packages=true', 'base predates the classifier');
+  mkdirSync(join(tmp, '.ci-trusted/scripts/ci'), {recursive: true});
+  copyFileSync(process.argv[4], join(tmp, '.ci-trusted', classifier));
+  assert.equal(classify([[docs], [file('README.md')]]), 'code_mode_packages=false');
+  for (const path of [classifier, 'scripts/stage-ripgrep.mjs', 'release/ripgrep.json', 'scripts/ci/installed-code-mode.py']) {
+    assert.equal(classify([[file(path)]]), 'code_mode_packages=true', path);
+  }
+  const renamed = {filename: 'docs/moved.md', previous_filename: 'release/install.sh', status: 'renamed'};
+  assert.equal(classify([[renamed]]), 'code_mode_packages=true');
+  assert.equal(classify([[docs]], 2), 'code_mode_packages=true', 'missing page');
+  assert.equal(classify([[docs], [docs]]), 'code_mode_packages=true', 'duplicate replaces a missing file');
+  assert.equal(classify([[docs]], 3000), 'code_mode_packages=true', 'GitHub file cap');
+  assert.equal(classify([[docs]], 1, 'head', 'new-base'), 'code_mode_packages=true', 'base changed during pagination');
+  assert.throws(() => classify([[docs]], 1, 'new-head'), 'head changed during pagination');
+} finally {
+  rmSync(tmp, {recursive: true, force: true});
+}
+assert.match(packages, /needs: eligibility/u);
+assert.match(packages, /permissions:\n      contents: read/u);
+assert.match(packages, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/u);
+assert.match(packages, /persist-credentials: false/u);
+assert.doesNotMatch(packages, /secrets\.|id-token:|contents: write|upload-artifact|release-signing/u);
+for (const [runner, target] of [
+  ['macos-15-intel', 'x86_64-apple-darwin'], ['macos-15', 'aarch64-apple-darwin'],
+  ['ubuntu-24.04', 'x86_64-unknown-linux-musl'], ['ubuntu-24.04-arm', 'aarch64-unknown-linux-musl'],
+  ['windows-2025', 'x86_64-pc-windows-msvc'], ['windows-11-arm', 'aarch64-pc-windows-msvc'],
+]) assert.ok(packages.includes(`runner: ${runner}, target: ${target}`));
+assert.match(packages, /scripts\/ci\/release-unix\.sh/u);
+assert.match(packages, /scripts\/ci\/release-windows\.ps1/u);
+assert.match(packages, /codesign --verify --strict/u);
+assert.match(job('gate'), /true:success\|false:skipped/u);
 for (const native of [macos, windowsRuntime, windowsDesktop]) {
   assert.doesNotMatch(native, /\bcolossus-cloud-server\b/u);
 }

@@ -450,7 +450,7 @@ impl Runtime {
             self.plugin_catalog
                 .configuration
                 .documentation
-                .instruction(&catalog.records)
+                .instruction(&catalog.records, &self.access.active_tool_names())
         }) {
             captured.sources.insert(
                 0,

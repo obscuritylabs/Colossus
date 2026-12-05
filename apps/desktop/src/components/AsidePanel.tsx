@@ -181,6 +181,9 @@ export function AsidePanel({
             {conversationViews.map((conversationView) => (
               <RunTimeline
                 view={conversationView}
+                showToolInterface={
+                  conversationView.run.runId === view.run.runId
+                }
                 key={conversationView.run.runId}
               />
             ))}
