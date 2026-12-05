@@ -110,20 +110,24 @@ impl RuntimeSessionCatalog {
             if self.position()? >= through {
                 return self.index.recent(archived, limit).map(Some);
             }
-            if self.store.position(SESSION_SUMMARY_PROJECTION)? != through {
+            let summaries_through = self.store.position(SESSION_SUMMARY_PROJECTION)?;
+            if summaries_through < through {
                 return Ok(None);
             }
-            let sessions = self.index.recent_from_projected_summaries(
+            let Some(sessions) = self.index.recent_from_projected_summaries(
                 self.journal.as_ref(),
                 SESSION_SUMMARY_PROJECTION,
+                summaries_through,
                 archived,
                 limit,
                 control,
-            )?;
-            // Paging and canonical lifecycle reads use separate storage operations.
-            // Retry if an append or projection advance could have mixed snapshots.
-            let stable = self.journal.head()?.0 == through
-                && self.store.position(SESSION_SUMMARY_PROJECTION)? == through;
+            )?
+            else {
+                return Ok(None);
+            };
+            // The fallback validates lifecycle records against the same watermark.
+            // Unrelated journal appends do not change the summary view.
+            let stable = self.store.position(SESSION_SUMMARY_PROJECTION)? == summaries_through;
             Ok(stable.then_some(sessions))
         })
     }
@@ -430,6 +434,63 @@ mod tests {
             updated.last_user_preview.as_deref(),
             Some("New after reopening")
         );
+    }
+
+    #[test]
+    fn legacy_discovery_accepts_unrelated_appends_and_retries_newer_archive_membership() {
+        let workspace = private_tempdir();
+        let runtime = Runtime::open_with_options(
+            &RuntimeConfig::offline_template(workspace.path().join("state.redb")),
+            Arc::new(DenyApproval),
+            None,
+            RuntimeOpenOptions::for_workspace(workspace.path()).unwrap(),
+        )
+        .unwrap();
+        let legacy = EventSourcedSessionRepository::new(Arc::clone(&runtime.journal));
+        legacy
+            .create_session("saved", None, terminal_actor())
+            .unwrap();
+        runtime.checkpoint().unwrap();
+        let through = runtime.journal().head().unwrap().0;
+        assert_eq!(runtime.session_catalog.position().unwrap(), 0);
+
+        runtime
+            .journal()
+            .append(NewEvent {
+                event_version: 1,
+                stream_id: "test:catalog-non-session".into(),
+                expected_stream_version: 0,
+                classification: EventClassification::Domain,
+                event_type: "test.non_session.v1".into(),
+                actor: terminal_actor(),
+                context: ExecutionContext::default(),
+                payload: serde_json::json!({}),
+            })
+            .unwrap();
+        let current = || {
+            runtime
+                .session_catalog
+                .current_recent(through, false, 10, None)
+        };
+        let saved = current()
+            .unwrap()
+            .expect("unrelated append leaves summaries current");
+        assert_eq!(saved[0].id, "saved");
+
+        legacy
+            .set_session_archived("saved", true, 0, terminal_actor())
+            .unwrap();
+        assert!(current().unwrap().is_none());
+        runtime.checkpoint().unwrap();
+        assert!(current().unwrap().unwrap().is_empty());
+        assert_eq!(
+            runtime
+                .session_catalog
+                .current_recent(through, true, 10, None)
+                .unwrap(),
+            Some(saved)
+        );
+        assert_eq!(runtime.session_catalog.position().unwrap(), 0);
     }
 
     #[test]

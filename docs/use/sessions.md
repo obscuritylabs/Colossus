@@ -33,6 +33,8 @@ Highlight a row with Up/Down or a mouse click to preview recent messages and wor
 on the right. PageUp/PageDown scrolls the preview. Enter opens the selected
 unarchived conversation. Press `n` to open a new draft, `r` to refresh, or
 Esc to return. On compact terminals, the browser keeps the list visible.
+If a refresh fails, History or Archived keeps the last loaded rows, displays
+the error in that view, and retries automatically.
 
 On wider terminals, workspace sessions stay pinned at the bottom of the right
 sidebar. In the default full-screen view, click a row once to switch conversations.

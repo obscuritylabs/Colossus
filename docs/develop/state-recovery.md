@@ -87,8 +87,11 @@ rows, so a restart resumes at the last committed batch.
 The terminal session catalog also builds from the durable outbox during background
 maintenance. Until it is current, terminal discovery reads the existing session summaries
 in pages and checks canonical lifecycle records for archive membership. It keeps
-one page of summaries and the requested results in memory. A human preview is
-available once the ordered catalog has processed every message for that session.
+one page of summaries and the requested results in memory. A read uses one
+summary watermark and retries if the projection advances or an archive record
+is newer than that watermark. Unrelated journal appends can continue during
+the read. A human preview is available once the ordered catalog has processed
+every message for that session.
 Reads can advance events committed since open. Writes also make bounded progress
 on small pending tails in a populated catalog. Background maintenance handles the
 older backlog. Opening a known conversation can use small reverse stream reads
