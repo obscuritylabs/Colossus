@@ -22,9 +22,13 @@ colossus codex login
 colossus codex status
 ```
 
-On a headless machine, use `colossus codex login --device-code`. If Codex is not on
-`PATH`, put `--codex-bin /absolute/path/to/codex` before `login`, `status`, or `logout`.
-If you set `CODEX_HOME`, use an absolute path.
+On a headless machine, use `colossus codex login --device-code`. Follow OpenAI's
+[device sign-in setup](https://learn.chatgpt.com/docs/auth?surface=cli#login-on-headless-devices)
+to enable it for your account or workspace. If Codex is not on `PATH`, put
+`--codex-bin /absolute/path/to/codex` before `login`, `status`, or `logout`.
+If you set `CODEX_HOME`, use an absolute Unicode path. Login creates the directory if
+it is missing. Your organization's [local authentication policy](https://learn.chatgpt.com/docs/auth?surface=cli#credential-storage)
+must allow file-backed credentials.
 
 A successful status check confirms that the official CLI completed and Colossus can
 safely load its credential. The token never belongs in YAML. Colossus rejects an
@@ -32,6 +36,28 @@ existing unsafe auth file before starting an account operation.
 
 To remove the sign-in, run `colossus codex logout`. It reports completion only after
 the credential is unavailable; an unsafe remaining store fails verification.
+
+### Use a separate sign-in on Windows
+
+Windows login requires a private `CODEX_HOME` directory whose new files also inherit
+private permissions. The `auth.json` file must be a regular file with a single
+filesystem link. Access grants for the directory and file may name your Windows
+account, SYSTEM, and local Administrators. Use a path without junctions or other
+reparse points.
+
+If Colossus rejects your existing credential store, choose a new directory in your
+profile. In PowerShell, set its path and let Colossus create it with private
+permissions at sign-in.
+
+```powershell
+$env:CODEX_HOME = Join-Path $env:LOCALAPPDATA 'ColossusCodexHome'
+colossus codex login --device-code
+colossus codex status
+```
+
+Use the same `CODEX_HOME` when you start Colossus in a new terminal to reuse this
+sign-in. Desktop can use its own private sign-in from Settings or inherit the same
+`CODEX_HOME` when you launch it.
 
 ## Configure the subscription route
 

@@ -559,8 +559,8 @@ fresh; the SDK does not cache application bearers or relax authentication. See
 Codex/ChatGPT authentication is also operator-only. `colossus codex login` delegates the
 OAuth ceremony to the official Codex CLI and forces its supported file credential store;
 Colossus never handles the authorization code. The `open_ai_codex` adapter accepts only
-`codex:default`, fixes the service and refresh endpoints, rejects symlinked or non-private
-Unix auth files, resolves tokens only after a provider permit, and redacts both bearer and
+`codex:default`, fixes the service and refresh endpoints, validates a private regular auth
+file, resolves tokens only after a provider permit, and redacts both bearer and
 ChatGPT account identifiers from quarantined responses. Only `open_ai_codex` may reference
 `codex:default`, so a non-Codex profile cannot pass startup validation and then fail every
 call in the standard credential resolver. Proactive refresh requires the OpenAI auth origin
@@ -575,6 +575,12 @@ Codex streaming requests explicitly accept SSE. The fixed backend can omit the r
 media type, so only the Codex adapter permits an absent `Content-Type` before applying
 the same bounded strict SSE and Responses-event validation; an explicit conflicting
 media type still fails closed.
+
+The official CLI receives the same absolute Unicode Codex home Colossus will verify.
+Login creates a private directory when it is missing. Windows reads check the file's
+DACL, link count, and ancestor namespace authority. Before browser or device-code
+sign-in, Windows also checks private access to the directory and verifies the
+permissions inherited by new files with an empty temporary file.
 
 Desktop exposes the same Codex contract only through native commands. The renderer can
 request status, login, or logout, but it receives only a bounded state and message. The
