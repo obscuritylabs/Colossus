@@ -77,11 +77,21 @@ impl EvaluatorClient {
         &self,
         purpose: protocol::Purpose,
         binding: protocol::Binding,
-    ) -> io::Result<Transport> {
+    ) -> io::Result<(Transport, protocol::Version)> {
         timeout(protocol::CONNECT_TIMEOUT, async {
             let mut connection = connect(&self.config.socket).await?;
-            protocol::initiate(&mut connection, &self.key, purpose, binding).await?;
-            Ok(connection)
+            let version = protocol::Version::V2;
+            match protocol::initiate(&mut connection, &self.key, version, purpose, binding).await {
+                Ok(()) => Ok((connection, version)),
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                    drop(connection);
+                    let version = protocol::Version::V1;
+                    let mut legacy = connect(&self.config.socket).await?;
+                    protocol::initiate(&mut legacy, &self.key, version, purpose, binding).await?;
+                    Ok((legacy, version))
+                }
+                Err(error) => Err(error),
+            }
         })
         .await?
     }
@@ -163,14 +173,14 @@ impl CodeModeEvaluator for BoundEvaluator {
     ) -> Result<String, ToolError> {
         check_cancelled(control)?;
         self.lease.verify().await?;
-        let mut connection = self
+        let (mut connection, version) = self
             .client
             .open(protocol::Purpose::Evaluate, self.binding(execution))
             .await
             .map_err(|_| unavailable())?;
         let ready = timeout(
             protocol::CONNECT_TIMEOUT,
-            protocol::read_ready(&mut connection),
+            protocol::read_ready(&mut connection, version),
         )
         .await
         .map_err(|_| unavailable())?

@@ -230,10 +230,13 @@ impl CodeCells {
             .ok_or_else(|| ToolError::Denied("isolated evaluator unavailable".into()))?;
         let wait = match op {
             CodeCellRequest::Start(source) | CodeCellRequest::Execute(source) => {
-                if self.active.is_some() {
-                    return Err(invalid(
-                        "wait on or cancel the outstanding cell before starting another",
-                    ));
+                if let Some(cell) = &self.active {
+                    // This owner already received the opaque ID in a running
+                    // status. Repeat only that ID, never guest source or state.
+                    let wait = json!({"op":"wait", "cell_id":cell.id});
+                    return Err(invalid(&format!(
+                        "A cell is running. To cancel it, change op to cancel. To wait, send {wait}"
+                    )));
                 }
                 service.verify_code_placement().await?;
                 if control.is_cancelled() {
@@ -274,18 +277,9 @@ impl CodeCells {
             .pump(service, context, eligible, control, run, wait)
             .await;
         let evaluated = match result {
-            Err(ToolError::Failed(_)) => {
+            Err(error @ (ToolError::Failed(_) | ToolError::CodeComputeBudgetExceeded)) => {
                 cell.record("failed", true)?;
-                let mut diagnostic = "code cell execution failed".to_owned();
-                if let Some(hint) = cell.progress.last_catalog_hint {
-                    diagnostic.push_str(". ");
-                    diagnostic.push_str(hint);
-                } else if cell.progress.operations == 0 {
-                    diagnostic.push_str(". The cell stopped before requesting any tools. To find a workspace tool, run JavaScript such as `return await tools.search('read')`.");
-                }
-                if cell.progress.settled_children != 0 {
-                    diagnostic.push_str(&format!(" {} child calls already returned real outcomes. Review them before retrying.", cell.progress.settled_children));
-                }
+                let (category, diagnostic) = cell.progress.failure_diagnostic(&error);
                 service
                     .release_code_output(
                         &diagnostic,
@@ -298,7 +292,7 @@ impl CodeCells {
                 if control.is_cancelled() {
                     return Err(closed());
                 }
-                return Err(ToolError::Failed(diagnostic));
+                return Ok(tool_error_result(outer, category, &diagnostic));
             }
             Err(error) => {
                 cell.record(tool_error_code(&error), true)?;
@@ -364,6 +358,36 @@ impl CodeCells {
         Err(invalid(
             "no outstanding cell in this run has that identifier",
         ))
+    }
+}
+
+impl CellProgress {
+    fn failure_diagnostic(&self, error: &ToolError) -> (&'static str, String) {
+        // Raw worker and adapter errors can contain unreleased tool data.
+        let (category, mut message) = if matches!(error, ToolError::CodeComputeBudgetExceeded) {
+            (
+                "compute_budget_exceeded",
+                "The cell exhausted its compute budget. Reduce the work per cell or use a simpler transformation.".to_owned(),
+            )
+        } else {
+            let mut message = "code cell execution failed".to_owned();
+            if let Some(hint) = self.last_catalog_hint {
+                message.push_str(". ");
+                message.push_str(hint);
+            } else if self.settled_children != 0 {
+                message.push_str(". Each tools.call result has {output: string, exit_code, images}. File text is r.output. Process that string and explicitly return the selected value.");
+            } else if self.operations == 0 {
+                message.push_str(". The cell stopped before requesting any tools. Node.js require, fs, and console.log are unavailable. Choose a listed name or discover it with tools.search. Use `const r = await tools.call(name, args); return r.output;`.");
+            }
+            ("execution_error", message)
+        };
+        if self.settled_children != 0 {
+            message.push_str(&format!(
+                " Review the recorded child outcomes before retrying ({} completed).",
+                self.settled_children
+            ));
+        }
+        (category, message)
     }
 }
 

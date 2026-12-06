@@ -62,6 +62,34 @@ Review the concrete operation when an approval appears. A completed write
 remains effective if the cell later fails. Check its recorded outcome before
 retrying the work.
 
+A cell can define and call its own JavaScript functions. For example, when
+`filesystem.read` is eligible, a cell can read an array of records, filter it
+locally and return only the selected IDs.
+
+```javascript
+function activeIds(records) {
+  return records.filter(record => record.active).map(record => record.id);
+}
+
+const result = await tools.call("filesystem.read", { path: "records.json" });
+return activeIds(JSON.parse(result.output));
+```
+
+Use `return` to send a value to the model. A function lives for the duration of
+its cell. When the workspace writer is available, the agent can save helper
+source in a file. To make a named tool available to future runs, expose it
+through a [configured MCP server](../extend/mcp.md). For a reusable sequence
+of existing tools, [author and register a workflow](../extend/workflows/authoring.md).
+
+In Code-only, a small catalog of built-in tools with simple arguments can fit
+directly in the evaluator description. The agent can use a listed signature in
+its first cell. For other catalogs, it can discover a name with `tools.search`
+and inspect its schema with `tools.describe`. In regular agent runs,
+`return await tools.describe("code.exec")` gives instructions for background
+cells, images and scratch storage. If a cell reaches its compute budget, use a
+smaller batch or a simpler calculation. Check completed child calls before
+retrying a cell that performed a write.
+
 When a child operation requires approval, a person reviews it even if risk-auto
 review is enabled. This keeps intermediate cell values out of the separate risk
 assessment model's input.

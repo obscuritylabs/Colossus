@@ -2,6 +2,8 @@ use super::engine;
 use colossus_ports::CodeModeOperation;
 use std::sync::{Arc, Mutex};
 
+mod framing;
+
 fn run(source: &str) -> Result<String, wasmi::Error> {
     engine::run(
         source,
@@ -59,12 +61,38 @@ fn real_guest_composes_two_dependent_host_requests() {
 
 #[test]
 fn bounded_fuel_terminates_non_yielding_code() {
-    assert!(
-        run("while (true) {}")
-            .unwrap_err()
-            .to_string()
-            .contains("fuel")
+    assert_eq!(
+        run("while (true) {}").unwrap_err().as_trap_code(),
+        Some(wasmi::TrapCode::OutOfFuel)
     );
+}
+
+#[test]
+fn regex_csv_filter_fits_a_single_cell_with_a_real_child_result() {
+    use std::fmt::Write as _;
+
+    let mut csv = String::from("id,status,reference\n");
+    for i in 0..200 {
+        let status = if i == 1 || i == 199 { "HOLD" } else { "OK" };
+        writeln!(csv, "{i:010x},{status},0123456789abcdef012345").unwrap();
+    }
+    let output = engine::run(
+        r#"const r = await tools.call("filesystem.read", {path:"records.csv"});
+        return r.output.trim().split(/\r?\n/).slice(1)
+          .map(line => line.split(",")).filter(row => row[1] === "HOLD")
+          .map(row => row[0]).join(",");"#,
+        Box::new(move |op| {
+            assert!(
+                matches!(op, CodeModeOperation::Call { name, .. } if name == "filesystem.read")
+            );
+            Ok(serde_json::to_vec(&serde_json::json!({
+                "ok":true, "value":{"output":csv,"exit_code":0,"images":[]}
+            }))
+            .unwrap())
+        }),
+    )
+    .unwrap();
+    assert_eq!(output, "0000000001,00000000c7");
 }
 
 #[test]
@@ -164,6 +192,17 @@ async fn stream_loss_after_dispatch_keeps_the_outer_outcome_unknown() {
 }
 
 #[test]
+fn compute_budget_terminal_accepts_no_guest_fields() {
+    use crate::protocol::FromWorker;
+    assert!(
+        serde_json::from_str::<FromWorker>(
+            r#"{"type":"compute_budget_exceeded","message":"unreleased"}"#
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn failed_cleanup_preserves_a_denial_and_never_claims_a_clean_completion() {
     use colossus_ports::ToolError;
     let denied = ToolError::Denied("denied".into());
@@ -173,6 +212,10 @@ fn failed_cleanup_preserves_a_denial_and_never_claims_a_clean_completion() {
     ));
     assert!(matches!(
         super::worker::finish(Ok("computed".into()), false),
+        Err(ToolError::OutcomeUnknown(_))
+    ));
+    assert!(matches!(
+        super::worker::finish(Err(ToolError::CodeComputeBudgetExceeded), false),
         Err(ToolError::OutcomeUnknown(_))
     ));
 }

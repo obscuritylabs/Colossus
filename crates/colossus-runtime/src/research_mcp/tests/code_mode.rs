@@ -9,7 +9,14 @@ struct CodeEvaluator {
     replies: Mutex<Vec<Value>>,
     evaluations: Mutex<Vec<CodeModeExecution>>,
     placed: AtomicBool,
-    fail: bool,
+    outcome: CellOutcome,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CellOutcome {
+    Success,
+    Failed,
+    ComputeLimit,
 }
 
 #[async_trait]
@@ -49,10 +56,10 @@ impl CodeModeEvaluator for CodeEvaluator {
             );
             self.replies.lock().expect("replies").push(reply);
         }
-        if self.fail {
-            Err(ToolError::Failed("fixture stopped after proposing".into()))
-        } else {
-            Ok("null".into())
+        match self.outcome {
+            CellOutcome::Success => Ok("null".into()),
+            CellOutcome::Failed => Err(ToolError::Failed("fixture stopped after proposing".into())),
+            CellOutcome::ComputeLimit => Err(ToolError::CodeComputeBudgetExceeded),
         }
     }
 }
@@ -65,7 +72,7 @@ impl CodeEvaluator {
             replies: Mutex::default(),
             evaluations: Default::default(),
             placed: AtomicBool::new(true),
-            fail: false,
+            outcome: CellOutcome::Success,
         }
     }
 
@@ -208,7 +215,9 @@ async fn rejected_code_never_dispatches_an_earlier_proposal_or_commits_scratch()
         ];
         operations.extend(extra);
         let mut evaluator = CodeEvaluator::new(Arc::clone(&tools), operations);
-        evaluator.fail = fail;
+        if fail {
+            evaluator.outcome = CellOutcome::Failed;
+        }
         let scratch = AsyncMutex::new(CodeCellState::default());
         let output = collect_using_profile(
             BTreeMap::from([("fixture".into(), server(&["*"], Vec::new()))]),
@@ -396,39 +405,51 @@ async fn code_proposals_keep_live_schema_and_gateway_checks() {
 }
 
 #[tokio::test]
-async fn denied_code_output_prevents_scratch_promotion_and_mcp_dispatch() {
-    let mut tools = tools();
-    Arc::get_mut(&mut tools)
-        .expect("fixture")
-        .allow_code_release = false;
-    let evaluator = CodeEvaluator::new(
-        Arc::clone(&tools),
-        vec![
-            json!({"op": "store", "key": "pending", "value": true}),
-            proposal("research_mcp_0", json!({"query": "evidence"})),
-        ],
-    );
-    let scratch = AsyncMutex::new(CodeCellState::default());
-    let output = collect_using_profile(
-        BTreeMap::from([("fixture".into(), server(&["search_events"], Vec::new()))]),
-        Arc::clone(&tools),
-        model(vec![cell_selection()]),
-        true,
-        1,
-        Profile {
-            interface: ToolInterface::CodeOnly,
-            evaluator: Some(&evaluator),
-            scratch: &scratch,
-        },
-    )
-    .await;
-    assert_eq!(output.status, ResearchLaneStatus::Failed);
-    assert!(output.message.contains("code output was not released"));
-    assert!(tools.calls.lock().expect("calls").is_empty());
-    assert_eq!(
-        scratch.lock().await.load("pending").expect("load"),
-        Value::Null
-    );
+async fn compute_limits_and_denied_release_discard_research_scratch_and_proposals() {
+    for (outcome, allow_release, expected) in [
+        (CellOutcome::Success, false, "code output was not released"),
+        (
+            CellOutcome::ComputeLimit,
+            false,
+            "code output was not released",
+        ),
+        (
+            CellOutcome::ComputeLimit,
+            true,
+            "reached its compute budget",
+        ),
+    ] {
+        let mut tools = tools();
+        Arc::get_mut(&mut tools)
+            .expect("fixture")
+            .allow_code_release = allow_release;
+        let mut evaluator = CodeEvaluator::new(
+            Arc::clone(&tools),
+            vec![
+                json!({"op": "store", "key": "pending", "value": true}),
+                proposal("research_mcp_0", json!({"query": "evidence"})),
+            ],
+        );
+        evaluator.outcome = outcome;
+        let scratch = AsyncMutex::new(CodeCellState::default());
+        let output = collect_using_profile(
+            BTreeMap::from([("fixture".into(), server(&["search_events"], Vec::new()))]),
+            Arc::clone(&tools),
+            model(vec![cell_selection()]),
+            true,
+            1,
+            Profile {
+                interface: ToolInterface::CodeOnly,
+                evaluator: Some(&evaluator),
+                scratch: &scratch,
+            },
+        )
+        .await;
+        assert_eq!(output.status, ResearchLaneStatus::Failed);
+        assert!(output.message.contains(expected), "{}", output.message);
+        assert!(tools.calls.lock().expect("calls").is_empty());
+        assert_eq!(scratch.lock().await.load("pending").unwrap(), Value::Null);
+    }
 }
 
 struct YieldingRelease<'a>(Option<&'a AtomicBool>);

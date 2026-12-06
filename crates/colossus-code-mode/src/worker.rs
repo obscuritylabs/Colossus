@@ -2,7 +2,10 @@
 use crate::protocol::evaluate_stream;
 use crate::{
     engine,
-    protocol::{FromWorker, ToWorker, encode, read_sync, write_sync},
+    protocol::{
+        COMPUTE_BUDGET_VERSION, FromWorker, ToWorker, WORKER_PROTOCOL_VERSION, encode, read_sync,
+        write_sync,
+    },
 };
 use colossus_ports::{CodeModeBroker, CodeModeEvaluator, RunControl, ToolError};
 use std::{
@@ -16,6 +19,8 @@ use std::{
 };
 
 pub(super) const WORKER: &str = "__code-mode-worker";
+#[cfg(target_os = "linux")]
+const WORKER_V1: &str = "__code-mode-worker-v1";
 pub(super) const PROBE: &str = "__code-mode-probe";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -56,12 +61,17 @@ pub fn worker_entry() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next();
     let mode = arg.as_deref().and_then(|arg| arg.to_str());
-    if !matches!(mode, Some(WORKER | PROBE)) {
-        #[cfg(windows)]
-        crate::windows::register_image();
-        REGISTERED.store(true, Ordering::Release);
-        return None;
-    }
+    let version = match mode {
+        Some(WORKER | PROBE) => WORKER_PROTOCOL_VERSION,
+        #[cfg(target_os = "linux")]
+        Some(WORKER_V1) => 1,
+        _ => {
+            #[cfg(windows)]
+            crate::windows::register_image();
+            REGISTERED.store(true, Ordering::Release);
+            return None;
+        }
+    };
     if args.next().is_some() {
         return Some(ExitCode::FAILURE);
     }
@@ -83,7 +93,7 @@ pub fn worker_entry() -> Option<ExitCode> {
                 Err(io::Error::other("code-mode self-test failed"))
             }
         } else {
-            run_stdio()
+            run_stdio(version)
         }
     });
     Some(if result.is_ok() {
@@ -144,8 +154,8 @@ pub(super) fn tighten_limit(resource: rustix::process::Resource, maximum: u64) -
     Ok(())
 }
 
-fn run_stdio() -> io::Result<()> {
-    write_sync(io::stdout().lock(), &FromWorker::Ready { version: 1 })?;
+fn run_stdio(version: u32) -> io::Result<()> {
+    write_sync(io::stdout().lock(), &FromWorker::Ready { version })?;
     let ToWorker::Start { source } = read_sync(io::stdin().lock())? else {
         return Err(io::Error::other("expected code-mode start"));
     };
@@ -168,6 +178,15 @@ fn run_stdio() -> io::Result<()> {
     };
     let terminal = match engine::run(&source, Box::new(exchange)) {
         Ok(output) => FromWorker::Done { output },
+        Err(error) if error.as_trap_code() == Some(wasmi::TrapCode::OutOfFuel) => {
+            if version >= COMPUTE_BUDGET_VERSION {
+                FromWorker::ComputeBudgetExceeded {}
+            } else {
+                FromWorker::Failed {
+                    message: "code cell execution failed".into(),
+                }
+            }
+        }
         Err(error) => FromWorker::Failed {
             message: error.to_string(),
         },
@@ -197,10 +216,22 @@ fn command(arg: &str) -> std::process::Command {
 /// rendezvous is private stdio and its READY frame follows kernel confinement.
 #[cfg(target_os = "linux")]
 pub fn spawn_host_worker() -> io::Result<tokio::process::Child> {
+    spawn_registered_worker(WORKER)
+}
+
+/// Spawn the same restricted worker with version-one frames for an authenticated
+/// legacy Hosted client. Both versions enforce the same execution limits.
+#[cfg(target_os = "linux")]
+pub fn spawn_host_worker_v1() -> io::Result<tokio::process::Child> {
+    spawn_registered_worker(WORKER_V1)
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_registered_worker(argument: &str) -> io::Result<tokio::process::Child> {
     if !REGISTERED.load(Ordering::Acquire) {
         return Err(io::Error::other("unregistered code-mode host"));
     }
-    tokio::process::Command::from(command(WORKER))
+    tokio::process::Command::from(command(argument))
         .kill_on_drop(true)
         .spawn()
 }
@@ -290,13 +321,12 @@ pub(super) fn finish(
     result: Result<String, ToolError>,
     cleaned_up: bool,
 ) -> Result<String, ToolError> {
-    let output = result?;
-    if cleaned_up {
-        Ok(output)
-    } else {
+    if !cleaned_up && matches!(result, Ok(_) | Err(ToolError::CodeComputeBudgetExceeded)) {
         Err(ToolError::OutcomeUnknown(
             "code worker teardown was not confirmed".into(),
         ))
+    } else {
+        result
     }
 }
 

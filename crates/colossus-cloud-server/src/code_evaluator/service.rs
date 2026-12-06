@@ -1,6 +1,6 @@
 use super::{
     CodeEvaluatorConfig, EvaluatorClient,
-    protocol::{self, ACK, CONNECT_TIMEOUT, Key, Purpose},
+    protocol::{self, ACK, CONNECT_TIMEOUT, Key, Purpose, Version},
 };
 use std::{
     env, fs, io,
@@ -96,7 +96,7 @@ async fn handle(
     evaluations: Arc<Semaphore>,
     probes: Arc<Semaphore>,
 ) -> io::Result<()> {
-    let purpose = timeout(CONNECT_TIMEOUT, protocol::accept(&mut stream, key)).await??;
+    let (version, purpose) = timeout(CONNECT_TIMEOUT, protocol::accept(&mut stream, key)).await??;
     let slots = match purpose {
         Purpose::Probe => probes,
         Purpose::Evaluate => evaluations,
@@ -104,11 +104,16 @@ async fn handle(
     let _slot = slots
         .try_acquire_owned()
         .map_err(|_| io::Error::other("Hosted evaluator capacity unavailable"))?;
-    let mut child = colossus_code_mode::spawn_host_worker()?;
+    let mut child = match version {
+        Version::V1 => colossus_code_mode::spawn_host_worker_v1()?,
+        Version::V2 => colossus_code_mode::spawn_host_worker()?,
+    };
     let result = async {
         match purpose {
-            Purpose::Probe => timeout(CONNECT_TIMEOUT, probe(&mut stream, &mut child)).await?,
-            Purpose::Evaluate => bridge(stream, &mut child).await,
+            Purpose::Probe => {
+                timeout(CONNECT_TIMEOUT, probe(&mut stream, &mut child, version)).await?
+            }
+            Purpose::Evaluate => bridge(stream, &mut child, version).await,
         }
     }
     .await;
@@ -118,16 +123,16 @@ async fn handle(
     result
 }
 
-async fn probe(stream: &mut UnixStream, child: &mut Child) -> io::Result<()> {
+async fn probe(stream: &mut UnixStream, child: &mut Child, version: Version) -> io::Result<()> {
     let mut output = child
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("Hosted evaluator output unavailable"))?;
-    protocol::read_ready(&mut output).await?;
+    protocol::read_ready(&mut output, version).await?;
     stream.write_u8(ACK).await
 }
 
-async fn bridge(mut stream: UnixStream, child: &mut Child) -> io::Result<()> {
+async fn bridge(mut stream: UnixStream, child: &mut Child, version: Version) -> io::Result<()> {
     let mut input = child
         .stdin
         .take()
@@ -136,7 +141,7 @@ async fn bridge(mut stream: UnixStream, child: &mut Child) -> io::Result<()> {
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("Hosted evaluator output unavailable"))?;
-    let ready = timeout(CONNECT_TIMEOUT, protocol::read_ready(&mut output)).await??;
+    let ready = timeout(CONNECT_TIMEOUT, protocol::read_ready(&mut output, version)).await??;
     stream.write_u8(ACK).await?;
     stream.write_all(&ready).await?;
     let (mut reader, mut writer) = stream.split();

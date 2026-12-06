@@ -257,6 +257,19 @@ uses its ordinary runtime dispatcher and approval target. A child denial or
 uncertain outcome closes the cell. The journal records child outcomes even
 when the caller disconnects or later code fails.
 
+The runtime can display compact argument signatures for a small eligible
+built-in catalog. It formats those signatures from recognized host schemas.
+Dynamic descriptions and complex schemas remain available through explicit
+discovery. When the interpreter exhausts its compute budget, the worker
+returns a typed status. The runtime applies output-release policy to its fixed
+recovery message before exposing it. Guest exception text cannot select that
+status.
+
+During a Hosted rolling upgrade, the authenticated handshake selects a worker
+version before any cell source is sent. Older peers receive the original
+generic execution error. Both versions enforce the same grants and resource
+limits when served by the upgraded evaluator.
+
 The `code.output.release` post-effect decision covers the cell's computed
 result before it can enter provider history or commit staged scratch. A pinned
 access profile needs to permit this action. A policy can independently deny

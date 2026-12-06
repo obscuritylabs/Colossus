@@ -160,7 +160,7 @@ pub(super) fn tool_error_code(error: &ToolError) -> &'static str {
         ToolError::Unknown(_) => "tool.unknown",
         ToolError::InvalidArguments { .. } => "tool.invalid_arguments",
         ToolError::Denied(_) => "tool.denied",
-        ToolError::Failed(_) => "tool.failed",
+        ToolError::Failed(_) | ToolError::CodeComputeBudgetExceeded => "tool.failed",
         ToolError::OutcomeUnknown(_) => "tool.outcome_unknown",
     }
 }
@@ -293,7 +293,10 @@ pub(super) fn terminal_tool_error_result(call: &ToolCall, error: &ToolError) -> 
         }
         ToolError::Denied(_) => ("denied", "tool.denied", "not_executed"),
         ToolError::OutcomeUnknown(_) => ("outcome_unknown", "tool.outcome_unknown", "unknown"),
-        ToolError::Unknown(_) | ToolError::InvalidArguments { .. } | ToolError::Failed(_) => {
+        ToolError::Unknown(_)
+        | ToolError::InvalidArguments { .. }
+        | ToolError::Failed(_)
+        | ToolError::CodeComputeBudgetExceeded => {
             unreachable!("only terminal tool errors are settled through this helper")
         }
     };

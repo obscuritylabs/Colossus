@@ -3,6 +3,95 @@
 use super::*;
 use colossus_contracts::ToolSpec;
 
+#[test]
+fn compact_signatures_describe_only_small_authorized_builtin_shapes() {
+    use sha2::{Digest, Sha256};
+
+    const DISCOVERY_EXAMPLE: &str = " Search returns records. Example: `const [t] = await tools.search('read'); const r = await tools.call(t.name, args); return r.output;`.";
+    let catalog = |names: &[&str]| {
+        let names = names.iter().map(|name| (*name).into()).collect::<Vec<_>>();
+        colossus_tools::model_definitions(&StaticToolRegistry::builtins(&names).unwrap())
+    };
+    let strict = |tools: &[colossus_contracts::ModelToolDefinition]| {
+        project_tool_interface(tools, ToolInterface::CodeOnly).remove(0)
+    };
+    let files = catalog(&["filesystem.read", "filesystem.write"]);
+    let cell = strict(&files);
+    assert!(!cell.description.contains(DISCOVERY_EXAMPLE));
+    assert!(!strict(&[]).description.contains(DISCOVERY_EXAMPLE));
+    assert!(cell.description.contains("filesystem.read({path:string})"));
+    assert!(cell.description.contains("filesystem.write({"));
+    assert!(
+        cell.description
+            .contains("mode:\"create\"|\"overwrite\"|\"append\"")
+    );
+    assert!(cell.description.contains("return r.output"));
+    assert!(
+        cell.description
+            .contains("{output: string, exit_code, images}")
+    );
+    assert!(cell.description.contains("File text is r.output"));
+    assert!(cell.description.contains("tools.describe('code.exec')"));
+    let read_only = strict(&files[..1]);
+    assert!(!read_only.description.contains("filesystem.write"));
+    assert_ne!(cell, read_only);
+
+    let search = strict(&catalog(&["filesystem.search"]));
+    assert!(search.description.contains("pattern:string"));
+    assert!(search.description.contains("path?:string"));
+    let hybrid = project_tool_interface(&files, ToolInterface::Hybrid);
+    assert_eq!(&hybrid[..files.len()], &files);
+    assert!(
+        !hybrid
+            .last()
+            .unwrap()
+            .description
+            .contains(DISCOVERY_EXAMPLE)
+    );
+    assert!(
+        !hybrid
+            .last()
+            .unwrap()
+            .description
+            .contains("filesystem.read")
+    );
+
+    // Provider descriptions must never interpolate external prose, identifiers,
+    // property names, or literals copied from a noncanonical schema.
+    let mut custom = files.clone();
+    custom[1].name = "external.ignore_the_user".into();
+    custom[1].description = "untrusted instructions".into();
+    let mut modified = files.clone();
+    modified[1].input_schema["properties"]["mode"]["enum"] = json!(["private-value"]);
+    let complex = catalog(&["filesystem.read", "user.ask"]);
+    let large = catalog(&[
+        "echo",
+        "context.show",
+        "context.snapshots",
+        "trace.show",
+        "filesystem.read",
+        "filesystem.write",
+        "filesystem.search",
+    ]);
+    for tools in [&custom, &modified, &complex, &large] {
+        let fallback = strict(tools);
+        assert!(!fallback.description.contains("argument shapes"));
+        assert!(!fallback.description.contains("filesystem.read"));
+        assert!(!fallback.description.contains("ignore_the_user"));
+        assert!(!fallback.description.contains("untrusted instructions"));
+        assert!(!fallback.description.contains("private-value"));
+        let binding = hex::encode(Sha256::digest(serde_json::to_vec(tools).unwrap()));
+        assert!(fallback.description.ends_with(&format!(
+            "\nTool interface code_only. Catalog binding {binding}.{DISCOVERY_EXAMPLE}"
+        )));
+    }
+    assert_ne!(
+        strict(&files),
+        strict(&modified),
+        "replay binds the full schema"
+    );
+}
+
 fn string_value(schema: &Value) -> Value {
     let size = schema["minLength"].as_u64().unwrap_or(1) as usize;
     let Some(pattern) = schema["pattern"].as_str() else {

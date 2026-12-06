@@ -163,6 +163,9 @@ impl Runtime {
         canonical.extend(messages.iter().map(|entry| entry.message.clone()));
         let options = WorkflowAgentOptions {
             model_profile: Some(model_profile.into()),
+            tool_interface: run["tool_interface"]
+                .as_str()
+                .and_then(|value| value.parse().ok()),
             ..WorkflowAgentOptions::default()
         };
         let Some(settlement) = self.recovery_provider.recovered_settlement(

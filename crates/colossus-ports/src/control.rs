@@ -228,6 +228,9 @@ pub enum ToolError {
     /// Adapter reported a known failure.
     #[error("tool execution failed: {0}")]
     Failed(String),
+    /// The isolated Code Mode engine exhausted its finite instruction allowance.
+    #[error("code cell compute budget exceeded")]
+    CodeComputeBudgetExceeded,
     /// Tool effect may have occurred and cannot be retried implicitly.
     #[error("tool outcome is unknown: {0}")]
     OutcomeUnknown(String),

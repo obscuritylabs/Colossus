@@ -8,7 +8,8 @@ use std::{
 use tokio::{io::AsyncWriteExt as _, net::UnixListener, sync::oneshot};
 use zeroize::Zeroizing;
 
-const READY: &[u8] = b"\0\0\0\x1c{\"type\":\"ready\",\"version\":1}";
+const READY: &[u8] = b"\0\0\0\x1c{\"type\":\"ready\",\"version\":2}";
+const LEGACY_READY: &[u8] = b"\0\0\0\x1c{\"type\":\"ready\",\"version\":1}";
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -66,6 +67,71 @@ fn execution() -> CodeModeExecution {
 }
 
 #[tokio::test]
+async fn hosted_compute_limits_require_a_typed_worker_response() {
+    let Fixture {
+        _directory,
+        listener,
+        client,
+    } = Fixture::new();
+    let evaluator = client.bind("project".into(), "user".into(), 1, None);
+    let server = tokio::spawn(async move {
+        for (version, ready, terminal) in [
+            (
+                protocol::Version::V2,
+                READY,
+                br#"{"type":"compute_budget_exceeded"}"#.as_slice(),
+            ),
+            (
+                protocol::Version::V1,
+                LEGACY_READY,
+                br#"{"type":"failed","message":"all fuel consumed by WebAssembly"}"#,
+            ),
+        ] {
+            if version == protocol::Version::V1 {
+                // An old service rejects the new hello before authentication.
+                let (mut unsupported, _) = listener.accept().await.unwrap();
+                let mut hello = [0; 66];
+                unsupported.read_exact(&mut hello).await.unwrap();
+                assert_eq!(&hello[..2], &[2, 2]);
+            }
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let (accepted_version, purpose) =
+                protocol::accept(&mut stream, &Zeroizing::new([11; 32]))
+                    .await
+                    .unwrap();
+            assert_eq!(accepted_version, version);
+            assert!(matches!(purpose, protocol::Purpose::Evaluate));
+            stream.write_u8(protocol::ACK).await.unwrap();
+            stream.write_all(ready).await.unwrap();
+            let size = stream.read_u32().await.unwrap();
+            let mut start = vec![0; size as usize];
+            stream.read_exact(&mut start).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&start).unwrap()["type"],
+                "start"
+            );
+            stream
+                .write_u32(u32::try_from(terminal.len()).unwrap())
+                .await
+                .unwrap();
+            stream.write_all(terminal).await.unwrap();
+        }
+    });
+    let run = execution();
+    let control = RunControl::default();
+    let mut broker = NoBroker;
+    let limited = evaluator
+        .evaluate(&run, "return 1", &mut broker, &control)
+        .await;
+    assert!(matches!(limited, Err(ToolError::CodeComputeBudgetExceeded)));
+    let legacy = evaluator
+        .evaluate(&run, "return 1", &mut broker, &control)
+        .await;
+    assert!(matches!(legacy, Err(ToolError::Failed(_))));
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn every_placement_and_cell_identity_is_bound_to_authentication() {
     let fixture = Fixture::new();
     let bind = |project: &str, user: &str, generation| {
@@ -110,7 +176,7 @@ async fn a_lease_lost_while_waiting_for_ready_cannot_send_source() {
             protocol::accept(&mut stream, &Zeroizing::new([11; 32]))
                 .await
                 .unwrap(),
-            protocol::Purpose::Evaluate
+            (protocol::Version::V2, protocol::Purpose::Evaluate)
         ));
         stream.write_u8(protocol::ACK).await.unwrap();
         fence.0.store(false, Ordering::SeqCst);
@@ -174,12 +240,38 @@ async fn an_evaluator_rejecting_probe_is_never_declared_ready() {
             protocol::accept(&mut stream, &Zeroizing::new([11; 32]))
                 .await
                 .unwrap(),
-            protocol::Purpose::Probe
+            (protocol::Version::V2, protocol::Purpose::Probe)
         ));
         // A proven transport peer whose worker failed never acknowledges readiness.
     });
     assert!(!client.ready().await);
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_partial_or_unauthenticated_challenge_never_retries_as_legacy() {
+    for challenge_length in [1, 64] {
+        let Fixture {
+            _directory,
+            listener,
+            client,
+        } = Fixture::new();
+        let probe = tokio::spawn(async move { client.probe().await });
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut hello = [0; 66];
+        stream.read_exact(&mut hello).await.unwrap();
+        assert_eq!(&hello[..2], &[2, 1]);
+        stream
+            .write_all(&[0; 64][..challenge_length])
+            .await
+            .unwrap();
+        drop(stream);
+        tokio::select! {
+            biased;
+            _ = listener.accept() => panic!("a failed challenge opened a legacy connection"),
+            ready = probe => assert!(!ready.unwrap()),
+        }
+    }
 }
 
 struct RevokingBroker(Arc<Fence>);

@@ -4,10 +4,7 @@ use super::*;
 pub const CODE_EXEC: &str = "code.exec";
 
 fn source_schema() -> Value {
-    json!({
-        "type": "string", "minLength": 1, "maxLength": 65536,
-        "description": "Async JavaScript function body. Use an explicit return to see its value. Example: return await tools.search('read')"
-    })
+    json!({"type": "string", "minLength": 1, "maxLength": 65536})
 }
 
 /// Provider-neutral outer tool. Its declaration carries no child-tool authority.
@@ -15,17 +12,10 @@ pub fn code_mode_definition() -> ModelToolDefinition {
     ModelToolDefinition {
         name: CODE_EXEC.into(),
         description: concat!(
-            "Run standard JavaScript in a fresh async function. Access workspace files and other external data only through the tools object. ",
-            "Return a string or JSON value to see it on the next model turn. ",
-            "Discover tools with {\"code\":\"return await tools.search('read')\"}. Each match has a name and description. ",
-            "Copy the exact name from a match. To inspect it in the same cell, use ",
-            "`const [match] = await tools.search('read'); return await tools.describe(match.name)`. ",
-            "The description includes input_schema. Once you have the name and arguments, use ",
-            "`const result = await tools.call(name, args); return result.output`. ",
-            "For JSON text, use JSON.parse(result.output). Calls are sequential and retain ordinary authorization. ",
-            "The result also has exit_code and images (cell-local handles). To select a released image, ",
-            "return {colossus_image_handle: result.images[0], output: 'caption'}. ",
-            "Use await store(key,value) and await load(key) for small JSON values across successful cells in this run."
+            "Run JavaScript to completion with {\"code\":\"const r = await tools.call(name, args); return r.output;\"}. ",
+            "Call eligible names with argument objects. Each result has {output: string, exit_code, images}. File text is r.output. Combine calls and return only what you need. ",
+            "No console.log, Node.js require, fs, or imports. ",
+            "Discover names with `return await tools.search('read')`; inspect input_schema with `return await tools.describe(name)`."
         ).into(),
         input_schema: json!({
             "type": "object", "additionalProperties": false, "required": ["code"],
@@ -72,7 +62,7 @@ pub enum CodeCellRequest<'a> {
 /// Full agent declaration. Single-shot Research selection uses its own narrower schema.
 pub fn agent_code_mode_definition() -> ModelToolDefinition {
     let mut tool = code_mode_definition();
-    tool.description.push_str(" Send {code} to run to completion. For one background cell per run send {op:'start',code}, then {op:'wait',cell_id,wait_ms} until complete, or {op:'cancel',cell_id}. Wait dispatches pending host requests serially and settles any in-flight effect before yielding. Pure compute can progress between waits.");
+    tool.description.push_str(" For background cells, scratch or images: `return await tools.describe('code.exec')`. For a running cell send {op:'wait',cell_id} or {op:'cancel',cell_id}.");
     tool.input_schema = json!({"type":"object", "additionalProperties":false, "properties":{
         "op":{"type":"string","enum":["start","wait","cancel"]},
         "code":source_schema(),

@@ -2,12 +2,16 @@
 
 use super::*;
 use colossus_agent::{describe_code_tool, search_code_tools};
-use colossus_ports::{CodeModeBroker, CodeModeExecution, CodeModeOperation, CodeModeOutputRelease};
+use colossus_ports::{
+    CodeModeBroker, CodeModeExecution, CodeModeOperation, CodeModeOutputRelease,
+    CodeModeReleaseIdentity,
+};
 
 const MAX_OPERATIONS: usize = 64;
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REPLY_BYTES: usize = 64 * 1024;
+const COMPUTE_LIMIT: &str = "MCP research code cell reached its compute budget. Use a smaller batch or a simpler computation.";
 
 pub(super) fn definition() -> ModelToolDefinition {
     ModelToolDefinition {
@@ -102,29 +106,19 @@ pub(super) async fn evaluate(
     if broker.rejected {
         return Err("MCP research code selection rejected an operation or exceeded its budget");
     }
-    let output = result.map_err(|_| "MCP research code evaluation failed")?;
-    if control.is_cancelled() || output.len() > MAX_REPLY_BYTES {
-        return Err("MCP research code evaluation did not complete within its bounds");
-    }
-    release
-        .release(
-            &output,
-            context,
-            colossus_ports::CodeModeReleaseIdentity {
-                cell_id: &execution.cell_id,
-                outer_call_id: &outer.call_id,
-                delivery_call_id: &outer.call_id,
-            },
-        )
-        .await
-        .map_err(|_| "MCP research code output was not released")?;
-    evaluator
-        .verify_placement()
-        .await
-        .map_err(|_| "MCP research code evaluator placement changed")?;
-    if control.is_cancelled() {
-        return Err("MCP research code evaluation was cancelled");
-    }
+    release_cell_result(
+        result,
+        evaluator,
+        release,
+        context,
+        &control,
+        CodeModeReleaseIdentity {
+            cell_id: &execution.cell_id,
+            outer_call_id: &outer.call_id,
+            delivery_call_id: &outer.call_id,
+        },
+    )
+    .await?;
     *scratch = broker.scratch;
     Ok((1_u32..)
         .zip(broker.proposals)
@@ -138,6 +132,36 @@ pub(super) async fn evaluate(
             }),
         })
         .collect())
+}
+
+async fn release_cell_result(
+    result: Result<String, ToolError>,
+    evaluator: &dyn CodeModeEvaluator,
+    release: &dyn CodeModeOutputRelease,
+    context: &ExecutionContext,
+    control: &RunControl,
+    identity: CodeModeReleaseIdentity<'_>,
+) -> Result<(), &'static str> {
+    let (output, outcome) = match &result {
+        Ok(output) => (output.as_str(), Ok(())),
+        Err(ToolError::CodeComputeBudgetExceeded) => (COMPUTE_LIMIT, Err(COMPUTE_LIMIT)),
+        Err(_) => return Err("MCP research code evaluation failed"),
+    };
+    if control.is_cancelled() || output.len() > MAX_REPLY_BYTES {
+        return Err("MCP research code evaluation did not complete within its bounds");
+    }
+    release
+        .release(output, context, identity)
+        .await
+        .map_err(|_| "MCP research code output was not released")?;
+    evaluator
+        .verify_placement()
+        .await
+        .map_err(|_| "MCP research code evaluator placement changed")?;
+    if control.is_cancelled() {
+        return Err("MCP research code evaluation was cancelled");
+    }
+    outcome
 }
 
 struct Broker<'a> {

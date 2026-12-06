@@ -9,7 +9,9 @@ const REACTOR: &[u8] = include_bytes!("../guest/quickjs-ng.wasm");
 const DIGEST: &str = "828d41448acf46984e124903901944f8a2796832022de68efa5935216ac46e86";
 const PRELUDE: &str = include_str!("../guest/prelude.js");
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
-const FUEL_LIMIT: u64 = 120_000_000;
+// The pinned guest uses ~444M fuel to parse and filter 500 ordinary CSV rows
+// using a regex line separator. The limit applies once to the entire cell.
+const FUEL_LIMIT: u64 = 512_000_000;
 
 type Exchange = Box<dyn FnMut(CodeModeOperation) -> Result<Vec<u8>, Error>>;
 

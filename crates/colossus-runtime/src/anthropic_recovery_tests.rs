@@ -509,13 +509,13 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
     };
     if oversized {
         assert!(matches!(
-            runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, false),
+            runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, false, None),
             Err(ModelProviderError::Configuration(message)) if message.contains("observation or image bounds prevent continuation")
         ));
     }
     replay.tools.clear();
     assert!(matches!(
-        runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, true),
+        runtime.recovery_provider.continuation_request("primary", &replay, &resumed, &options, true, None),
         Err(ModelProviderError::Configuration(message)) if message.contains("authorized tool schemas")
     ));
     let SessionRecoveryStatus::Link {

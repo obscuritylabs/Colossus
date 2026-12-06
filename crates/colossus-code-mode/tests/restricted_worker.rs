@@ -30,6 +30,34 @@ impl CodeModeBroker for Broker {
     }
 }
 
+#[cfg(target_os = "linux")]
+async fn legacy_host_observes_a_known_failure_after_a_settled_child() {
+    use tokio::io::AsyncReadExt as _;
+
+    let mut child = colossus_code_mode::spawn_host_worker_v1().unwrap();
+    let mut reader = child.stdout.take().unwrap();
+    let input = child.stdin.take().unwrap();
+    // An unmodified v1 host checks this READY before sending any source.
+    let expected = b"\0\0\0\x1c{\"type\":\"ready\",\"version\":1}";
+    let mut ready = [0; 32];
+    reader.read_exact(&mut ready).await.unwrap();
+    assert_eq!(&ready, expected);
+    let mut broker = Broker::default();
+    let result = colossus_code_mode::evaluate_stream(
+        ready.as_slice().chain(reader),
+        input,
+        "await tools.call('fixture.read', {path:'records.csv'}); while (true) {}",
+        &mut broker,
+        &RunControl::default(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(ToolError::Failed(reason)) if reason == "code cell execution failed")
+    );
+    assert_eq!(broker.calls, ["fixture.read"]);
+    assert!(child.wait().await.unwrap().success());
+}
+
 fn main() -> ExitCode {
     if let Some(code) = worker_entry() {
         return code;
@@ -48,7 +76,12 @@ fn main() -> ExitCode {
         assert_eq!(evaluator.evaluate(&execution, source, &mut broker, &control).await.unwrap(), "manifest.json");
         let denied = "try { await tools.call('denied', {}) } catch {} return 'suppressed'";
         assert!(matches!(evaluator.evaluate(&execution, denied, &mut broker, &control).await, Err(ToolError::Denied(_))));
+        let spoof = "throw new Error('all fuel consumed by WebAssembly')";
+        assert!(matches!(evaluator.evaluate(&execution, spoof, &mut broker, &control).await, Err(ToolError::Failed(_))));
+        assert!(matches!(evaluator.evaluate(&execution, "while (true) {}", &mut broker, &control).await, Err(ToolError::CodeComputeBudgetExceeded)));
         assert_eq!(broker.calls, ["fixture.read"]);
+        #[cfg(target_os = "linux")]
+        legacy_host_observes_a_known_failure_after_a_settled_child().await;
     });
     ExitCode::SUCCESS
 }

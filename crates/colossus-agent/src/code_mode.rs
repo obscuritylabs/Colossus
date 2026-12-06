@@ -4,12 +4,15 @@ use super::*;
 use colossus_contracts::{
     CodeCellLineage, ModelImageReference, ModelToolDefinition, ToolInterface,
 };
-use colossus_ports::{CodeModeBroker, CodeModeOperation};
+use colossus_ports::{CodeModeBroker, CodeModeOperation, ProviderReplayToolScope};
 use colossus_tools::CODE_EXEC;
 use std::collections::BTreeMap;
 
 mod lifecycle;
+mod replay;
+mod signatures;
 pub(super) use lifecycle::CodeCells;
+pub use replay::{legacy_code_tools_recoverable, replay_tools_match};
 
 pub(super) fn model_instructions(
     base: &str,
@@ -18,7 +21,7 @@ pub(super) fn model_instructions(
 ) -> String {
     if tools_enabled && interface == ToolInterface::CodeOnly {
         format!(
-            "{base}\n\n[Colossus tool interface]\nUse the advertised JavaScript evaluator for tool work. A cell is the body of an async function. To discover eligible workspace tools, send a cell such as `return await tools.search('read')`. Inspect the returned names and schemas with `tools.describe`, then invoke an eligible tool with `tools.call` and return the result you need. An empty cell result supplies no evidence about a file or an operation."
+            "{base}\n\n[Colossus tool interface]\nUse code.exec for tools. Call listed names with tools.call or discover them with `return await tools.search('read')`. Explicitly return the result you need. An empty return provides no evidence."
         )
     } else {
         base.to_owned()
@@ -40,17 +43,36 @@ pub fn project_tool_interface(
     } else {
         Vec::new()
     };
+    let mut cell = colossus_tools::agent_code_mode_definition();
+    // Hybrid already advertises every eligible schema directly.
+    let mut discovery_example = "";
+    if interface == ToolInterface::CodeOnly && !eligible.is_empty() {
+        match signatures::compact_catalog(eligible) {
+            Some(signatures) => cell.description.push_str(&signatures),
+            None => {
+                discovery_example = " Search returns records. Example: `const [t] = await tools.search('read'); const r = await tools.call(t.name, args); return r.output;`."
+            }
+        }
+    }
+    bind_code_catalog(&mut cell, eligible, interface);
+    cell.description.push_str(discovery_example);
+    tools.push(cell);
+    tools
+}
+
+fn bind_code_catalog(
+    cell: &mut ModelToolDefinition,
+    eligible: &[ModelToolDefinition],
+    interface: ToolInterface,
+) {
     use sha2::{Digest, Sha256};
     let binding =
         Sha256::digest(serde_json::to_vec(eligible).expect("serializable tool definitions"));
-    let mut cell = colossus_tools::agent_code_mode_definition();
     cell.description.push_str(&format!(
         "\nTool interface {}. Catalog binding {}.",
         interface.as_str(),
         hex::encode(binding)
     ));
-    tools.push(cell);
-    tools
 }
 
 fn invalid(message: &str) -> ToolError {
@@ -63,14 +85,9 @@ fn invalid(message: &str) -> ToolError {
 pub(super) fn check_replay_tools(
     current: &[ModelToolDefinition],
     replay: &[ModelToolDefinition],
-    interface: ToolInterface,
+    scope: ProviderReplayToolScope<'_>,
 ) -> Result<(), AgentError> {
-    let allowed = if interface == ToolInterface::Direct {
-        replay.iter().all(|tool| current.contains(tool))
-    } else {
-        current == replay
-    };
-    if allowed {
+    if replay_tools_match(current, replay, Some(scope)) {
         return Ok(());
     }
     Err(AgentError::Configuration(
@@ -88,7 +105,9 @@ fn safe_cell_error(error: ToolError) -> ToolError {
         }
         ToolError::InvalidArguments { .. } => invalid("code cell operation arguments are invalid"),
         ToolError::Unknown(_) => ToolError::Unknown("tool is unavailable in this cell".into()),
-        ToolError::Failed(_) => ToolError::Failed("code cell execution failed".into()),
+        ToolError::Failed(_) | ToolError::CodeComputeBudgetExceeded => {
+            ToolError::Failed("code cell execution failed".into())
+        }
     }
 }
 
@@ -244,6 +263,19 @@ impl CodeModeBroker for CellBroker<'_, '_> {
             CodeModeOperation::Load { key } => self.progress.state.load(&key),
             CodeModeOperation::Store { key, value } => self.progress.state.store(key, value),
             CodeModeOperation::Search { query } => search_code_tools(self.eligible, &query),
+            // The harness reserves this name. Describing the evaluator exposes
+            // static help only; it never adds it to the callable child catalog.
+            CodeModeOperation::Describe { name } if name == CODE_EXEC => Ok(json!({
+                "name": CODE_EXEC,
+                "background": {
+                    "start": {"op": "start", "code": "return 1;"},
+                    "wait": {"op": "wait", "cell_id": "<returned cell_id>", "wait_ms": 30000},
+                    "cancel": {"op": "cancel", "cell_id": "<returned cell_id>"},
+                    "usage": "One background cell per run. Wait to dispatch pending tool calls and collect the final output. A running response includes the cell_id. Repeat wait until completion or cancel."
+                },
+                "scratch": "Use await store(key,value) and await load(key) for small JSON values across successful cells in this run.",
+                "results": "Each child returns {output,exit_code,images}. Parse JSON text with JSON.parse(result.output). For a released image return {colossus_image_handle:result.images[0],output:'caption'}."
+            })),
             CodeModeOperation::Describe { name } => {
                 describe_code_tool(self.eligible, &name).map(|mut description| {
                     description["result_schema"] = json!({

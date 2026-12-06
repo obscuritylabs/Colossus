@@ -64,6 +64,13 @@ retains tool authority. Its evaluator receives only a single cell and that
 cell's bounded broker responses. Research MCP selection stages retrieval
 proposals for validation by the existing collector.
 
+The agent service supplies foreground JavaScript guidance and compact signatures
+for small eligible built-in catalogs across those clients. A cell can define its
+own functions. A named tool shared across runs uses the existing
+[MCP configuration](../extend/mcp.md). The [evaluator tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-code-mode/src/tests.rs)
+cover record filtering and bounded computation. [Catalog tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-agent/src/tests/code_mode/catalog.rs)
+cover which signatures reach the model.
+
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on
 the same tasks. The [Desktop approval flow](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/approval-runtime.spec.ts)

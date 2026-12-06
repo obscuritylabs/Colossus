@@ -1,5 +1,5 @@
 use super::*;
-use colossus_ports::ProviderContinuationRequest;
+use colossus_ports::{ProviderContinuationRequest, ProviderReplayToolScope};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const TOOL_EVIDENCE_INSTRUCTIONS: &str = "\n\n[Colossus tool recovery]\n\
@@ -476,18 +476,23 @@ impl AgentService {
             },
             max_output_tokens: None,
         };
-        if let Some(continuation) = self.provider.continuation_request_with_options(
+        let prospective_scope = ProviderReplayToolScope {
+            interface,
+            eligible: &definitions,
+        };
+        if let Some(continuation) = self.provider.continuation_request_with_tool_scope(
             role,
             &prospective,
             &context,
             &scope.agent_options,
             allow_tool_evidence,
+            prospective_scope,
         )? {
             if let ProviderContinuationRequest::Exact { request, .. } = &continuation {
                 crate::code_mode::check_replay_tools(
                     &prospective.tools,
                     &request.tools,
-                    interface,
+                    prospective_scope,
                 )?;
             }
             if let Some(preparer) = &self.context_preparer {
@@ -666,7 +671,7 @@ impl AgentService {
                 let selection = if recovering_tool_evidence {
                     None
                 } else {
-                    self.provider.continuation_request_with_options(
+                    self.provider.continuation_request_with_tool_scope(
                         role,
                         &ModelRequest {
                             instructions: tool_instructions.clone(),
@@ -677,6 +682,10 @@ impl AgentService {
                         &context,
                         &scope.agent_options,
                         allow_tool_evidence,
+                        ProviderReplayToolScope {
+                            interface,
+                            eligible: &turn_eligible,
+                        },
                     )?
                 };
                 let replaying =
@@ -700,7 +709,10 @@ impl AgentService {
                     crate::code_mode::check_replay_tools(
                         &turn_definitions,
                         &request.tools,
-                        interface,
+                        ProviderReplayToolScope {
+                            interface,
+                            eligible: &turn_eligible,
+                        },
                     )?;
                     turn_instructions = request.instructions;
                     turn_max_output_tokens = request.max_output_tokens;
@@ -1747,6 +1759,9 @@ impl AgentService {
                         Err(ToolError::Failed(message)) => {
                             tool_error_result(&call, "execution_error", &message)
                         }
+                        Err(ToolError::CodeComputeBudgetExceeded) => {
+                            tool_error_result(&call, "execution_error", "tool execution failed")
+                        }
                         Err(error @ (ToolError::Denied(_) | ToolError::OutcomeUnknown(_))) => {
                             let error_type = tool_error_code(&error);
                             tool_span.record("otel.status_code", "ERROR");
@@ -1835,6 +1850,9 @@ impl AgentService {
                     }
                     Err(ToolError::Failed(message)) => {
                         tool_error_result(&call, "validation_error", &message)
+                    }
+                    Err(ToolError::CodeComputeBudgetExceeded) => {
+                        tool_error_result(&call, "validation_error", "tool validation failed")
                     }
                     Err(error @ (ToolError::Denied(_) | ToolError::OutcomeUnknown(_))) => {
                         let message = error.to_string();

@@ -12,12 +12,18 @@ from threading import Thread
 def run_profile(binary, directory, mode):
     calls = []
     errors = []
-    source = """
+    helper = """
+        async function upperEcho(name) {
+            const result = await tools.call(name, {text: "verified cell"});
+            return result.output.toUpperCase();
+        }
+    """
+    discover = """
         const [tool] = await tools.search("echo");
         const detail = await tools.describe(tool.name);
-        const result = await tools.call(detail.name, {text: "verified cell"});
-        return result.output.toUpperCase();
+        return await upperEcho(detail.name);
     """
+    source = helper + ('return await upperEcho("echo");' if mode == "code-only" else discover)
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -33,6 +39,8 @@ def run_profile(binary, directory, mode):
                 if names != expected:
                     raise ValueError(f"provider-visible catalog {names} differs from {expected}")
                 if not calls:
+                    if mode == "code-only" and "echo({text:string})" not in request["tools"][0]["function"]["description"]:
+                        raise ValueError("the initial evaluator declaration omitted the eligible echo signature")
                     delta = {"tool_calls": [{"index": 0, "id": "installed-cell", "type": "function",
                                               "function": {"name": "code_exec", "arguments": json.dumps({"code": source})}}]}
                     reason = "tool_calls"

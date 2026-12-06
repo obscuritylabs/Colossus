@@ -1,5 +1,6 @@
 use super::*;
 mod catalog;
+mod compute;
 mod placement;
 use colossus_contracts::ToolInterface;
 use colossus_ports::{CodeModeBroker, CodeModeEvaluator, CodeModeOperation};
@@ -48,6 +49,17 @@ impl CodeModeEvaluator for ScriptedCells {
         use CodeModeOperation::*;
         match source {
             "no_request_exception" => Err(ToolError::Failed("unreleased input text".into())),
+            "after_child_exception" => {
+                for _ in 0..4 {
+                    broker
+                        .request(Call {
+                            name: "echo".into(),
+                            arguments: json!({"text":"unreleased child text"}),
+                        })
+                        .await?;
+                }
+                Err(ToolError::Failed("unreleased property error".into()))
+            }
             "unknown_descriptor" | "wrong_arguments" => {
                 let operation = if source == "unknown_descriptor" {
                     Describe {
@@ -66,6 +78,14 @@ impl CodeModeEvaluator for ScriptedCells {
                 let names = broker.request(Search { query: "".into() }).await?;
                 assert_eq!(names.as_array().unwrap().len(), 1);
                 assert_eq!(names[0]["name"], "echo");
+                let help = broker
+                    .request(Describe {
+                        name: colossus_tools::CODE_EXEC.into(),
+                    })
+                    .await?;
+                assert_eq!(help["background"]["start"]["op"], "start");
+                assert_eq!(help["background"]["wait"]["op"], "wait");
+                assert_eq!(help["background"]["cancel"]["op"], "cancel");
                 let spec = broker
                     .request(Describe {
                         name: "echo".into(),
@@ -390,6 +410,10 @@ async fn code_only_uses_the_filtered_catalog_and_commits_only_successful_scratch
         requests.iter().all(|request| request.tools.len() == 1
             && request.tools[0].name == colossus_tools::CODE_EXEC)
     );
+    assert!(requests.iter().all(|request| {
+        request.tools[0].description.contains("echo({text:string})")
+            && !request.tools[0].description.contains("goal.show")
+    }));
     assert!(
         requests
             .iter()
@@ -446,6 +470,7 @@ async fn uncaught_catalog_errors_release_actionable_fixed_hints() {
             cell("unknown", "unknown_descriptor"),
             cell("invalid", "wrong_arguments"),
             cell("no-request", "no_request_exception"),
+            cell("after-child", "after_child_exception"),
         ]),
         done(),
     ]));
@@ -470,10 +495,16 @@ async fn uncaught_catalog_errors_release_actionable_fixed_hints() {
         .filter(|m| m.role == ModelMessageRole::Tool)
         .map(|m| m.content.plain_text())
         .collect();
-    assert_eq!(outputs.len(), 3);
+    assert_eq!(outputs.len(), 4);
     assert!(outputs[0].contains("last requested tool was unavailable"));
     assert!(outputs[1].contains("last tool request had invalid arguments"));
     assert!(outputs[2].contains("stopped before requesting any tools"));
+    assert!(outputs[2].contains("Node.js require, fs, and console.log are unavailable"));
+    assert!(outputs[2].contains("await tools.call(name, args); return r.output;"));
+    assert!(outputs[3].contains("{output: string, exit_code, images}"));
+    assert!(outputs[3].contains("File text is r.output"));
+    assert!(outputs[3].contains("explicitly return"));
+    assert!(outputs[3].contains("(4 completed)"));
     assert!(outputs.iter().all(|output| !output.contains("unreleased")));
 }
 
@@ -602,16 +633,34 @@ impl ModelProvider for LifecycleProvider {
         let mut seen = self.requests.lock().unwrap();
         let response = match seen.len() {
             0 => json!({"op":"start","code":"park"}),
-            1 => json!({"op":"wait","cell_id":"00000000-0000-0000-0000-000000000000"}),
+            1 => {
+                seen.push(request);
+                return turn(vec![
+                    ProviderEvent::ToolCallRequested {
+                        call_id: "cell1".into(),
+                        name: "code.exec".into(),
+                        arguments: json!({"op":"wait","cell_id":"00000000-0000-0000-0000-000000000000"}),
+                    },
+                    cell("conflict", "unreleased-conflicting-source"),
+                ]);
+            }
             2 => {
+                // Recover the arguments from the conflict even if the model
+                // no longer has the original start response in context.
                 let message = request
                     .messages
                     .iter()
-                    .find(|message| message.tool_call_id.as_deref() == Some("cell0"))
+                    .find(|message| message.tool_call_id.as_deref() == Some("conflict"))
                     .unwrap();
-                let started: Value = serde_json::from_str(&message.content.plain_text()).unwrap();
-                assert_eq!(started["status"], "running");
-                json!({"op":if self.cancel {"cancel"} else {"wait"}, "cell_id":started["cell_id"]})
+                let error: Value = serde_json::from_str(&message.content.plain_text()).unwrap();
+                let hint = error["data"]["error"]["message"].as_str().unwrap();
+                let (_, arguments) = hint.rsplit_once("send ").unwrap();
+                let mut recovered: Value = serde_json::from_str(arguments).unwrap();
+                assert_eq!(recovered["op"], "wait");
+                if self.cancel {
+                    recovered["op"] = json!("cancel");
+                }
+                recovered
             }
             _ => {
                 seen.push(request);
@@ -681,7 +730,14 @@ async fn outstanding_cells_are_owner_bound_and_wait_or_cancel_without_duplicate_
             .map(|m| m.content.plain_text())
             .collect::<Vec<_>>();
         assert!(outputs[1].contains("no outstanding cell"));
-        let settled: Value = serde_json::from_str(&outputs[2]).unwrap();
+        let started: Value = serde_json::from_str(&outputs[0]).unwrap();
+        let id = started["cell_id"].as_str().unwrap();
+        assert_eq!(started["status"], "running");
+        assert!(!outputs[1].contains(id));
+        assert!(outputs[2].contains(id));
+        assert!(!outputs[2].contains("unreleased-conflicting-source"));
+        let settled: Value = serde_json::from_str(&outputs[3]).unwrap();
+        assert_eq!(settled["cell_id"], id);
         assert_eq!(
             settled["status"],
             if cancel { "cancelled" } else { "completed" }

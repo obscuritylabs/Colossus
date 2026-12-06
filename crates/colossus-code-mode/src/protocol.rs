@@ -10,6 +10,17 @@ pub(super) const FRAME_LIMIT: usize = 1024 * 1024;
 const OPERATIONS: u32 = 64;
 const COMPUTE_TIME: Duration = Duration::from_secs(30);
 
+pub(super) const COMPUTE_BUDGET_VERSION: u32 = 2;
+/// The worker announces its framing version only after its containment is active.
+pub const WORKER_PROTOCOL_VERSION: u32 = COMPUTE_BUDGET_VERSION;
+
+/// Versions for which the host can interpret every terminal outcome before
+/// sending source or admitting a child operation.
+#[must_use]
+pub const fn supports_worker_protocol(version: u32) -> bool {
+    matches!(version, 1 | WORKER_PROTOCOL_VERSION)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum FromWorker {
@@ -26,6 +37,7 @@ pub(super) enum FromWorker {
     Failed {
         message: String,
     },
+    ComputeBudgetExceeded {},
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,12 +130,10 @@ pub async fn evaluate_stream<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin 
         return Err(ToolError::Failed("code-mode source limit exceeded".into()));
     }
     let mut remaining = COMPUTE_TIME;
-    if !matches!(
-        guarded(control, &mut remaining, receive(&mut input)).await?,
-        FromWorker::Ready { version: 1 }
-    ) {
-        return Err(ToolError::Failed("unsupported code-mode protocol".into()));
-    }
+    let version = match guarded(control, &mut remaining, receive(&mut input)).await? {
+        FromWorker::Ready { version } if supports_worker_protocol(version) => version,
+        _ => return Err(ToolError::Failed("unsupported code-mode protocol".into())),
+    };
     guarded(
         control,
         &mut remaining,
@@ -143,6 +153,9 @@ pub async fn evaluate_stream<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin 
             .map_err(|e| unsettled(dispatched, e))?
         {
             FromWorker::Done { output } if output.len() <= OUTPUT_LIMIT => return Ok(output),
+            FromWorker::ComputeBudgetExceeded {} if version >= COMPUTE_BUDGET_VERSION => {
+                return Err(ToolError::CodeComputeBudgetExceeded);
+            }
             FromWorker::Failed { message } if message.len() <= OUTPUT_LIMIT => {
                 return Err(ToolError::Failed(message));
             }
