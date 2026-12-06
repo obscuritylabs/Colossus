@@ -47,9 +47,11 @@ pub use gateway::*;
 mod mcp_tasks;
 
 mod builtin;
+mod code_workspace;
 #[cfg(test)]
 use builtin::default_obligations;
 pub use builtin::*;
+pub use code_workspace::{CodeWorkspacePlacement, with_code_workspace};
 
 mod approval;
 pub use approval::*;

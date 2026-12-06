@@ -1572,9 +1572,10 @@ impl AgentService {
                             .sum::<u64>(),
                     ),
                 });
+                let workspace_offered = crate::code_mode::workspace_offered(&turn_definitions);
                 let validation = if turn_offered_tools.contains(call.name.as_str()) {
                     if call.name == colossus_tools::CODE_EXEC {
-                        colossus_tools::code_cell_request(&call).map(|_| ())
+                        crate::code_mode::validate_offered_cell(&call, workspace_offered)
                     } else {
                         self.tools.validate(&call).and_then(|_| {
                             validate_plan_write_once(
@@ -1730,6 +1731,7 @@ impl AgentService {
                                     &turn_eligible,
                                     control.expect("run owns a control"),
                                     crate::code_mode::CodeCellRun {
+                                        workspace_offered,
                                         dispatch_call_id: &call.call_id,
                                         budget: &mut call_budget,
                                         stream_id: &stream_id,

@@ -116,7 +116,7 @@ fn ambient_executable_in(root: &Path, requested: &Path) -> Option<PathBuf> {
     })
 }
 
-fn canonical_executable(path: &Path) -> Option<PathBuf> {
+pub(super) fn canonical_executable(path: &Path) -> Option<PathBuf> {
     let path = fs::canonicalize(path).ok().filter(|path| path.is_file())?;
     #[cfg(unix)]
     {
@@ -478,6 +478,7 @@ impl GatewayToolExecutor {
         context: ExecutionContext,
         path: PathBuf,
         content: Value,
+        workspace: Option<&process_sessions::code_workspace::WorkspaceAction>,
     ) -> Result<String, ToolError> {
         let mut request = effect_request(
             model_actor(call, &context),
@@ -488,10 +489,8 @@ impl GatewayToolExecutor {
         request.capabilities = vec!["filesystem.write".into()];
         request.context = context;
         let result = self
-            .gateway
-            .execute(request, self.filesystem.as_ref())
-            .await
-            .map_err(tool_gateway_error)?;
+            .execute_workspace_effect(request, self.filesystem.as_ref(), workspace)
+            .await?;
         let output = String::from_utf8(result.bytes)
             .map_err(|_| ToolError::Failed("filesystem mutation returned non-UTF-8".into()))?;
         serde_json::from_str::<Value>(&output)
@@ -762,6 +761,19 @@ impl GatewayToolExecutor {
         executable: PathBuf,
         spec: ProcessSpec,
     ) -> Result<ProcessToolOutput, ToolError> {
+        self.execute_process_tool_scoped(call, context, action, executable, spec, None)
+            .await
+    }
+
+    pub(super) async fn execute_process_tool_scoped(
+        &self,
+        call: &ToolCall,
+        context: ExecutionContext,
+        action: &str,
+        executable: PathBuf,
+        spec: ProcessSpec,
+        workspace: Option<&process_sessions::code_workspace::WorkspaceAction>,
+    ) -> Result<ProcessToolOutput, ToolError> {
         let cwd = spec.cwd.clone();
         let args = spec.args.clone();
         let mut request = effect_request(
@@ -776,15 +788,14 @@ impl GatewayToolExecutor {
         }
         request.context = context;
         let result = self
-            .gateway
-            .execute(
+            .execute_workspace_effect(
                 request,
                 self.process
                     .as_deref()
                     .ok_or_else(|| ToolError::Failed("process adapter is unavailable".into()))?,
+                workspace,
             )
-            .await
-            .map_err(tool_gateway_error)?;
+            .await?;
         let value: Value = serde_json::from_slice(&result.bytes)
             .map_err(|error| ToolError::Failed(format!("invalid process result: {error}")))?;
         let decode = |field: &str| -> Result<String, ToolError> {

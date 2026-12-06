@@ -231,6 +231,7 @@ fn proxy_environment_overrides_both_unix_spellings() {
 
 fn helper_job_fixture() -> SandboxJob {
     SandboxJob {
+        workspace_identity: None,
         schema_version: 2,
         streaming: false,
         cancel_only: false,
@@ -626,6 +627,7 @@ fn linux_process_usage_counts_threaded_program_once() {
 fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
     for backend in ["external", "danger_full_access"] {
         let job = SandboxJob {
+            workspace_identity: None,
             schema_version: 2,
             streaming: false,
             cancel_only: false,
@@ -954,6 +956,7 @@ fn oci_profile_applies_resource_and_privilege_limits_without_argv_secrets() {
     obligations.allowed_environment.push("TOKEN".into());
     let job = SandboxJob {
         streaming: false,
+        workspace_identity: None,
         cancel_only: false,
         deadline_unix_ms: None,
         schema_version: 1,

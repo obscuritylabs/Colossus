@@ -48,13 +48,13 @@ pub fn legacy_code_tools_recoverable(
         ToolInterface::CodeOnly => registered,
         _ => return false,
     };
-    previous_projection_matches(
-        frozen,
-        ProviderReplayToolScope {
-            interface,
-            eligible,
-        },
-    )
+    let scope = ProviderReplayToolScope {
+        interface,
+        eligible,
+    };
+    // Modern declarations can also need strict reconstruction at settlement.
+    frozen == project_tool_interface(eligible, interface)
+        || previous_projection_matches(frozen, scope)
 }
 
 fn previous_projection_matches(
@@ -69,7 +69,9 @@ fn previous_projection_matches(
     } else {
         &[]
     };
-    visible_children == expected_children && *cell == previous_cell_definition(scope)
+    visible_children == expected_children
+        && (*cell == super::cell_definition(scope.eligible, scope.interface)
+            || *cell == previous_cell_definition(scope))
 }
 
 fn previous_cell_definition(scope: ProviderReplayToolScope<'_>) -> ModelToolDefinition {

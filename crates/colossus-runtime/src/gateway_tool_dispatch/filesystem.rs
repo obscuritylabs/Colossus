@@ -6,6 +6,8 @@ impl GatewayToolExecutor {
         call: ToolCall,
         context: ExecutionContext,
     ) -> Result<ToolResult, ToolError> {
+        let workspace = self.workspace_action(&call, &context)?;
+        let run_root = workspace.as_ref().and_then(|action| action.root());
         let exit_code = 0;
         let output = match call.name.as_str() {
             "echo" => bounded_tool_text(required_tool_string(&call, "text")?, 32_768),
@@ -64,8 +66,12 @@ impl GatewayToolExecutor {
             }
             "filesystem.read" => {
                 let ambient = self.danger_full_access(&context);
-                let path =
-                    self.model_read_path(required_tool_string(&call, "path")?, &context, ambient)?;
+                let input = required_tool_string(&call, "path")?;
+                let path = if let Some(root) = run_root {
+                    run_file_path(root, input)?
+                } else {
+                    self.model_read_path(input, &context, ambient)?
+                };
                 let mut request = effect_request(
                     model_actor(&call, &context),
                     "filesystem.read",
@@ -75,10 +81,8 @@ impl GatewayToolExecutor {
                 request.capabilities = vec!["filesystem.read".into()];
                 request.context = context.clone();
                 let result = self
-                    .gateway
-                    .execute(request, self.filesystem.as_ref())
-                    .await
-                    .map_err(tool_gateway_error)?;
+                    .execute_workspace_effect(request, self.filesystem.as_ref(), workspace.as_ref())
+                    .await?;
                 bounded_tool_text(
                     &String::from_utf8(result.bytes).map_err(|_| {
                         ToolError::Failed("filesystem.read returned non-UTF-8".into())
@@ -137,12 +141,14 @@ impl GatewayToolExecutor {
             }
             "filesystem.write" => {
                 let ambient = self.danger_full_access(&context);
-                let path = model_resource_path(
-                    &self.workspace,
-                    required_tool_string(&call, "path")?,
-                    ambient,
-                )?;
-                let display_path = display_resource_path(&self.workspace, &path, ambient)?;
+                let input = required_tool_string(&call, "path")?;
+                let path = if let Some(root) = run_root {
+                    run_file_path(root, input)?
+                } else {
+                    model_resource_path(&self.workspace, input, ambient)?
+                };
+                let display_path =
+                    display_resource_path(run_root.unwrap_or(&self.workspace), &path, ambient)?;
                 self.execute_filesystem_mutation(
                     &call,
                     context,
@@ -153,6 +159,7 @@ impl GatewayToolExecutor {
                         "text": required_tool_string(&call, "content")?,
                         "mode": required_tool_string(&call, "mode")?,
                     }),
+                    workspace.as_ref(),
                 )
                 .await?
             }
@@ -175,6 +182,7 @@ impl GatewayToolExecutor {
                         "new": required_tool_string(&call, "new")?,
                         "replace_all": optional_tool_bool(&call, "replace_all")?.unwrap_or(false),
                     }),
+                    None,
                 )
                 .await?
             }
@@ -188,4 +196,31 @@ impl GatewayToolExecutor {
             exit_code,
         })
     }
+}
+
+/// Preserve the lexical child path for no-follow opens at permit consumption.
+fn run_file_path(root: &Path, input: &str) -> Result<PathBuf, ToolError> {
+    let relative = Path::new(input);
+    if relative.as_os_str().is_empty()
+        || relative.file_name().is_none()
+        || input.contains('\0')
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(ToolError::Denied(
+            "Code Mode files require a relative path within the run workspace".into(),
+        ));
+    }
+    #[cfg(windows)]
+    for part in relative.iter() {
+        let text = part.to_string_lossy();
+        if text.contains(':')
+            || text.ends_with(['.', ' '])
+            || colossus_windows_native::is_dos_device_name(part)
+        {
+            return Err(ToolError::Denied("invalid Code Mode file name".into()));
+        }
+    }
+    Ok(root.join(relative))
 }

@@ -63,9 +63,9 @@ impl ApprovalProvider for AcpApprovalProvider {
             return Ok(None);
         }
         let approval_id = format!("approval:{}", request.request_id);
-        let title = request.context.code_cell.as_ref().map_or_else(
+        let title = request.context.code_child_approval_label().map_or_else(
             || format!("Approval required: {}", request.action),
-            |child| format!("Approve {} for {}", request.action, child.approval_label()),
+            |label| format!("Approve {} for {label}", request.action),
         );
         let details = if let Some(context) = command_context {
             if context.validate().is_err() {

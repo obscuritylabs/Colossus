@@ -211,13 +211,15 @@ impl SandboxProcessExecutor {
         let mut spec: ProcessSpec = serde_json::from_value(request.content.clone())
             .map_err(|error| adapter_failure(format!("invalid process request: {error}")))?;
         let mut job_obligations = permit.obligations().clone();
+        let workspace_identity =
+            code_workspace::restrict_process(request, &spec, &mut job_obligations)?;
         self.protected.restrict_process(&mut job_obligations)?;
-        validate_process_spec(&spec, &request.resource, permit.obligations())?;
+        validate_process_spec(&spec, &request.resource, &job_obligations)?;
         validate_stdin_completion(&spec, &request.action)?;
         #[cfg(windows)]
         windows_shell::prepare_arguments(&mut spec, request, &job_obligations)?;
         #[cfg(not(windows))]
-        normalize_path_arguments(&mut spec, permit.obligations())?;
+        normalize_path_arguments(&mut spec, &job_obligations)?;
         if permit.obligations().sandbox_backend
             == SandboxBoundaryMode::DangerFullAccess.as_backend()
         {
@@ -307,10 +309,14 @@ impl SandboxProcessExecutor {
         let streaming = observer.is_some();
         let cancel_only = !streaming && interruption.is_some();
         let control_pipe = streaming || cancel_only;
+        // Workspace commands may already have changed persistent run or host
+        // files. A missing terminal receipt must close the cell even in batch runs.
+        let require_terminal_receipt = cancel_only || request.context.code_workspace.is_some();
         job_obligations.timeout_ms = effective_timeout_ms;
         job_obligations.max_output_bytes = effective_output_bytes;
         let temporary_root = sandbox_temporary_root(&job_obligations.sandbox_backend)?;
         let job = SandboxJob {
+            workspace_identity,
             schema_version: if cancel_only {
                 4
             } else if streaming {
@@ -421,7 +427,7 @@ impl SandboxProcessExecutor {
                     )));
                 }
                 cleanup_guard.disarm();
-                return Err(if cancel_only {
+                return Err(if require_terminal_receipt {
                     ExecutionError::OutcomeUnknown(format!("sandbox helper wait failed: {error}"))
                 } else {
                     adapter_failure(error)
@@ -441,7 +447,7 @@ impl SandboxProcessExecutor {
                 ));
             }
             cleanup_guard.disarm();
-            if cancel_only {
+            if require_terminal_receipt {
                 return Err(ExecutionError::OutcomeUnknown(
                     "sandbox helper failed before process cleanup was confirmed".into(),
                 ));
@@ -466,7 +472,7 @@ impl SandboxProcessExecutor {
                     )));
                 }
                 cleanup_guard.disarm();
-                if cancel_only {
+                if require_terminal_receipt {
                     return Err(ExecutionError::OutcomeUnknown(
                         "sandbox helper result could not confirm process cleanup".into(),
                     ));
@@ -485,9 +491,19 @@ impl SandboxProcessExecutor {
             ));
         }
         if result.timed_out {
+            if request.context.code_workspace.is_some() {
+                return Err(ExecutionError::OutcomeUnknown(
+                    "workspace command timed out; prior file changes may exist".into(),
+                ));
+            }
             return Err(adapter_failure("sandboxed process exceeded its timeout"));
         }
         if let Some(limit) = &result.resource_limit_exceeded {
+            if request.context.code_workspace.is_some() {
+                return Err(ExecutionError::OutcomeUnknown(format!(
+                    "workspace command reached its {limit} limit; prior file changes may exist"
+                )));
+            }
             return Err(adapter_failure(format!(
                 "sandboxed process exceeded its {limit} limit"
             )));
@@ -772,6 +788,8 @@ pub(super) fn normalize_path_arguments(
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SandboxJob {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) workspace_identity: Option<String>,
     pub(super) schema_version: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) streaming: bool,

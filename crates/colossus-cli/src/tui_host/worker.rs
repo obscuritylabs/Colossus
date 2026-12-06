@@ -197,7 +197,14 @@ impl WorkerPromptHandler for TuiWorkerPromptHandler {
                 };
                 (
                     InteractivePromptKind::Approval,
-                    with_code_cell_approval(document, child.as_ref()),
+                    with_code_cell_approval(
+                        document,
+                        child.map(|child| {
+                            child.approval_label_for_call(
+                                prompt.details.get("causation_id").and_then(Value::as_str),
+                            )
+                        }),
+                    ),
                 )
             }
             WorkerPromptKind::SandboxBoundaryAcknowledgement => {

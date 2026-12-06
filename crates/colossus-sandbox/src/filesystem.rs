@@ -40,6 +40,29 @@ impl EffectExecutor for FilesystemExecutor {
         protected.check_path(&target)?;
         let max_output =
             usize::try_from(permit.obligations().max_output_bytes).map_err(adapter_failure)?;
+        let verify_after_effect = || {
+            protected.revalidate().map_err(|error| {
+                if request.context.code_workspace.is_some() && request.action == "filesystem.write"
+                {
+                    code_workspace::unconfirmed_write()
+                } else {
+                    error
+                }
+            })
+        };
+        if let Some(root) =
+            code_workspace::root_for(request, permit.obligations(), &request.action)?
+        {
+            if Path::new(&request.resource) != target {
+                return Err(adapter_failure(
+                    "workspace file paths must not resolve through links",
+                ));
+            }
+            let result =
+                code_workspace::file_effect(&root, &target, request, max_output, &protected)?;
+            verify_after_effect()?;
+            return Ok(result);
+        }
         let result = match request.action.as_str() {
             "filesystem.read" | "filesystem.read_run_input" | "filesystem.read_image" => {
                 let file = fs::File::open(&target).map_err(adapter_failure)?;
@@ -115,7 +138,7 @@ impl EffectExecutor for FilesystemExecutor {
             }
             _ => Err(adapter_failure("unsupported filesystem action")),
         }?;
-        protected.revalidate()?;
+        verify_after_effect()?;
         Ok(result)
     }
 }
@@ -464,11 +487,27 @@ pub(super) fn write_file(
         });
     }
 
+    let existing = existing_text(target, max_output, protected)?;
+    let (updated, create_only, result) =
+        prepare_text_mutation(target, content, existing, max_output)?;
+    if create_only {
+        atomic_create(target, updated.as_bytes())?;
+    } else {
+        atomic_write(target, updated.as_bytes())?;
+    }
+    Ok(result)
+}
+
+pub(super) fn prepare_text_mutation(
+    target: &Path,
+    content: &Value,
+    existing: Option<String>,
+    max_output: usize,
+) -> Result<(String, bool, QuarantinedEffectResult), ExecutionError> {
     let operation = content
         .get("operation")
         .and_then(Value::as_str)
         .unwrap_or("write");
-    let existing = existing_text(target, max_output, protected)?;
     let (updated, replacements, create_only) = match operation {
         "write" => {
             let supplied = content
@@ -553,16 +592,15 @@ pub(super) fn write_file(
         result["replacements"] = json!(replacements);
     }
     let encoded = bounded_json_bytes(&result, max_output)?;
-    if create_only {
-        atomic_create(target, updated.as_bytes())?;
-    } else {
-        atomic_write(target, updated.as_bytes())?;
-    }
-    Ok(QuarantinedEffectResult {
-        media_type: "application/json".into(),
-        bytes: encoded,
-        effect_succeeded: true,
-    })
+    Ok((
+        updated,
+        create_only,
+        QuarantinedEffectResult {
+            media_type: "application/json".into(),
+            bytes: encoded,
+            effect_succeeded: true,
+        },
+    ))
 }
 
 pub(super) fn preview_patch(

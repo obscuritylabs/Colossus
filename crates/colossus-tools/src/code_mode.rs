@@ -1,4 +1,5 @@
 use super::*;
+use colossus_contracts::CodeWorkspaceTarget;
 
 /// Model-visible invocation of a bounded JavaScript cell.
 pub const CODE_EXEC: &str = "code.exec";
@@ -57,6 +58,17 @@ pub enum CodeCellRequest<'a> {
     Wait(&'a str, u64),
     /// Dispose of an outstanding cell without dispatching more effects.
     Cancel(&'a str),
+    /// Execute in the run workspace through authorized child tools.
+    Workspace(WorkspaceCellRequest),
+}
+
+/// Validated foreground workspace input. The selected target is supplied by the
+/// run owner on each workspace child operation, never by guest JavaScript.
+pub struct WorkspaceCellRequest {
+    /// Runtime authority for workspace-scoped children.
+    pub target: CodeWorkspaceTarget,
+    /// JavaScript source (string) or the argument object for a single shell call.
+    pub input: Value,
 }
 
 /// Full agent declaration. Single-shot Research selection uses its own narrower schema.
@@ -72,10 +84,113 @@ pub fn agent_code_mode_definition() -> ModelToolDefinition {
     tool
 }
 
+/// Extend the existing evaluator declaration only when shell.run is eligible.
+pub fn add_workspace_cell_definition(tool: &mut ModelToolDefinition) {
+    tool.description.push_str(" To run OS commands in a persistent run workspace send {op:'workspace',argv:[...],justification:'...'}. Use {op:'workspace',code:'...'} for workspace.exec, readText and writeText. See tools.describe('code.exec') for staging files and host access.");
+    let properties = &mut tool.input_schema["properties"];
+    properties["op"]["enum"] = json!(["start", "wait", "cancel", "workspace"]);
+    properties["target"] = json!({"type":"string","enum":["isolated","host"]});
+    properties["command"] = json!({"type":"string","minLength":1,"maxLength":65536});
+    properties["argv"] = json!({"type":"array","minItems":1,"maxItems":256,"items":{"type":"string","maxLength":65536}});
+    properties["justification"] = json!({"type":"string","minLength":1,"maxLength":512});
+}
+
+/// Validate foreground-only execution arguments before planning a workspace
+/// child. The ordinary registered shell schema and policy are also checked.
+pub fn validate_workspace_exec(arguments: &Value) -> Result<(), ToolError> {
+    let invalid = || ToolError::InvalidArguments {
+        tool: CODE_EXEC.into(),
+        message:
+            "workspace.exec requires exactly one of command or argv and a nonempty justification"
+                .into(),
+    };
+    let args = arguments.as_object().ok_or_else(invalid)?;
+    if args
+        .keys()
+        .any(|k| !matches!(k.as_str(), "command" | "argv" | "justification"))
+        || !args
+            .get("justification")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 512)
+    {
+        return Err(invalid());
+    }
+    match (args.get("command"), args.get("argv")) {
+        (Some(Value::String(s)), None) if !s.trim().is_empty() && s.len() <= 65_536 => Ok(()),
+        (None, Some(Value::Array(a)))
+            if (1..=256).contains(&a.len())
+                && a.first()
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+                && a.iter().all(Value::is_string)
+                && a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::len)
+                    .sum::<usize>()
+                    <= 65_536 =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn workspace_request(
+    args: &serde_json::Map<String, Value>,
+) -> Result<CodeCellRequest<'_>, ToolError> {
+    let invalid = || ToolError::InvalidArguments {
+        tool: CODE_EXEC.into(),
+        message: "workspace requires code or a command with justification and an optional target"
+            .into(),
+    };
+    let target = match args.get("target") {
+        None => CodeWorkspaceTarget::Isolated,
+        Some(Value::String(t)) if t == "isolated" => CodeWorkspaceTarget::Isolated,
+        Some(Value::String(t)) if t == "host" => CodeWorkspaceTarget::Host,
+        _ => return Err(invalid()),
+    };
+    let input = if let Some(source) = args.get("code") {
+        if args
+            .keys()
+            .any(|key| !matches!(key.as_str(), "op" | "code" | "target"))
+            || !source
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty() && s.len() <= 65_536)
+        {
+            return Err(invalid());
+        }
+        source.clone()
+    } else {
+        if args.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "op" | "target" | "command" | "argv" | "justification"
+            )
+        }) {
+            return Err(invalid());
+        }
+        let input = Value::Object(
+            args.iter()
+                .filter(|(k, _)| k.as_str() != "op" && k.as_str() != "target")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        );
+        validate_workspace_exec(&input)?;
+        input
+    };
+    Ok(CodeCellRequest::Workspace(WorkspaceCellRequest {
+        target,
+        input,
+    }))
+}
+
 /// Validate the actual argument combination before spawning, polling, or cancelling a worker.
 pub fn code_cell_request(call: &ToolCall) -> Result<CodeCellRequest<'_>, ToolError> {
     let invalid = || {
-        ToolError::InvalidArguments { tool: CODE_EXEC.into(), message:"expected {code}, {op:'start',code}, {op:'wait',cell_id,wait_ms?} or {op:'cancel',cell_id}".into() }
+        ToolError::InvalidArguments {
+        tool: CODE_EXEC.into(),
+        message: "expected {code}, {op:'start',code}, {op:'wait',cell_id,wait_ms?} or {op:'cancel',cell_id}; check tools.describe('code.exec') for available operations".into(),
+    }
     };
     if call.name != CODE_EXEC {
         return Err(ToolError::Unknown(call.name.clone()));
@@ -94,6 +209,7 @@ pub fn code_cell_request(call: &ToolCall) -> Result<CodeCellRequest<'_>, ToolErr
             .ok_or_else(invalid)
     };
     match args.get("op") {
+        Some(op) if op == "workspace" => workspace_request(args),
         None if args.len() == 1 => Ok(CodeCellRequest::Execute(code()?)),
         Some(op) if op == "start" && args.len() == 2 => Ok(CodeCellRequest::Start(code()?)),
         Some(op) if op == "cancel" && args.len() == 2 => Ok(CodeCellRequest::Cancel(id()?)),

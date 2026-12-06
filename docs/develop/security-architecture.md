@@ -257,6 +257,36 @@ uses its ordinary runtime dispatcher and approval target. A child denial or
 uncertain outcome closes the cell. The journal records child outcomes even
 when the caller disconnects or later code fails.
 
+When the eligible catalog includes `shell.run`, the agent service can also
+admit a workspace cell. Its explicit process and file operations become ordinary
+children in the run owner's gateway. The evaluator holds no OS handle. The
+owner checks the live run and session and binds a fresh owner-private OS temp
+directory outside the project across approval and foreground execution. Windows
+uses the account's verified private profile as the scratch parent. The
+built-in policy derives access to that one directory only for an eligible
+child whose project grant covers the requested access. An external OPA policy
+receives the trusted target in `input.code_workspace` and, for an isolated
+child, the selected `project` and the exact run `root`. The process adapter narrows the signed job
+to one writable directory, previously granted external executables and
+approved Unix read-only resources outside the selected project. The
+native backend supplies its OS runtime dependencies. Scoped filesystem effects
+open files relative to the retained directory and enforce the child permit.
+Run settlement retires the directory. Work intended to survive settlement must
+be saved to an authorized project destination.
+
+Linux and macOS refuse projects overlapping the OS library directories that
+their native backend must read. On Windows the AppContainer gains access to
+the run directory for the lifetime of the job. Colossus gives it no project
+grant. Windows ACLs that already make files readable to AppContainers still
+apply. A project containing sensitive files needs the same private ACLs as
+other Windows sandboxed work.
+
+The host target requires the session's acknowledged full-access backend and
+an ambient resource permit. The isolated target requires a native enforcing
+backend. An OCI daemon would need a separately bound volume before it could
+implement the same directory identity guarantee. An ordinary JavaScript cell
+continues to reach the OS only through its eligible tools.
+
 The runtime can display compact argument signatures for a small eligible
 built-in catalog. It formats those signatures from recognized host schemas.
 Dynamic descriptions and complex schemas remain available through explicit

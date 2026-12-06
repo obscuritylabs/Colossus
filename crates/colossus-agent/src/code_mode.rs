@@ -2,7 +2,7 @@
 
 use super::*;
 use colossus_contracts::{
-    CodeCellLineage, ModelImageReference, ModelToolDefinition, ToolInterface,
+    CodeCellLineage, CodeWorkspaceTarget, ModelImageReference, ModelToolDefinition, ToolInterface,
 };
 use colossus_ports::{CodeModeBroker, CodeModeOperation, ProviderReplayToolScope};
 use colossus_tools::CODE_EXEC;
@@ -11,8 +11,34 @@ use std::collections::BTreeMap;
 mod lifecycle;
 mod replay;
 mod signatures;
+mod workspace;
 pub(super) use lifecycle::CodeCells;
 pub use replay::{legacy_code_tools_recoverable, replay_tools_match};
+
+/// Protected continuations can carry an older wrapper for the same child ceiling.
+pub(super) fn workspace_offered(definitions: &[ModelToolDefinition]) -> bool {
+    definitions
+        .iter()
+        .find(|tool| tool.name == CODE_EXEC)
+        .and_then(|tool| tool.input_schema.pointer("/properties/op/enum"))
+        .and_then(Value::as_array)
+        .is_some_and(|ops| ops.iter().any(|op| op == "workspace"))
+}
+
+pub(super) fn validate_offered_cell(
+    call: &ToolCall,
+    workspace_offered: bool,
+) -> Result<(), ToolError> {
+    match colossus_tools::code_cell_request(call)? {
+        colossus_tools::CodeCellRequest::Workspace(_) if !workspace_offered => {
+            Err(ToolError::InvalidArguments {
+                tool: CODE_EXEC.into(),
+                message: "workspace was not offered on this turn".into(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
 
 pub(super) fn model_instructions(
     base: &str,
@@ -43,6 +69,19 @@ pub fn project_tool_interface(
     } else {
         Vec::new()
     };
+    let mut cell = cell_definition(eligible, interface);
+    if workspace::available(eligible) {
+        colossus_tools::add_workspace_cell_definition(&mut cell);
+    }
+    tools.push(cell);
+    tools
+}
+
+// The 0f2494b4 declaration is also the canonical protected-replay projection.
+fn cell_definition(
+    eligible: &[ModelToolDefinition],
+    interface: ToolInterface,
+) -> ModelToolDefinition {
     let mut cell = colossus_tools::agent_code_mode_definition();
     // Hybrid already advertises every eligible schema directly.
     let mut discovery_example = "";
@@ -56,8 +95,7 @@ pub fn project_tool_interface(
     }
     bind_code_catalog(&mut cell, eligible, interface);
     cell.description.push_str(discovery_example);
-    tools.push(cell);
-    tools
+    cell
 }
 
 fn bind_code_catalog(
@@ -154,6 +192,7 @@ impl CodeCellState {
 }
 
 pub(super) struct CodeCellRun<'a, 'observer> {
+    pub(super) workspace_offered: bool,
     pub(super) dispatch_call_id: &'a str,
     pub(super) budget: &'a mut ToolCallBudget,
     pub(super) stream_id: &'a str,
@@ -232,6 +271,7 @@ struct CellProgress {
     last_catalog_hint: Option<&'static str>,
     state: CodeCellState,
     images: Vec<(String, ModelImageReference)>,
+    workspace: Option<workspace::WorkspaceState>,
 }
 
 #[async_trait]
@@ -265,7 +305,8 @@ impl CodeModeBroker for CellBroker<'_, '_> {
             CodeModeOperation::Search { query } => search_code_tools(self.eligible, &query),
             // The harness reserves this name. Describing the evaluator exposes
             // static help only; it never adds it to the callable child catalog.
-            CodeModeOperation::Describe { name } if name == CODE_EXEC => Ok(json!({
+            CodeModeOperation::Describe { name } if name == CODE_EXEC => {
+                let mut help = json!({
                 "name": CODE_EXEC,
                 "background": {
                     "start": {"op": "start", "code": "return 1;"},
@@ -275,7 +316,12 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                 },
                 "scratch": "Use await store(key,value) and await load(key) for small JSON values across successful cells in this run.",
                 "results": "Each child returns {output,exit_code,images}. Parse JSON text with JSON.parse(result.output). For a released image return {colossus_image_handle:result.images[0],output:'caption'}."
-            })),
+                });
+                if self.run.workspace_offered && workspace::available(self.eligible) {
+                    help["workspace"] = workspace::help();
+                }
+                Ok(help)
+            }
             CodeModeOperation::Describe { name } => {
                 describe_code_tool(self.eligible, &name).map(|mut description| {
                     description["result_schema"] = json!({
@@ -299,9 +345,10 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                     description
                 })
             }
-            CodeModeOperation::Call { name, arguments } => {
-                self.call(name, arguments).await.map_err(safe_cell_error)
-            }
+            CodeModeOperation::Call { name, arguments } => self
+                .dispatch_cell_call(name, arguments)
+                .await
+                .map_err(safe_cell_error),
         };
         match &result {
             Err(ToolError::OutcomeUnknown(reason)) => {
@@ -399,14 +446,25 @@ impl CellProgress {
 }
 
 impl CellBroker<'_, '_> {
-    async fn call(&mut self, name: String, arguments: Value) -> Result<Value, ToolError> {
+    async fn call(
+        &mut self,
+        name: String,
+        arguments: Value,
+        workspace: Option<CodeWorkspaceTarget>,
+    ) -> Result<Value, ToolError> {
         if name == CODE_EXEC || !self.eligible.iter().any(|tool| tool.name == name) {
             return Err(ToolError::Unknown(
                 "tool is unavailable in this cell".into(),
             ));
         }
         let child = ToolCall {
-            call_id: Uuid::now_v7().to_string(),
+            call_id: format!(
+                "{}{}",
+                workspace
+                    .map(CodeWorkspaceTarget::child_call_prefix)
+                    .unwrap_or_default(),
+                Uuid::now_v7()
+            ),
             name,
             arguments,
         };
@@ -415,6 +473,7 @@ impl CellBroker<'_, '_> {
         self.run.budget.take_child()?;
         self.progress.ordinal += 1;
         let mut context = self.context.clone();
+        context.code_workspace = workspace;
         context.causation_id = Some(child.call_id.clone());
         context.code_cell = Some(CodeCellLineage {
             cell_id: self.cell_id.into(),

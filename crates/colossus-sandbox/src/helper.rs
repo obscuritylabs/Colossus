@@ -210,8 +210,30 @@ pub(super) fn native_command(job: &SandboxJob) -> Result<Command, SandboxHelperE
             "native kernel sandbox is unavailable".into(),
         ));
     }
+    let workspace = code_workspace::native_root(job)?;
     let mut capabilities = CapabilitySet::new();
     for grant in &job.obligations.filesystem {
+        if workspace.is_some() && grant.mode == "write" {
+            if Path::new(&grant.root) != job.process.cwd {
+                return Err(SandboxHelperError::InvalidJob(
+                    "unexpected writable workspace grant".into(),
+                ));
+            }
+            // Landlock opens the descriptor-backed cwd when installing the rule.
+            // Seatbelt applies its literal subpath to the resolved file at access time.
+            #[cfg(target_os = "linux")]
+            let path = PathBuf::from("/proc/self/cwd");
+            #[cfg(target_os = "macos")]
+            let path = job.process.cwd.clone();
+            capabilities.add_fs(nono::capability::FsCapability {
+                original: path.clone(),
+                resolved: path,
+                access: AccessMode::ReadWrite,
+                is_file: false,
+                source: nono::capability::CapabilitySource::System,
+            });
+            continue;
+        }
         let path = fs::canonicalize(&grant.root)
             .map_err(|error| SandboxHelperError::Setup(error.to_string()))?;
         let access = if grant.mode == "write" {
@@ -253,6 +275,9 @@ pub(super) fn native_command(job: &SandboxJob) -> Result<Command, SandboxHelperE
         .map_err(|error| SandboxHelperError::Setup(format!("native apply: {error}")))?;
     let mut command = Command::new(&job.executable);
     configure_command(&mut command, job);
+    if workspace.is_some() {
+        command.current_dir(".");
+    }
     Ok(command)
 }
 
@@ -732,6 +757,54 @@ pub(super) fn supervise_windows_job(
     .map_err(|error| SandboxHelperError::Setup(format!("AppContainer profile: {error}")))?;
     let mut profile = WindowsProfileGuard(Some(profile));
     let package = &profile.0.as_ref().expect("profile is present").sid;
+    let mut workspace_acl = if let Some(expected) = &job.workspace_identity {
+        if !job
+            .obligations
+            .filesystem
+            .iter()
+            .any(|grant| grant.mode == "write" && Path::new(&grant.root) == job.process.cwd)
+        {
+            return Err(SandboxHelperError::InvalidJob(
+                "missing writable workspace grant".into(),
+            ));
+        }
+        let pin = colossus_windows_native::BoundPath::open_stable_directory(&job.process.cwd)
+            .map_err(|e| SandboxHelperError::Setup(e.to_string()))?;
+        let identity = colossus_home::detect_workspace_identity(pin.canonical_path())
+            .map_err(|e| SandboxHelperError::Setup(e.to_string()))?;
+        if identity.sha256() != expected {
+            return Err(SandboxHelperError::Setup(
+                "workspace directory was replaced".into(),
+            ));
+        }
+        Some(
+            colossus_windows_native::WorkspacePackageAccess::open(
+                pin,
+                package.as_string(),
+                MAX_WINDOWS_ACL_TARGETS,
+            )
+            .map_err(|e| SandboxHelperError::Setup(format!("admit workspace package: {e}")))?,
+        )
+    } else {
+        None
+    };
+    let result = run_windows_job(job, backend, control, package);
+    if let Some(workspace_acl) = &mut workspace_acl {
+        workspace_acl
+            .close()
+            .map_err(|e| SandboxHelperError::Execution(format!("retire workspace package: {e}")))?;
+    }
+    profile.remove()?;
+    result
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_job(
+    job: &SandboxJob,
+    backend: String,
+    control: Option<&HelperControl>,
+    package: &AppContainerSid,
+) -> Result<SandboxJobResult, SandboxHelperError> {
     let system_root = std::env::var("SystemRoot")
         .or_else(|_| std::env::var("WINDIR"))
         .map_err(|_| SandboxHelperError::Setup("Windows system root is unavailable".into()))?;
@@ -743,9 +816,21 @@ pub(super) fn supervise_windows_job(
     let local_app_data = fs::canonicalize(local_app_data).map_err(|error| {
         SandboxHelperError::Setup(format!("Windows local app-data root: {error}"))
     })?;
-
     let mut grants = BTreeMap::<PathBuf, u32>::new();
     for grant in &job.obligations.filesystem {
+        if job.workspace_identity.is_some() {
+            match grant.mode.as_str() {
+                "write" if Path::new(&grant.root) == job.process.cwd => continue,
+                // Run-owned jobs may launch admitted programs already accessible to an
+                // AppContainer. Never add a job SID to the host's installed binaries.
+                "execute" => continue,
+                _ => {
+                    return Err(SandboxHelperError::InvalidJob(
+                        "unexpected filesystem grant in isolated workspace".into(),
+                    ));
+                }
+            }
+        }
         let root = fs::canonicalize(&grant.root)
             .map_err(|error| SandboxHelperError::Setup(format!("grant root: {error}")))?;
         if grant.mode == "execute" && root.starts_with(&canonical_system_root) {
@@ -796,7 +881,11 @@ pub(super) fn supervise_windows_job(
         &job.obligations.protected_filesystem,
     )?;
 
-    let mut temporary = WindowsTemporaryGuard::create(job, package)?;
+    let mut temporary = if job.workspace_identity.is_some() {
+        None
+    } else {
+        Some(WindowsTemporaryGuard::create(job, package)?)
+    };
     let mut environment = job.process.environment.clone();
     for reserved in [
         "systemroot",
@@ -840,8 +929,14 @@ pub(super) fn supervise_windows_job(
     );
     environment.insert("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into());
     environment.insert("LOCALAPPDATA".into(), windows_process_path(&local_app_data));
-    environment.insert("TEMP".into(), windows_process_path(temporary.path()));
-    environment.insert("TMP".into(), windows_process_path(temporary.path()));
+    if let Some(temporary) = &temporary {
+        environment.insert("TEMP".into(), windows_process_path(temporary.path()));
+        environment.insert("TMP".into(), windows_process_path(temporary.path()));
+    } else {
+        for name in ["HOME", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"] {
+            environment.insert(name.into(), windows_process_path(&job.process.cwd));
+        }
+    }
     if let Some(port) = job.proxy_port {
         let proxy = authenticated_proxy_url(port, job.proxy_credential.as_deref());
         environment.insert("HTTP_PROXY".into(), proxy.clone());
@@ -850,7 +945,7 @@ pub(super) fn supervise_windows_job(
         environment.insert("NO_PROXY".into(), String::new());
     }
 
-    let loopback = if networked {
+    let loopback = if job.proxy_port.is_some() {
         Some(LoopbackExemptionGuard::new(package).map_err(|error| {
             SandboxHelperError::Setup(format!("AppContainer loopback exemption: {error}"))
         })?)
@@ -1025,9 +1120,10 @@ pub(super) fn supervise_windows_job(
     drop(state);
     drop(child);
     drop(loopback);
-    temporary.remove()?;
+    if let Some(temporary) = &mut temporary {
+        temporary.remove()?;
+    }
     protected_acl.remove()?;
-    profile.remove()?;
     Ok(result)
 }
 

@@ -117,6 +117,68 @@ working restricted evaluator before it can run a hybrid or code-only task.
 If your access profile pins individual actions, allow `code.output.release`
 so the runtime can return the cell's result under its disclosure policy.
 
+### Write a helper and run it again
+
+When `shell.run` is available in Hybrid or Code-only, the agent can use the
+`workspace` operation on `code.exec`. The default target is an isolated directory
+on the machine running the agent. Its files survive foreground commands and
+later cells in the same live run. Interpreters and external programs must be
+available on that machine and permitted by its sandbox.
+
+The scratch directory lives outside the project. On Windows, the process
+runs in an AppContainer and retains the access Windows itself grants to
+packaged applications. Files already shared with those applications remain
+readable under their Windows permissions.
+
+For example, with an eligible filesystem writer and Python interpreter, the
+agent can send `{"op":"workspace","code":"..."}` with the following JavaScript
+body. The helper can import other modules the agent writes in the same directory.
+
+```javascript
+await workspace.writeText("count.py", [
+  "from pathlib import Path",
+  "print(sum(1 for line in Path('records.txt').open() if line.strip()))"
+].join("\n"));
+await workspace.writeText("records.txt", "one\ntwo\n");
+const result = await workspace.exec({argv: ["python3", "count.py"], justification: "Count the records."});
+return result.stdout;
+```
+
+A later `code.exec` call can run the existing helper directly.
+
+```json
+{"op":"workspace","argv":["python3","count.py"],"justification":"Recount the updated records."}
+```
+
+Give the agent eligible `filesystem.read` and `filesystem.write` tools to use
+`workspace.readText` and `workspace.writeText`. Inside a workspace cell the
+agent can also create and edit files through its permitted shell or interpreter.
+That requires only the shell grant. Ordinary project tools can import a selected input or
+save a helper or deliverable before the run ends. For example, a workspace
+cell can copy its tested script back to the project.
+
+```javascript
+await tools.call("filesystem.write", {
+  path: "count.py", content: await workspace.readText("count.py"), mode: "create"
+});
+return "Saved count.py";
+```
+
+Large intermediate files can stay
+in the directory while the model receives a count, a few rows or a path it
+asked to save. A new run starts with fresh scratch.
+
+### Choose host execution
+
+For an operation on the real project or host, the agent can request
+`"target":"host"` on that workspace call. This requires the run's shell grant
+and the session's acknowledged `danger_full_access` boundary. The process
+runs with the execution owner's OS account permissions. The ordinary approval,
+timeout, output and disclosure policies still apply. On a connected worker,
+the host is that worker. Hosted Chat has no host shell. An isolated request
+on a host-only configuration fails and can never switch itself to host access.
+See [Sandbox configuration](../reference/configuration/sandbox.md).
+
 ## Watch progress or capture JSON
 
 Add `--stream` to see released progress while the run is active:

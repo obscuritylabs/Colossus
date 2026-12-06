@@ -75,6 +75,8 @@ pub(super) mod enrolled;
 mod file_retirement;
 mod job_accounting;
 mod mandatory;
+mod workspace;
+pub use workspace::WorkspacePackageAccess;
 mod window_station;
 pub use window_station::OwnedAppContainerWindowStation;
 

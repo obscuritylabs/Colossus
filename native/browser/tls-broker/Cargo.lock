@@ -301,6 +301,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "colossus-contracts",
+ "colossus-home",
  "colossus-network",
  "colossus-ports",
  "hex",

@@ -98,6 +98,9 @@ pub enum GatewayError {
 /// Adapter execution failure classification.
 #[derive(Debug, Error)]
 pub enum ExecutionError {
+    /// The adapter verified loss of the live authority before invoking the effect.
+    #[error("effect authority expired before dispatch")]
+    AuthorityRevoked,
     /// Provider reported a known terminal rejection without response text.
     #[error(transparent)]
     ProviderRejected(colossus_contracts::ProviderFailure),

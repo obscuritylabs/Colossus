@@ -71,6 +71,17 @@ own functions. A named tool shared across runs uses the existing
 cover record filtering and bounded computation. [Catalog tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-agent/src/tests/code_mode/catalog.rs)
 cover which signatures reach the model.
 
+Foreground Code Mode workspace commands and run-scoped helper files use
+the existing Hybrid and Code-only selectors in CLI, TUI, Desktop, VS Code and
+the public API/SDK. All use the agent and execution owner's shell and file
+grants. Web Fleet runs follow the selected worker, while Hosted Chat and the
+Research selection evaluator have no workspace shell. The workspace target is
+a per-operation choice made by the model. Clients continue to present concrete
+child approvals. The CLI `approval_smoke/code_mode/workspace` fixture covers
+helper reuse, explicit export, provider-history size and the host boundary.
+The sandbox owner owns future OCI support, which requires an authenticated
+run volume at the daemon.
+
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on
 the same tasks. The [Desktop approval flow](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/approval-runtime.spec.ts)

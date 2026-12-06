@@ -67,6 +67,16 @@ impl ConfinedRoot {
         Ok(handle)
     }
 
+    /// Open an existing private descendant directory relative to the retained root.
+    #[cfg(unix)]
+    pub fn descendant_directory_handle(&self, relative: &Path) -> Result<File, HomeError> {
+        let parts = relative_components(relative)?;
+        self.revalidate()?;
+        let directory = open_directory_components(self, &parts, false)?;
+        self.revalidate()?;
+        Ok(directory)
+    }
+
     /// Resolve a confined relative file path, creating only missing private parents.
     ///
     /// An existing leaf is opened without following links and must be an owner-private,

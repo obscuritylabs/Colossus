@@ -315,10 +315,10 @@ impl ApprovalProvider for PublicInteractionRouter {
             InteractionKind::Approval,
             {
                 let prompt = public_approval_prompt(request);
-                request.context.code_cell.as_ref().map_or_else(
-                    || prompt.clone(),
-                    |child| format!("{}\n{prompt}", child.approval_label()),
-                )
+                request
+                    .context
+                    .code_child_approval_label()
+                    .map_or_else(|| prompt.clone(), |label| format!("{label}\n{prompt}"))
             },
             Vec::new(),
             false,

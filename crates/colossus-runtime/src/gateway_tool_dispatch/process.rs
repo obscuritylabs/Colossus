@@ -22,7 +22,7 @@ impl GatewayToolExecutor {
                 "justification": "Run the shell command entered by the user.",
             }),
         };
-        let prepared = self.prepare_shell(&call, &context)?;
+        let prepared = self.prepare_shell(&call, &context, None)?;
         let mut request = effect_request(
             terminal_actor(),
             "shell.run",
@@ -40,6 +40,7 @@ impl GatewayToolExecutor {
         &self,
         call: &ToolCall,
         context: &ExecutionContext,
+        run_root: Option<&Path>,
     ) -> Result<PreparedShell, ToolError> {
         command_intent(call)?;
         let danger_full_access = self.danger_full_access(context);
@@ -65,7 +66,11 @@ impl GatewayToolExecutor {
             if is_shell_wrapper(requested) {
                 reject_shell_startup_profiles(call, &argv[1..])?;
             }
-            let executable = self.resolve_executable(requested, danger_full_access, context)?;
+            let executable = if run_root.is_some() {
+                workspace_executable(requested, &self.executables)?
+            } else {
+                self.resolve_executable(requested, danger_full_access, context)?
+            };
             (
                 executable,
                 argv.iter().skip(1).cloned().collect(),
@@ -73,7 +78,14 @@ impl GatewayToolExecutor {
             )
         };
         let requested_cwd = optional_tool_string(call, "cwd")?.unwrap_or(".");
-        let cwd = if danger_full_access {
+        let cwd = if let Some(root) = run_root {
+            if requested_cwd != "." {
+                return Err(ToolError::Denied(
+                    "isolated Code Mode commands start in the run workspace".into(),
+                ));
+            }
+            root.to_path_buf()
+        } else if danger_full_access {
             unrestricted_process_cwd(&self.workspace, requested_cwd)?
         } else if Path::new(requested_cwd).is_absolute() {
             let cwd = fs::canonicalize(requested_cwd).map_err(|error| {
@@ -98,6 +110,10 @@ impl GatewayToolExecutor {
             prepend_managed_ripgrep_path(&mut environment, managed_ripgrep())?;
         }
         let isolated = if danger_full_access {
+            None
+        } else if let Some(root) = run_root {
+            reject_reserved_shell_environment(call, &environment)?;
+            configure_shell_environment(&mut environment, root, &self.sanitized_command_path()?);
             None
         } else {
             reject_reserved_shell_environment(call, &environment)?;
@@ -132,6 +148,44 @@ impl GatewayToolExecutor {
     }
 }
 
+/// Resolve an interpreter alias to an exact configured executable. Bare names
+/// are searched only in directories containing explicitly granted executables.
+fn workspace_executable(requested: &str, grants: &[PathBuf]) -> Result<PathBuf, ToolError> {
+    use std::collections::BTreeSet;
+    let path = Path::new(requested);
+    let mut candidates = BTreeSet::new();
+    if path.is_absolute() {
+        candidates.insert(path.to_path_buf());
+    } else if path
+        .file_name()
+        .is_some_and(|leaf| leaf == path.as_os_str())
+    {
+        for parent in grants.iter().filter_map(|grant| grant.parent()) {
+            candidates.insert(parent.join(path));
+            #[cfg(windows)]
+            if path.extension().is_none() {
+                candidates.insert(parent.join(path).with_extension("exe"));
+                candidates.insert(parent.join(path).with_extension("com"));
+            }
+        }
+    }
+    let matches = candidates
+        .into_iter()
+        .filter_map(|candidate| canonical_executable(&candidate))
+        .filter(|candidate| grants.contains(candidate))
+        .collect::<BTreeSet<_>>();
+    let mut matches = matches.into_iter();
+    let executable = matches.next().ok_or_else(|| {
+        ToolError::Denied("workspace executable is not explicitly granted".into())
+    })?;
+    if matches.next().is_some() {
+        return Err(ToolError::Denied(
+            "workspace executable name is ambiguous; provide its absolute path".into(),
+        ));
+    }
+    Ok(executable)
+}
+
 impl GatewayToolExecutor {
     pub(super) async fn execute_process(
         &self,
@@ -141,13 +195,23 @@ impl GatewayToolExecutor {
         let exit_code;
         let output = match call.name.as_str() {
             "shell.run" => {
+                if context.code_workspace.is_some()
+                    && (call.arguments.get("yield_time_ms").is_some()
+                        || call.arguments.get("lifetime").is_some())
+                {
+                    return Err(ToolError::Denied(
+                        "Code Mode workspace commands must run in the foreground".into(),
+                    ));
+                }
+                let workspace = self.workspace_action(&call, &context)?;
+                let run_root = workspace.as_ref().and_then(|action| action.root());
                 let PreparedShell {
                     executable,
                     spec,
                     invocation,
                     isolated,
                     danger_full_access,
-                } = self.prepare_shell(&call, &context)?;
+                } = self.prepare_shell(&call, &context, run_root)?;
                 if call.arguments.get("yield_time_ms").is_some()
                     || call.arguments.get("lifetime").is_some()
                 {
@@ -194,13 +258,22 @@ impl GatewayToolExecutor {
                     });
                 }
                 let process = self
-                    .execute_process_tool(&call, context.clone(), "shell.run", executable, spec)
+                    .execute_process_tool_scoped(
+                        &call,
+                        context.clone(),
+                        "shell.run",
+                        executable,
+                        spec,
+                        workspace.as_ref(),
+                    )
                     .await?;
                 drop(isolated);
                 exit_code = process.exit_code;
                 let mut command = vec![process.executable.display().to_string()];
                 command.extend(process.args.clone());
-                let displayed_cwd = if danger_full_access
+                let displayed_cwd = if run_root.is_some() {
+                    ".".to_owned()
+                } else if danger_full_access
                     || self
                         .selected_plugin_roots(&context)
                         .iter()
@@ -261,6 +334,28 @@ fn prepend_managed_ripgrep_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_workspace_executable_resolves_only_declared_identities() {
+        #[cfg(unix)]
+        let (alias, other, bare) = (PathBuf::from("/bin/sh"), PathBuf::from("/bin/ls"), "sh");
+        #[cfg(windows)]
+        let (alias, other, bare) = {
+            let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+            (system.join("cmd.exe"), system.join("whoami.exe"), "cmd")
+        };
+        let grant = fs::canonicalize(&alias).unwrap();
+        let grants = std::slice::from_ref(&grant);
+        assert_eq!(
+            workspace_executable(alias.to_str().unwrap(), grants).unwrap(),
+            grant
+        );
+        assert_eq!(workspace_executable(bare, grants).unwrap(), grant);
+        assert!(workspace_executable(other.to_str().unwrap(), grants).is_err());
+        assert!(
+            workspace_executable(other.file_name().unwrap().to_str().unwrap(), grants).is_err()
+        );
+    }
 
     #[test]
     fn damaged_managed_ripgrep_rejects_command_before_ambient_path_can_run() {
