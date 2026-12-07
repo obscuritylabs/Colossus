@@ -71,6 +71,25 @@ tar -xzf "dist/$package.tar.gz" -C "$extract"
 XDG_DATA_HOME="$installed_smoke/data" \
     "$extract/$package/install.sh" --prefix "$prefix"
 test -f "$installed_smoke/data/colossus/install.json"
+code_mode_cli="$prefix/bin/colossus"
+if [[ "${COLOSSUS_CI_INSTALL_APPARMOR:-false}" == true ]]; then
+    if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$target" != *-linux-* ]]; then
+        echo "AppArmor package setup requires a GitHub-hosted Linux runner" >&2
+        exit 1
+    fi
+    restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+    if [[ -r "$restriction" && "$(<"$restriction")" == 1 ]]; then
+        # Keep the installed layout and bytes. Only a root-controlled executable
+        # can safely receive the archive's exact-path user namespace grant.
+        protected_prefix=$(sudo mktemp -d /colossus-ci-installed.XXXXXXXX)
+        sudo cp -R --no-preserve=ownership "$prefix/bin" "$protected_prefix/bin"
+        sudo chmod -R a+rX,go-w "$protected_prefix"
+        code_mode_cli="$protected_prefix/bin/colossus"
+        cmp "$prefix/bin/colossus" "$code_mode_cli"
+        sudo "$extract/$package/install-apparmor.sh" "$code_mode_cli"
+        "$code_mode_cli" __sandbox-protection-probe
+    fi
+fi
 cp release/smoke-config.yaml "$installed_smoke/config.yaml"
 (
     cd "$installed_smoke"
@@ -97,7 +116,7 @@ cp release/smoke-config.yaml "$installed_smoke/config.yaml"
     jq -e '.output == "installed-offline" and .profile == "echo" and .event_count >= 3' result.json >/dev/null
     "$prefix/bin/colossus" --config config.yaml audit verify >audit.json
     jq -e '.last_sequence >= 1 and .checkpoint.global_sequence == .last_sequence' audit.json >/dev/null
-    python3 "$GITHUB_WORKSPACE/scripts/ci/installed-code-mode.py" "$prefix/bin/colossus"
+    python3 "$GITHUB_WORKSPACE/scripts/ci/installed-code-mode.py" "$code_mode_cli"
 )
 
 bundle_root="$RUNNER_TEMP/colossus-bundle-smoke-$target"

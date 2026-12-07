@@ -97,6 +97,35 @@ fn run_workspace_has_independent_files_lifetime_and_ownership() {
     assert!(second_action.root().unwrap().is_dir());
 }
 
+#[test]
+fn unavailable_native_workspace_stays_unoffered_across_turns() {
+    use colossus_ports::CodeWorkspaceOwner as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let project = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(project.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(project.path()).unwrap(),
+    )
+    .unwrap();
+    let tools = crate::test_support::gateway_tool_executor(&runtime, &runtime.workspace);
+    let count = Arc::new(AtomicUsize::new(0));
+    let probes = Arc::clone(&count);
+    let files = crate::gateway_tool_dispatch::WorkspaceFiles::new(Arc::new(tools), move || {
+        probes.fetch_add(1, Ordering::Relaxed);
+        false
+    });
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+    let context = ExecutionContext::default();
+    assert_eq!(files.target(&context), None);
+    assert_eq!(files.target(&context), None);
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
+
 #[tokio::test]
 async fn workspace_approval_cannot_outlive_its_run() {
     struct ExpireRun(Arc<ProcessSessions>);
@@ -217,10 +246,7 @@ async fn withheld_transfer_receipt_does_not_report_an_unexecuted_write() {
         SafetyKernel::new(["filesystem.write".into()]),
         [6; 32],
     ));
-    let files = crate::gateway_tool_dispatch::WorkspaceFiles {
-        tools: Arc::new(tools),
-        isolating: true,
-    };
+    let files = crate::gateway_tool_dispatch::WorkspaceFiles::new(Arc::new(tools), || true);
     let call = ToolCall {
         call_id: Uuid::now_v7().to_string(),
         name: "filesystem.write".into(),

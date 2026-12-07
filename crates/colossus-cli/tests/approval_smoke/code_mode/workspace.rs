@@ -95,7 +95,7 @@ fn configure(root: &Path, origin: &str, host: bool) -> PathBuf {
 }
 
 fn run(config: &Path, turns: &str) -> Output {
-    command(Path::new(env!("CARGO_BIN_EXE_colossus")), config)
+    command(&process_support::native_test_binary(), config)
         .env("SHELL", shell())
         .args([
             "--tool-interface",

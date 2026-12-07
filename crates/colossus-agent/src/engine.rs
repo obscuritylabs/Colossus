@@ -1572,10 +1572,9 @@ impl AgentService {
                             .sum::<u64>(),
                     ),
                 });
-                let workspace = crate::code_mode::offered_workspace(
-                    &turn_definitions,
-                    self.workspace_target(&context),
-                );
+                let workspace = crate::code_mode::offered_workspace(&turn_definitions, || {
+                    self.workspace_target(&context)
+                });
                 let validation = if turn_offered_tools.contains(call.name.as_str()) {
                     if call.name == colossus_tools::CODE_EXEC {
                         crate::code_mode::validate_offered_cell(&call, workspace)

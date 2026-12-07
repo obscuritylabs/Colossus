@@ -100,14 +100,18 @@ fn previous_shell_declarations_replay_only_with_the_same_eligible_catalog() {
         assert!(
             crate::code_mode::validate_offered_cell(
                 &call,
-                crate::code_mode::offered_workspace(&current, Some(CodeWorkspaceTarget::Isolated))
+                crate::code_mode::offered_workspace(&current, || Some(
+                    CodeWorkspaceTarget::Isolated
+                ))
             )
             .is_ok()
         );
         assert!(
             crate::code_mode::validate_offered_cell(
                 &call,
-                crate::code_mode::offered_workspace(&frozen, Some(CodeWorkspaceTarget::Isolated))
+                crate::code_mode::offered_workspace(&frozen, || Some(
+                    CodeWorkspaceTarget::Isolated
+                ))
             )
             .is_err()
         );
@@ -164,7 +168,7 @@ fn previous_dual_target_turn_replays_under_the_live_boundary_and_never_defaults_
         });
         assert!(crate::replay_tools_match(&current, &previous, scope));
         let offered =
-            crate::code_mode::offered_workspace(&previous, Some(CodeWorkspaceTarget::Host));
+            crate::code_mode::offered_workspace(&previous, || Some(CodeWorkspaceTarget::Host));
         let implicit =
             outer(json!({"op":"workspace","command":"pwd","justification":"Locate project"}));
         assert!(crate::code_mode::validate_offered_cell(&implicit, offered).is_err());
@@ -175,7 +179,7 @@ fn previous_dual_target_turn_replays_under_the_live_boundary_and_never_defaults_
         assert!(
             crate::code_mode::validate_offered_cell(
                 &explicit,
-                crate::code_mode::offered_workspace(&previous, None)
+                crate::code_mode::offered_workspace(&previous, || None)
             )
             .is_err()
         );

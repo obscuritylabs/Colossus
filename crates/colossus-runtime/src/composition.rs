@@ -1115,16 +1115,26 @@ impl Runtime {
                 .flatten()
                 .collect(),
         });
+        let isolating = config.sandbox.backend
+            == crate::config::default_isolating_sandbox_backend()
+            && matches!(config.sandbox.backend.as_str(), "native" | "windows_job");
+        #[cfg(target_os = "linux")]
+        let isolated_workspace = {
+            let process = Arc::clone(&raw_process_executor);
+            let requires_masks = !development_sandbox.protected_filesystem.is_empty();
+            move || isolating && process.native_workspace_supported(requires_masks)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let isolated_workspace = move || isolating;
+        let code_workspace = Arc::new(crate::gateway_tool_dispatch::WorkspaceFiles::new(
+            Arc::clone(&shell_tools),
+            isolated_workspace,
+        ));
         let user_shell = crate::user_shell::UserShellExecutor {
             tools: Arc::clone(&shell_tools),
             process: raw_process_executor,
             identity: workspace_identity.clone(),
         };
-        let code_workspace = Arc::new(crate::gateway_tool_dispatch::WorkspaceFiles {
-            tools: Arc::clone(&shell_tools),
-            isolating: config.sandbox.backend == crate::config::default_isolating_sandbox_backend()
-                && matches!(config.sandbox.backend.as_str(), "native" | "windows_job"),
-        });
         let gateway_tool_executor: Arc<dyn ToolExecutor> = shell_tools;
         let gateway_tool_executor: Arc<dyn ToolExecutor> = if let Some(computer) = &computer {
             Arc::new(crate::computer_tools::ComputerToolExecutor {

@@ -162,6 +162,8 @@ jobs:
         run: codesign --verify --strict --verbose=2 "target/${{ matrix.target }}/release/colossus"
       - name: Install and exercise the Unix archive
         if: runner.os != 'Windows'
+        env:
+          COLOSSUS_CI_INSTALL_APPARMOR: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
         run: ./scripts/ci/release-unix.sh "${{ matrix.target }}"
       - name: Install and exercise the Windows archive
         if: runner.os == 'Windows'

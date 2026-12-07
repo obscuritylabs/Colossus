@@ -123,6 +123,17 @@ impl SandboxProcessExecutor {
         self.protected = protected;
         self
     }
+
+    /// Check the Linux native workspace boundary before offering it to an agent.
+    /// Workspace-development grants and native-owned deny roots also need mount namespaces.
+    #[cfg(target_os = "linux")]
+    pub fn native_workspace_supported(&self, policy_requires_masks: bool) -> bool {
+        if policy_requires_masks || !self.protected.is_empty() {
+            sandbox_doctor(&self.config).protected_path_exclusions_supported
+        } else {
+            Sandbox::is_supported()
+        }
+    }
 }
 
 pub(super) fn is_sandbox_process_action(action: &str) -> bool {

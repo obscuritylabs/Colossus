@@ -127,6 +127,13 @@ The isolated directory's files survive foreground commands and
 later cells in the same live run. Interpreters and external programs must be
 available on that machine and permitted by its sandbox.
 
+On Linux, the runtime checks native isolation before offering the workspace
+operation. If the profile protects private paths, the helper must also be able
+to mask those paths. Run `colossus sandbox doctor` with the same configuration
+to check these prerequisites. After installing the
+[Ubuntu AppArmor profile](../get-started/install-options.md#ubuntu-workspace-sandbox),
+restart the runtime to refresh its workspace capabilities.
+
 The scratch directory lives outside the project. On Windows, the process
 runs in an AppContainer and retains the access Windows itself grants to
 packaged applications. Files already shared with those applications remain

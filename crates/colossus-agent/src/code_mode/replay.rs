@@ -26,7 +26,7 @@ pub fn replay_tools_match(
         Some(super::CodeWorkspaceTarget::Host),
     ]
     .into_iter()
-    .any(|target| current == super::project_for_target(scope.eligible, scope.interface, target));
+    .any(|target| current == super::project_for_target(scope.eligible, scope.interface, || target));
     let old = |tools: &[ModelToolDefinition]| {
         tools == legacy_workspace_projection(scope.eligible, scope.interface)
             || previous_projection_matches(tools, scope)
@@ -68,7 +68,7 @@ pub fn legacy_code_tools_recoverable(
         Some(super::CodeWorkspaceTarget::Host),
     ]
     .into_iter()
-    .any(|target| frozen == super::project_for_target(eligible, interface, target))
+    .any(|target| frozen == super::project_for_target(eligible, interface, || target))
         || frozen == legacy_workspace_projection(eligible, interface)
         || previous_projection_matches(frozen, scope)
 }

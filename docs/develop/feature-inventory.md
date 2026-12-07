@@ -100,6 +100,8 @@ and [web composer tests](https://github.com/obscuritylabs/Colossus/blob/main/app
 cover child activity, approvals and reconnection. The [installer acceptance fixture](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
 exercises the packaged evaluator with an empty executable search path and
 creates, revises and reruns an on-disk helper on isolated and host targets.
+On Ubuntu runners that restrict user namespaces, the fixture runs as the runner
+with the archive's AppArmor profile attached to a root-owned copy of the installation.
 
 The **active terminal turn interrupt** is owned by the runtime effect gateway and
 agent settlement loop. The CLI TUI invokes it through its embedded runtime or

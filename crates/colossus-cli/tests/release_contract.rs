@@ -915,6 +915,11 @@ fn linux_profile_and_release_package_remain_hardened() {
     assert!(!unix.contains("mapfile"));
     assert!(unix.contains("release/install-apparmor.sh"));
     assert!(unix.contains("release/colossus.apparmor.in"));
+    assert!(unix.contains(r#"sudo "$extract/$package/install-apparmor.sh" "$code_mode_cli""#));
+    assert!(unix.contains(r#"        "$code_mode_cli" __sandbox-protection-probe"#));
+    assert!(unix.contains(
+        r#"python3 "$GITHUB_WORKSPACE/scripts/ci/installed-code-mode.py" "$code_mode_cli""#
+    ));
 
     for workflow_path in [
         ".github/workflows/premerge.yml",
@@ -922,6 +927,9 @@ fn linux_profile_and_release_package_remain_hardened() {
     ] {
         let source = fs::read_to_string(repository_root().join(workflow_path))
             .unwrap_or_else(|error| panic!("read {workflow_path}: {error}"));
+        assert!(source.contains(
+            "COLOSSUS_CI_INSTALL_APPARMOR: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}"
+        ));
         let staging_directory =
             r#"install_dir="/colossus-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}""#;
         let expected_staging_count = if workflow_path.ends_with("/premerge.yml") {

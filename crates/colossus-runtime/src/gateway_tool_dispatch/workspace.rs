@@ -3,13 +3,24 @@ use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use colossus_contracts::{CodeWorkspaceTarget, WORKSPACE_TRANSFER_LIMIT};
 use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 
 pub(crate) struct WorkspaceFiles {
-    pub(crate) tools: Arc<GatewayToolExecutor>,
-    pub(crate) isolating: bool,
+    tools: Arc<GatewayToolExecutor>,
+    isolated: LazyLock<bool, Box<dyn FnOnce() -> bool + Send + Sync>>,
 }
 
 impl WorkspaceFiles {
+    pub(crate) fn new(
+        tools: Arc<GatewayToolExecutor>,
+        isolated: impl FnOnce() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            tools,
+            isolated: LazyLock::new(Box::new(isolated)),
+        }
+    }
+
     async fn transfer_effect(
         &self,
         call: &ToolCall,
@@ -61,7 +72,7 @@ impl colossus_ports::CodeWorkspaceOwner for WorkspaceFiles {
         if self.tools.danger_full_access(context) {
             Some(CodeWorkspaceTarget::Host)
         } else {
-            self.isolating.then_some(CodeWorkspaceTarget::Isolated)
+            self.isolated.then_some(CodeWorkspaceTarget::Isolated)
         }
     }
 

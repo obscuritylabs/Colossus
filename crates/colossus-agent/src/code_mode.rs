@@ -68,12 +68,12 @@ pub(super) struct OfferedWorkspace {
 
 pub(super) fn offered_workspace(
     definitions: &[ModelToolDefinition],
-    target: Option<CodeWorkspaceTarget>,
+    target: impl FnOnce() -> Option<CodeWorkspaceTarget>,
 ) -> Option<OfferedWorkspace> {
-    let target = target?;
     if !workspace_offered(definitions) {
         return None;
     }
+    let target = target()?;
     let targets = definitions
         .iter()
         .find(|d| d.name == CODE_EXEC)?
@@ -94,7 +94,7 @@ pub fn project_tool_interface(
     eligible: &[ModelToolDefinition],
     interface: ToolInterface,
 ) -> Vec<ModelToolDefinition> {
-    project_for_target(eligible, interface, None)
+    project_for_target(eligible, interface, || None)
 }
 
 /// Exact declaration emitted when every shell grant advertised both OS targets.
@@ -112,10 +112,10 @@ pub(super) fn legacy_workspace_projection(
 fn project_for_target(
     eligible: &[ModelToolDefinition],
     interface: ToolInterface,
-    target: Option<CodeWorkspaceTarget>,
+    target: impl FnOnce() -> Option<CodeWorkspaceTarget>,
 ) -> Vec<ModelToolDefinition> {
     project(eligible, interface, |cell| {
-        if let Some(target) = target {
+        if let Some(target) = target() {
             colossus_tools::add_scoped_workspace_definition(cell, target);
         }
     })
@@ -128,7 +128,7 @@ impl AgentService {
         interface: ToolInterface,
         context: &ExecutionContext,
     ) -> Vec<ModelToolDefinition> {
-        project_for_target(eligible, interface, self.workspace_target(context))
+        project_for_target(eligible, interface, || self.workspace_target(context))
     }
 
     pub(super) fn workspace_target(
