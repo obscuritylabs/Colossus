@@ -57,6 +57,24 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+#[test]
+fn explicit_helper_override_resolves_the_configured_file_and_fails_if_missing() {
+    let directory = tempdir().expect("helper directory");
+    let path = directory.path().join("custom-helper");
+    std::fs::write(&path, []).expect("helper fixture");
+    assert_eq!(
+        super::SandboxExecutorConfig::resolve_helper_executable(Some(&path)).expect("override"),
+        std::fs::canonicalize(&path).expect("canonical helper")
+    );
+    std::fs::remove_file(&path).expect("remove helper fixture");
+    assert_eq!(
+        super::SandboxExecutorConfig::resolve_helper_executable(Some(&path))
+            .expect_err("missing overrides fail closed")
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn canonical_drive_paths_use_process_compatible_syntax_after_authorization() {

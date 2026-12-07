@@ -541,6 +541,7 @@ try {
     'crates/colossus-policy/src/code_workspace.rs', 'crates/colossus-sandbox/src/code_workspace.rs',
     'crates/colossus-sandbox/src/filesystem/publication.rs', 'crates/colossus-sandbox/src/filesystem/project_transfer.rs',
     'crates/colossus-sandbox/src/process.rs', 'crates/colossus-policy/src/kernel.rs',
+    'crates/colossus-runtime/src/composition.rs', 'crates/colossus-sandbox/src/common.rs', 'crates/colossus-sandbox/src/helper.rs',
     'crates/colossus-runtime/src/process_sessions/code_workspace.rs',
     'crates/colossus-runtime/src/gateway_tool_dispatch/workspace.rs',
     'crates/colossus-home/src/confined.rs']) {

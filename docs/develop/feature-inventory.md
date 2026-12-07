@@ -87,6 +87,9 @@ evaluator in their development grants. An existing named Fleet enrollment
 can opt in by enrolling under a new name and revoking its old grant. Desktop
 presents the execution target in the final command review. A durable journal
 records scratch directory identities so a restart can reclaim interrupted runs.
+The [VS Code managed lifecycle test](https://github.com/obscuritylabs/Colossus/blob/main/apps/vscode/test/managed-live.ts)
+checks both approved commands' results and the file written by the helper.
+On Linux this exercises shell execution from the sealed Managed Local sidecar.
 The sandbox owner tracks OCI support. It requires an authenticated run volume
 at the daemon.
 

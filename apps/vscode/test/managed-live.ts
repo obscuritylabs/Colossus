@@ -39,6 +39,7 @@ const diagnosticStarted = performance.now();
 let selectionPhase: SelectionPhase | undefined;
 let helperTurn: number | undefined;
 let helperApprovals = 0;
+let helperFailure: Error | undefined;
 const helperPurpose = "Verify the Managed Local helper in the test workspace.";
 let observedRunId = "";
 let readCount = 0;
@@ -187,6 +188,8 @@ const provider = createServer(async (request, response) => {
     reasoning_effort?: string;
     output_config?: { effort: string };
     thinking?: { type: string };
+    messages?: { role: string; tool_call_id?: string; content: string }[];
+    tools?: { function: { name: string } }[];
   };
   diagnostic(() =>
     recordDiagnostic(phase, "provider-body-read", {
@@ -211,13 +214,32 @@ const provider = createServer(async (request, response) => {
   });
   response.setHeader("content-type", "text/event-stream");
   if (helperTurn !== undefined) {
-    const offered = JSON.parse(body).tools as { function: { name: string } }[];
-    assert.deepEqual(
-      offered.map((tool) => tool.function.name),
-      ["code_exec"],
-    );
     const step = helperTurn++;
-    assert.ok(step <= 2, "unexpected additional helper turn");
+    try {
+      assert.deepEqual(
+        input.tools?.map((tool) => tool.function.name),
+        ["code_exec"],
+      );
+      assert.ok(step <= 2, "unexpected additional helper turn");
+      if (step > 0) {
+        const previous = input.messages?.at(-1);
+        assert.equal(previous?.role, "tool");
+        assert.equal(previous?.tool_call_id, `helper-${step - 1}`);
+        assert.ok(previous?.content);
+        const result = JSON.parse(previous.content);
+        assert.equal(
+          result.exit_code,
+          0,
+          `Helper command ${step} (${process.execPath}): ${previous.content}`,
+        );
+        assert.equal(result.truncated, false);
+      }
+    } catch (error) {
+      helperFailure = error instanceof Error ? error : new Error(String(error));
+      response.writeHead(422);
+      response.end();
+      return;
+    }
     const argv =
       step === 0
         ? [
@@ -636,6 +658,7 @@ try {
   );
   const helperDeadline = Date.now() + 90_000;
   while (controller.view.busy && Date.now() < helperDeadline) {
+    if (helperFailure) throw helperFailure;
     assert.equal(controller.view.error, "");
     const pending = controller.view.interactions.find(
       (item) => item.respondable,
@@ -643,6 +666,7 @@ try {
     if (pending) await controller.respond(pending.id);
     else await new Promise((resolve) => setTimeout(resolve, 50));
   }
+  if (helperFailure) throw helperFailure;
   assert.equal(controller.view.error, "");
   assert.equal(controller.view.busy, false);
   assert.equal(helperTurn, 3);

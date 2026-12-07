@@ -189,7 +189,7 @@ pub(super) fn supervise_native_inner(
             "native inner job exceeds IPC bound".into(),
         ));
     }
-    let executable = std::env::current_exe()
+    let executable = SandboxExecutorConfig::resolve_helper_executable(None)
         .map_err(|error| SandboxHelperError::Setup(format!("native helper identity: {error}")))?;
     let mut command = Command::new(executable);
     command

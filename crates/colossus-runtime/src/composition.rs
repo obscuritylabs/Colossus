@@ -708,13 +708,9 @@ impl Runtime {
             RuntimeError::Config("operating-system randomness is unavailable".into())
         })?;
         let sandbox_executor_config = SandboxExecutorConfig {
-            helper_executable: config
-                .sandbox
-                .helper_path
-                .as_ref()
-                .map(fs::canonicalize)
-                .transpose()?
-                .unwrap_or(std::env::current_exe()?),
+            helper_executable: SandboxExecutorConfig::resolve_helper_executable(
+                config.sandbox.helper_path.as_deref(),
+            )?,
             oci_runtime: config
                 .sandbox
                 .oci_runtime
