@@ -486,6 +486,7 @@ impl EmbeddedInteractiveHost {
         match name {
             "clear" => Ok(HostCommandResult {
                 document: PresentationDocument::new(),
+                recovery_review: None,
                 session: None,
                 preferences: None,
                 completions: None,
@@ -852,6 +853,7 @@ impl EmbeddedInteractiveHost {
             .await?;
         Ok(HostCommandResult {
             document: PresentationDocument::new(),
+            recovery_review: None,
             session: Some((
                 session_id.clone(),
                 page,

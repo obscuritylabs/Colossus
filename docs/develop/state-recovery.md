@@ -158,14 +158,24 @@ committing the original assistant and tool observations with the settlement
 receipt. The next dispatch applies the ordinary provider and tool authority
 checks.
 
-When evidence is incomplete, a legacy transcript has an unmatched call, or an
-unfinished Messages exchange requires different request bindings, the runtime
-can create a linked continuation from a transcript-valid prefix. Its bounded
-conversational text, origin link, and tool review hold commit in one batch.
-The origin is recorded against the assessed source revision. Recovery preserves
-the source journal and makes no provider or tool calls. The linked conversation
-offers tool-free turns until a local operator acknowledges reviewing the possible
-external effects. Agent tools then use the usual policy and approval checks.
+The runtime can create a linked continuation when the original provider exchange
+cannot be resumed. The link, bounded conversational text, and effect-review
+status commit in one batch against the assessed source revision. Recovery
+preserves the source journal and makes no provider or tool calls.
+
+Automatic tool access requires known tool outcomes for the exact admitted turn
+and matching gateway records for the effects that started. Managed shell work
+also needs a known outcome in the canonical process record. A restarted or
+evicted process can still need review. Code Mode parent results and delegation
+receipts leave child effects outside this proof. Missing evidence or evidence
+beyond the bounded scan keeps the conversation on hold. To verify an existing
+hold, the runtime reserves both conversations and rechecks the original linked
+revision. Audit events distinguish automatic verification from operator review.
+
+The terminal popup allows explicit review in the linked conversation. A user can
+also send one turn with tools paused, including when another terminal records
+review concurrently. The runtime applies the ordinary tool policy and approval
+checks after verification or review.
 
 ### Terminal model cards
 

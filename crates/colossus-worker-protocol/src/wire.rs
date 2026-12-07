@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// Exact authenticated worker protocol version.
 ///
+/// Version 33 carries a terminal operator's tool-free recovery send choice.
 /// Version 32 adds recovery preparation for a terminal Send.
 /// Version 31 adds operator-confirmed native session recovery.
 /// Version 30 adds authenticated interruption for attached TUI turns.
@@ -16,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 /// Version 27 combines canonical session archive/restore and archived discovery
 /// with opt-in next-prompt generation and strict suggestion-mode preferences.
 /// Both sides reject mismatches during the handshake and require a worker restart.
-pub const PROTOCOL_VERSION: u16 = 32;
+pub const PROTOCOL_VERSION: u16 = 33;
 pub(crate) const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 /// Maximum serialized authenticated response frame accepted by worker clients.
 ///

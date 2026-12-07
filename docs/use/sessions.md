@@ -118,18 +118,26 @@ session.
 Open the saved session and send your next message in TUI Execute mode. If an
 interrupted tool turn has verified results, Colossus restores them and continues
 in the same conversation. When recovery needs a linked conversation, the TUI
-switches to it and sends your message there. A background send stays in the
+switches to it and sends your message with ordinary tool permissions if the saved
+records verify the interrupted effects. A background send stays in the
 background. The link starts with the last validated history and retains access to
-the source records for review. The redirected message and its Retry action use
+the original records. The redirected message and its Retry action use
 the original model selection and the linked conversation's sandbox settings.
 If the model selection is tied to the original conversation, the message stays
 in the composer. Use
 `/session recover open` and select the model there before sending.
 
-Agent tools stay paused in the linked conversation while effects need review.
-Check the source conversation and audit records, including managed shells with
-unconfirmed outcomes. Then run `/session recover review-effects` in the linked
-conversation to restore ordinary tool permissions.
+If effects are uncertain, the recovery popup holds your message and its attachments.
+Press **O** to open the original conversation and check the interrupted calls.
+Return to the linked conversation and choose **I reviewed effects. Restore tools**
+to record your review and send. Choose **Send with tools paused** to get a response
+without tool access, or press **Esc** to keep the message as a draft. The hold stays
+in place until Colossus can verify the outcomes or you confirm your review.
+
+For a conversation already on hold, sending a message also checks whether the
+original evidence now supports automatic restoration. Use `/session recover` in
+the linked conversation to open review without sending a message. The command
+`/session recover review-effects` also records explicit review.
 
 Use `/session recover` to inspect recovery before sending or to recover explicitly.
 Restore an archived session first. If recovery is waiting on a managed shell, let
@@ -146,8 +154,8 @@ it finish or stop the shell before retrying.
    history, attachments, recorded tool outcomes, work records, and audit trail.
 
 The inspection and recovery actions work offline. Sending the next prompt uses
-the configured provider. Restoring conversation history leaves external effects
-for you to reconcile.
+the configured provider. Recovery preserves the original audit trail and never
+repeats an interrupted command.
 
 ## Start a clean conversation
 

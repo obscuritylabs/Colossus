@@ -1,6 +1,6 @@
 use super::*;
 use colossus_contracts::{
-    ModelRoute, ProviderModelInfo, SavedTerminalModelRef, TerminalModelCard,
+    ModelRoute, ProviderModelInfo, SavedTerminalModelRef, SessionRecoveryLink, TerminalModelCard,
     TerminalModelCardUpdate, TerminalModelProfile, TerminalModelTarget, WorkflowAgentOptions,
 };
 
@@ -147,12 +147,16 @@ pub enum SendPreparation {
     Ready,
     /// Continue in the selected conversation after restoring a verified tool turn.
     Settled(SessionMessagePage),
+    /// Ask the operator how to proceed in the current linked conversation.
+    ReviewRequired(SessionRecoveryLink),
     /// Install the linked conversation before running the submitted prompt.
     Linked {
         /// The exact continuation returned by the runtime.
         snapshot: Box<InteractiveSnapshot>,
         /// The selection to use for the redirected message.
         model: RecoverySendModel,
+        /// Durable hold to present before the redirected message runs.
+        review: Option<SessionRecoveryLink>,
     },
 }
 
@@ -666,6 +670,8 @@ pub enum PlanSelectionUpdate {
 pub struct HostCommandResult {
     /// Human presentation to append to the transcript.
     pub document: PresentationDocument,
+    /// Open recovery effect review when this result belongs to the linked conversation.
+    pub recovery_review: Option<SessionRecoveryLink>,
     /// New active session, newest page, and direct-execution boundary status after a switch.
     pub session: Option<(String, SessionMessagePage, Option<SandboxBoundaryMode>)>,
     /// Updated preferences when the command changed presentation state.
@@ -689,6 +695,7 @@ impl HostCommandResult {
     pub fn document(document: PresentationDocument) -> Self {
         Self {
             document,
+            recovery_review: None,
             session: None,
             preferences: None,
             completions: None,

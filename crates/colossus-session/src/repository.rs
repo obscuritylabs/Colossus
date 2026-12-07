@@ -63,8 +63,9 @@ impl SessionRepository for EventSourcedSessionRepository {
         link: &colossus_contracts::SessionRecoveryLink,
         messages: Vec<SessionMessageAppend>,
         actor: Actor,
+        effects: colossus_ports::RecoveryEffectReview,
     ) -> Result<(), StoreError> {
-        self.write_recovery_continuation(link, messages, actor)
+        self.write_recovery_continuation(link, messages, actor, effects)
     }
 
     fn pending_recovery_review(
@@ -76,6 +77,10 @@ impl SessionRepository for EventSourcedSessionRepository {
 
     fn review_recovery_effects(&self, id: &str, actor: Actor) -> Result<(), StoreError> {
         self.release_recovery_hold(id, actor)
+    }
+
+    fn verify_recovery_effects(&self, id: &str) -> Result<(), StoreError> {
+        self.verify_recovery_hold(id)
     }
 
     fn create_session(

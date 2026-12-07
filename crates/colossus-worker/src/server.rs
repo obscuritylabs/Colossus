@@ -748,8 +748,11 @@ async fn dispatch_interactive(
             session_id,
             explicit_skills,
             sticky_skills,
+            tools_paused,
             include_provider_response_diagnostics,
         } => {
+            let paused_control = tools_paused.then(|| control.clone().with_tools_paused());
+            let control = paused_control.as_ref().unwrap_or(control);
             let content = if images.is_empty() {
                 ModelContent::Text(prompt)
             } else {

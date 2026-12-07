@@ -9,6 +9,7 @@ pub(super) enum ProviderRecoveryAction {
 pub(super) struct ProviderRecovery {
     session_id: String,
     pub(super) model: Option<RecoverySendModel>,
+    pub(super) tools_paused: bool,
     ready: bool,
     focused: Option<ProviderRecoveryAction>,
     retry_area: Rect,
@@ -52,6 +53,7 @@ pub(super) fn observe_provider_failure(state: &mut TuiState, envelope: &RunEvent
             Some(ProviderRecovery {
                 session_id: envelope.session_id.clone(),
                 model: state.run_recovery_model.clone(),
+                tools_paused: state.control.as_ref().is_some_and(RunControl::tools_paused),
                 ready: false,
                 focused: None,
                 retry_area: Rect::default(),

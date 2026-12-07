@@ -272,6 +272,7 @@ fn interactive_run_diagnostics_are_explicit_and_backward_compatible() {
             session_id: "session".into(),
             explicit_skills: Vec::new(),
             sticky_skills: Vec::new(),
+            tools_paused: true,
             include_provider_response_diagnostics: true,
         },
         approval_mode: Some(WorkerApprovalMode::RiskAuto),
@@ -286,12 +287,17 @@ fn interactive_run_diagnostics_are_explicit_and_backward_compatible() {
         true
     );
     assert_eq!(encoded["approval_mode"], "risk_auto");
+    assert_eq!(encoded["request"]["tools_paused"], true);
 
     let mut prior = encoded;
     prior["request"]
         .as_object_mut()
         .expect("interactive request object")
         .remove("include_provider_response_diagnostics");
+    prior["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tools_paused");
     let decoded: WorkerOperation =
         serde_json::from_value(prior).expect("deserialize interactive run without diagnostics");
     assert!(matches!(
@@ -302,6 +308,7 @@ fn interactive_run_diagnostics_are_explicit_and_backward_compatible() {
             saved_terminal_model: None,
             request: InteractiveWorkerRequest::Run {
                 include_provider_response_diagnostics: false,
+                tools_paused: false,
                 ..
             },
             approval_mode: Some(WorkerApprovalMode::RiskAuto),
@@ -462,6 +469,7 @@ fn interactive_plan_run_binds_the_selected_revision() {
             session_id: "session".into(),
             explicit_skills: Vec::new(),
             sticky_skills: Vec::new(),
+            tools_paused: false,
             include_provider_response_diagnostics: false,
         },
         approval_mode: None,
@@ -2406,7 +2414,7 @@ async fn interactive_worker_drops_approval_review_notice_when_queue_is_full() {
 
 #[tokio::test]
 async fn protocol_version_mismatch_has_restart_guidance() {
-    assert_eq!(PROTOCOL_VERSION, 32);
+    assert_eq!(PROTOCOL_VERSION, 33);
     let key = [13_u8; 32];
     for incompatible_version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
         let mut frame =

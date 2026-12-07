@@ -70,6 +70,8 @@ fn exercise_workspace(adapter: StorageAdapter, name: &str) {
     let mut config = RuntimeConfig::from_yaml(include_str!("../../../release/smoke-config.yaml"))
         .expect("offline Echo configuration");
     config.storage.adapter = adapter;
+    // Keep this fixture focused on journal ownership across simultaneous turns.
+    config.plugins.enabled = false;
     config.access.actions.allow.extend(
         [
             "context.show",

@@ -5,7 +5,9 @@ use colossus_contracts::{
     EventEnvelope, MAX_MODEL_TOOL_CALL_ID_BYTES, MAX_MODEL_TOOL_CALLS_PER_TURN, ModelToolCall,
     PendingSessionToolTurn, SessionRecoveryEvidence, SessionRecoveryLink, SessionRecoveryToolCall,
 };
+use colossus_ports::RecoveryEffectReview;
 
+mod effect_evidence;
 mod evidence;
 
 const MAX_COPIED_MESSAGES: usize = 512;
@@ -51,6 +53,8 @@ pub enum SessionRecoveryStatus {
         copied_messages: usize,
         /// Tool call metadata for operator review.
         evidence: SessionRecoveryEvidence,
+        /// Whether the linked conversation will require explicit review.
+        review_required: bool,
         /// Confirmation for this recovery plan.
         confirmation: String,
     },
@@ -60,6 +64,8 @@ pub enum SessionRecoveryStatus {
     Linked {
         /// Durable link and copied history boundary.
         link: SessionRecoveryLink,
+        /// Whether tools remain paused in this linked conversation.
+        review_required: bool,
     },
     /// Agent tool use awaits review of possible external effects.
     ReviewRequired {
@@ -80,6 +86,7 @@ enum Recovery {
         through_sequence: u64,
         messages: Vec<SessionMessageAppend>,
         evidence: SessionRecoveryEvidence,
+        effects: RecoveryEffectReview,
     },
 }
 
@@ -88,7 +95,7 @@ impl Runtime {
     ///
     /// Mutations require the local operator and an idle conversation. A new prompt
     /// authorizes preparation without a separate confirmation; it dispatches no effects here.
-    /// A linked conversation remains tool-free until the operator reviews the effects.
+    /// Tool policy applies after durable verification or explicit operator review.
     pub fn recover_session(
         &self,
         session_id: &str,
@@ -108,6 +115,9 @@ impl Runtime {
     }
 
     fn terminal_send_requires_recovery(&self, session_id: &str) -> Result<bool, RuntimeError> {
+        if self.sessions.pending_recovery_review(session_id)?.is_some() {
+            return Ok(true);
+        }
         match self.sessions.turn_history(session_id)? {
             colossus_ports::SessionTurnHistory::PendingToolTurn(_) => Ok(true),
             colossus_ports::SessionTurnHistory::Messages(records) => {
@@ -141,34 +151,81 @@ impl Runtime {
                 .review_recovery_effects(session_id, terminal_actor())?;
             return Ok(SessionRecoveryStatus::Reviewed);
         }
+        if let Some(link) = self.sessions.pending_recovery_review(session_id)? {
+            if preparing_send
+                && !unconfirmed_process_work
+                && self
+                    .native_session_lifecycle
+                    .recovery_processes_confirmed(session_id)?
+            {
+                self.native_session_lifecycle.try_with_recovery_admission(
+                    &link.source_session_id,
+                    |source_unconfirmed| {
+                        let source = self.recovery_source_tail(&link.source_session_id)?;
+                        if self.verified_link_source(&link, &source, source_unconfirmed)? {
+                            self.sessions.verify_recovery_effects(session_id)?;
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
+            if self.sessions.pending_recovery_review(session_id)?.is_some() {
+                return Ok(SessionRecoveryStatus::ReviewRequired { link });
+            }
+        }
         let tail = self.recovery_source_tail(session_id)?;
         if let Some(link) = self
             .sessions
             .recovery_continuation(session_id, tail.stream_version)?
         {
             if preparing_send
-                && unconfirmed_process_work
+                && !unconfirmed_process_work
                 && self
                     .sessions
                     .pending_recovery_review(&link.session_id)?
-                    .is_none()
+                    .as_ref()
+                    == Some(&link)
+                && self.verified_link_source(&link, &tail, false)?
             {
+                self.native_session_lifecycle.try_with_recovery_admission(
+                    &link.session_id,
+                    |target_unconfirmed| {
+                        if !target_unconfirmed
+                            && self
+                                .native_session_lifecycle
+                                .recovery_processes_confirmed(&link.session_id)?
+                        {
+                            self.sessions.verify_recovery_effects(&link.session_id)?;
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
+            let review_required = self
+                .sessions
+                .pending_recovery_review(&link.session_id)?
+                .is_some();
+            if preparing_send && unconfirmed_process_work && !review_required {
                 return Err(StoreError::Adapter(
                     "the linked conversation has already restored tool access; check the unconfirmed shell work before opening it with /session recover open".into(),
                 ).into());
             }
-            return Ok(SessionRecoveryStatus::Linked { link });
-        }
-        if let Some(link) = self.sessions.pending_recovery_review(session_id)? {
-            return Ok(SessionRecoveryStatus::ReviewRequired { link });
+            return Ok(SessionRecoveryStatus::Linked {
+                link,
+                review_required,
+            });
         }
 
         let epoch = self
             .recovery_provider
             .snapshots
             .activation_epoch(session_id)?;
-        let Some(plan) =
-            self.assess_session_recovery(session_id, unconfirmed_process_work, preparing_send)?
+        let Some(plan) = self.assess_session_recovery(
+            session_id,
+            &tail,
+            unconfirmed_process_work,
+            preparing_send,
+        )?
         else {
             return Ok(SessionRecoveryStatus::Healthy);
         };
@@ -184,6 +241,10 @@ impl Runtime {
         let mode = match &plan {
             Recovery::Settle { .. } => "settle",
             Recovery::Link { .. } if unconfirmed_process_work => "link-with-unconfirmed-process",
+            Recovery::Link {
+                effects: RecoveryEffectReview::Verified,
+                ..
+            } => "link-verified",
             Recovery::Link { .. } => "link",
         };
         let confirmation = hex::encode(Sha256::digest(format!(
@@ -203,10 +264,12 @@ impl Runtime {
                         through_sequence,
                         messages,
                         evidence,
+                        effects,
                     } => SessionRecoveryStatus::Link {
                         through_sequence,
                         copied_messages: messages.len(),
                         evidence,
+                        review_required: effects == RecoveryEffectReview::Required,
                         confirmation: confirmation.into(),
                     },
                 });
@@ -238,6 +301,7 @@ impl Runtime {
                 through_sequence,
                 messages,
                 evidence,
+                effects,
             } => {
                 let link = SessionRecoveryLink {
                     source_session_id: session_id.into(),
@@ -251,11 +315,50 @@ impl Runtime {
                     copied_messages: messages.len(),
                     evidence,
                 };
-                self.sessions
-                    .create_recovery_continuation(&link, messages, terminal_actor())?;
-                Ok(SessionRecoveryStatus::Linked { link })
+                self.sessions.create_recovery_continuation(
+                    &link,
+                    messages,
+                    terminal_actor(),
+                    effects,
+                )?;
+                Ok(SessionRecoveryStatus::Linked {
+                    link,
+                    review_required: effects == RecoveryEffectReview::Required,
+                })
             }
         }
+    }
+
+    fn verified_link_source(
+        &self,
+        link: &SessionRecoveryLink,
+        tail: &EventEnvelope,
+        unconfirmed_process_work: bool,
+    ) -> Result<bool, RuntimeError> {
+        if unconfirmed_process_work
+            || link.source_revision != tail.stream_version
+            || self
+                .sessions
+                .pending_recovery_review(&link.source_session_id)?
+                .is_some()
+            || self
+                .sessions
+                .recovery_continuation(&link.source_session_id, link.source_revision)?
+                .as_ref()
+                != Some(link)
+        {
+            return Ok(false);
+        }
+        Ok(matches!(
+            self.assess_session_recovery(&link.source_session_id, tail, false, false)?,
+            Some(
+                Recovery::Settle { .. }
+                    | Recovery::Link {
+                        effects: RecoveryEffectReview::Verified,
+                        ..
+                    }
+            )
+        ))
     }
 
     fn recovery_source_tail(&self, session_id: &str) -> Result<EventEnvelope, StoreError> {
@@ -268,12 +371,13 @@ impl Runtime {
     fn assess_session_recovery(
         &self,
         session_id: &str,
+        tail: &EventEnvelope,
         unconfirmed_process_work: bool,
         preparing_send: bool,
     ) -> Result<Option<Recovery>, RuntimeError> {
         let pending = self.sessions.pending_tool_turn(session_id)?;
         let records = self.sessions.list_messages(session_id)?;
-        let mut canonical = records
+        let canonical = records
             .iter()
             .map(|record| record.message.clone())
             .collect::<Vec<_>>();
@@ -284,22 +388,33 @@ impl Runtime {
                         return Ok(Some(link_plan(
                             &records,
                             SessionRecoveryEvidence::default(),
+                            RecoveryEffectReview::Required,
                         )));
                     }
                     if preparing_send {
                         return Ok(None);
                     }
-                    return self.link_unfinished_replay(session_id, &records);
+                    return self.link_unfinished_replay(session_id, tail, &records);
                 };
-                if !unconfirmed_process_work
-                    && let Some(recovered) =
-                        self.verified_settlement(session_id, &pending, &mut canonical)?
+                let effects = if !unconfirmed_process_work
+                    && let Some(proof) = self.verify_pending_effects(tail, session_id, &pending)?
+                    && self
+                        .native_session_lifecycle
+                        .recovery_processes_confirmed(session_id)?
                 {
-                    return Ok(Some(recovered));
-                }
+                    if let Some(recovered) =
+                        self.verified_settlement(session_id, &pending, canonical, proof)?
+                    {
+                        return Ok(Some(recovered));
+                    }
+                    RecoveryEffectReview::Verified
+                } else {
+                    RecoveryEffectReview::Required
+                };
                 Ok(Some(link_plan(
                     &records,
                     self.unsettled_tool_evidence(session_id, &pending)?,
+                    effects,
                 )))
             }
             Err(error) => {
@@ -336,7 +451,11 @@ impl Runtime {
                         calls,
                     }
                 };
-                Ok(Some(link_plan(&records[..boundary], evidence)))
+                Ok(Some(link_plan(
+                    &records[..boundary],
+                    evidence,
+                    RecoveryEffectReview::Required,
+                )))
             }
         }
     }
@@ -344,6 +463,7 @@ impl Runtime {
     fn link_unfinished_replay(
         &self,
         session_id: &str,
+        tail: &EventEnvelope,
         records: &[SessionMessage],
     ) -> Result<Option<Recovery>, RuntimeError> {
         let Some(assistant) = records
@@ -375,6 +495,15 @@ impl Runtime {
                     .iter()
                     .filter_map(recovery_tool_call)
                     .collect(),
+            },
+            if self.verify_committed_effects(tail, session_id, assistant)?
+                && self
+                    .native_session_lifecycle
+                    .recovery_processes_confirmed(session_id)?
+            {
+                RecoveryEffectReview::Verified
+            } else {
+                RecoveryEffectReview::Required
             },
         )))
     }
@@ -410,7 +539,11 @@ fn recovery_tool_call(call: &ModelToolCall) -> Option<SessionRecoveryToolCall> {
     })
 }
 
-fn link_plan(records: &[SessionMessage], evidence: SessionRecoveryEvidence) -> Recovery {
+fn link_plan(
+    records: &[SessionMessage],
+    evidence: SessionRecoveryEvidence,
+    effects: RecoveryEffectReview,
+) -> Recovery {
     let mut bytes = 0_usize;
     let mut messages = Vec::new();
     for record in records.iter().rev() {
@@ -446,6 +579,7 @@ fn link_plan(records: &[SessionMessage], evidence: SessionRecoveryEvidence) -> R
         through_sequence: records.last().map_or(0, |record| record.sequence),
         messages,
         evidence,
+        effects,
     }
 }
 

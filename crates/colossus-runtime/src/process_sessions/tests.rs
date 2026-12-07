@@ -371,8 +371,10 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
     assert_eq!(evidence.run_id.as_deref(), Some(run_id));
     assert_eq!(evidence.calls[0].id, call_id);
     let prepare = crate::SessionRecoveryAction::PrepareSend {};
-    let crate::SessionRecoveryStatus::Linked { link } =
-        runtime.recover_session(&source, prepare.clone()).unwrap()
+    let crate::SessionRecoveryStatus::Linked {
+        link,
+        review_required: true,
+    } = runtime.recover_session(&source, prepare.clone()).unwrap()
     else {
         panic!("recovery must record a link without settling the uncertain turn");
     };
@@ -383,11 +385,17 @@ async fn session_recovery_links_after_unconfirmed_process_cleanup_and_restart() 
                 crate::SessionRecoveryAction::Apply { confirmation }
             )
             .unwrap(),
-        crate::SessionRecoveryStatus::Linked { link: link.clone() },
+        crate::SessionRecoveryStatus::Linked {
+            link: link.clone(),
+            review_required: true
+        },
     );
     assert_eq!(
         runtime.recover_session(&source, prepare.clone()).unwrap(),
-        crate::SessionRecoveryStatus::Linked { link: link.clone() },
+        crate::SessionRecoveryStatus::Linked {
+            link: link.clone(),
+            review_required: true
+        },
     );
     assert_eq!(runtime.session_messages(&source).unwrap(), original);
     assert_eq!(

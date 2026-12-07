@@ -113,6 +113,7 @@ mod next_prompt;
 mod plan_execution;
 mod preview;
 mod provider_recovery;
+mod recovery_review;
 mod render;
 mod selection;
 mod session_browser;

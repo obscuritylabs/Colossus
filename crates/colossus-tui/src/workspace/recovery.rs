@@ -1,6 +1,7 @@
 //! Route a prepared prompt before its user message or run enters a session channel.
 
 use super::*;
+use crate::recovery_review::{RecoveryReview, restore_unsent};
 
 impl Workspace {
     pub(super) fn receive_send_preparation(
@@ -35,15 +36,23 @@ impl Workspace {
                 return;
             }
         };
-        let notice = match preparation {
-            crate::SendPreparation::Ready => None,
+        let (notice, review) = match preparation {
+            crate::SendPreparation::Ready => (None, None),
             crate::SendPreparation::Settled(page) => {
                 source.replace_transcript_page(page);
                 let epoch = source.transcript_epoch;
                 self.epoch = self.epoch.max(epoch);
-                Some("Recovered the interrupted tool turn from saved results.")
+                (
+                    Some("Recovered the interrupted tool turn from saved results."),
+                    None,
+                )
             }
-            crate::SendPreparation::Linked { snapshot, model } => {
+            crate::SendPreparation::ReviewRequired(link) => (None, Some(link)),
+            crate::SendPreparation::Linked {
+                snapshot,
+                model,
+                review,
+            } => {
                 if let Err(error) = self.open_recovery_target(source_id, *snapshot, &mut request) {
                     if let Some(source) = self.send_state(source_id) {
                         restore_unsent(source, &request, error);
@@ -54,9 +63,12 @@ impl Workspace {
                     self.switch(&request.session_id);
                 }
                 request.recovery_model = Some(model);
-                Some(
-                    "Continued in a linked conversation using the original model selection for this message. Unreviewed effects keep tools paused. Use /session recover to check effect review.",
-                )
+                let notice = if review.is_some() {
+                    "Continued in a linked conversation. Tool effects need review."
+                } else {
+                    "Continued in a linked conversation. Normal tool permissions apply."
+                };
+                (Some(notice), review)
             }
         };
         let target_id = request.session_id.clone();
@@ -79,7 +91,22 @@ impl Workspace {
             );
         }
         target.next_prompt.clear();
-        crate::app::start_prepared_run(target, request, host, sender, control);
+        if let Some(link) = review {
+            if link.session_id != target_id || target.overlay.is_some() {
+                restore_unsent(
+                    target,
+                    &request,
+                    "Open the linked conversation to review its recovery before sending.".into(),
+                );
+            } else {
+                target.operation = Some(OperationKind::PreparingSend);
+                target.control = Some(control.clone());
+                target.activity = Some("waiting for effect review".into());
+                RecoveryReview::open(target, link, Some((Box::new(request), control)));
+            }
+        } else {
+            crate::app::start_prepared_run(target, request, host, sender, control);
+        }
         if self.active.session_id != target_id {
             self.unread.entry(target_id).or_insert(1);
         }
@@ -106,6 +133,7 @@ impl Workspace {
                 || state.workspace_archiving
                 || state.mode != InteractiveMode::Execute
                 || !state.queue.is_empty()
+                || !state.composer.draft.is_empty()
                 || !state.pending_images.is_empty()
                 || state.overlay.is_some()
             {
@@ -146,20 +174,4 @@ impl Workspace {
             self.background.get_mut(id)
         }
     }
-}
-
-fn restore_unsent(state: &mut TuiState, request: &InteractiveRunRequest, mut error: String) {
-    let input = request
-        .submitted_input
-        .as_deref()
-        .unwrap_or(&request.prompt);
-    if state.composer.draft.is_empty() {
-        state.composer.insert(input);
-    } else if state.queue.len() < MAX_QUEUED_TURNS {
-        state.queue.push_front(input.into());
-    } else {
-        state.remember_history(input);
-        error.push_str(" The unsent message is in input history.");
-    }
-    crate::app::handle_host_event(state, HostEvent::OperationFinished(Box::new(Err(error))));
 }

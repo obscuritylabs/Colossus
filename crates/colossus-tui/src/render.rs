@@ -1239,6 +1239,7 @@ fn render_overlay(frame: &mut Frame<'_>, state: &TuiState, area: Rect) {
         return;
     }
     let overlay_area = match state.overlay.as_ref() {
+        Some(Overlay::RecoveryReview(_)) => crate::recovery_review::area(area),
         Some(Overlay::Prompt { request, .. })
             if request.document.is_empty() && !request.choices.is_empty() =>
         {
@@ -1285,6 +1286,10 @@ fn render_overlay(frame: &mut Frame<'_>, state: &TuiState, area: Rect) {
                 Line::default(),
                 Line::from("Enter/R: resume queue · C: clear queue · Esc: keep paused"),
             ],
+        ),
+        Some(Overlay::RecoveryReview(review)) => (
+            "Recovery · Review tool effects".into(),
+            crate::recovery_review::lines(review),
         ),
         Some(
             Overlay::ToolDetails(_)

@@ -286,12 +286,17 @@ fn recover_in_linked_session(binary: &Path, config: &Path, source_session: &str)
         .collect::<String>();
     let linked_header = format!("session {linked_prefix}  ·");
     terminal.command("/session recover open", &linked_header);
-    let review = terminal.command("/session recover", "agent tools paused");
+    let review = terminal.command("/session recover", "Keep tools paused");
     assert!(
         review.contains(CELL) && review.contains("filesystem.write"),
         "{review}"
     );
-    terminal.send(format!("{RECOVERY_PROMPT}\r").as_bytes());
+    terminal.send(b"\r");
+    terminal.wait_until("recovery review closes", |screen| {
+        !screen.contains("Recovery · Review tool effects")
+    });
+    terminal.command(RECOVERY_PROMPT, "Send with tools paused");
+    terminal.send(b"\r");
     terminal.wait("The recorded evidence is ready for review.");
     terminal.send(b"/exit\r");
     assert!(terminal.wait_for_exit().success());

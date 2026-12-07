@@ -184,6 +184,9 @@ pub enum InteractiveWorkerRequest {
         explicit_skills: Vec<String>,
         /// TUI-sticky declarative skills.
         sticky_skills: Vec<String>,
+        /// Send a single turn without model tools, independent of later review.
+        #[serde(default, skip_serializing_if = "is_false")]
+        tools_paused: bool,
         /// Include bounded provider evidence on a failed turn for a trusted local client.
         #[serde(default, skip_serializing_if = "is_false")]
         include_provider_response_diagnostics: bool,

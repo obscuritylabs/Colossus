@@ -258,6 +258,7 @@ pub(super) fn observe_lifecycle(
                         | Overlay::SettingsPicker(_)
                         | Overlay::PlanExecutionChoice { .. }
                         | Overlay::PlanReviewChoice { .. }
+                        | Overlay::RecoveryReview(_)
                         | Overlay::QueuePaused
                 )
             ),
@@ -544,6 +545,10 @@ pub(super) fn handle_key(
         crate::model_catalog::key(state, key, host, event_tx);
         return;
     }
+    if matches!(state.overlay, Some(Overlay::RecoveryReview(_))) {
+        crate::recovery_review::key(state, key, host, event_tx);
+        return;
+    }
     if state.overlay.is_some() {
         handle_overlay_key(state, key);
         return;
@@ -678,15 +683,16 @@ pub(super) fn apply_provider_recovery_action(
     if !provider_recovery_visible(state) {
         return;
     }
-    let model = state
-        .provider_recovery
-        .take()
-        .and_then(|recovery| recovery.model);
-    if action == ProviderRecoveryAction::Retry {
+    if let Some(recovery) = state.provider_recovery.take()
+        && action == ProviderRecoveryAction::Retry
+    {
         submit_input(
             state,
             "Continue".into(),
-            SubmissionKind::ProviderRetry(model),
+            SubmissionKind::ProviderRetry {
+                model: recovery.model,
+                tools_paused: recovery.tools_paused,
+            },
             host,
             event_tx,
         );
@@ -976,6 +982,7 @@ pub(super) fn handle_overlay_key(state: &mut TuiState, key: KeyEvent) {
         },
         Overlay::ToolDetails(_)
         | Overlay::ModelCatalog(_)
+        | Overlay::RecoveryReview(_)
         | Overlay::SessionBrowser(_)
         | Overlay::ThemePicker(_) => {}
     }
@@ -1249,6 +1256,7 @@ pub(super) fn insert_active_text(state: &mut TuiState, text: &str) {
             | Overlay::SettingsPicker(_)
             | Overlay::PlanReviewChoice { .. }
             | Overlay::PlanExecutionChoice { .. }
+            | Overlay::RecoveryReview(_)
             | Overlay::QueuePaused => {}
         }
     } else {
@@ -1270,7 +1278,10 @@ pub(super) fn submit_line(
 
 enum SubmissionKind {
     Send,
-    ProviderRetry(Option<RecoverySendModel>),
+    ProviderRetry {
+        model: Option<RecoverySendModel>,
+        tools_paused: bool,
+    },
     Internal,
 }
 
@@ -1420,10 +1431,17 @@ fn start_input(
             };
             request.submitted_input = submitted_input;
             let is_send = matches!(kind, SubmissionKind::Send);
-            if let SubmissionKind::ProviderRetry(model) = kind {
+            let mut control = RunControl::interruptible();
+            if let SubmissionKind::ProviderRetry {
+                model,
+                tools_paused,
+            } = kind
+            {
                 request.recovery_model = model;
+                if tools_paused {
+                    control = control.with_tools_paused();
+                }
             }
-            let control = RunControl::interruptible();
             if state.session_saved && is_send && request.mode == AgentRunMode::Execute {
                 state.provider_recovery = None;
                 state.operation = Some(OperationKind::PreparingSend);
@@ -1480,7 +1498,7 @@ pub(super) fn start_prepared_run(
     });
 }
 
-fn start_host_command(
+pub(super) fn start_host_command(
     state: &mut TuiState,
     command: RuntimeCommand,
     host: Arc<dyn InteractiveHost>,
@@ -1919,6 +1937,7 @@ pub(super) fn handle_local_command(
                     .map(|preferences| {
                         OperationResult::Command(HostCommandResult {
                             document: preferences_document(&preferences),
+                            recovery_review: None,
                             session: None,
                             preferences: Some(preferences),
                             completions: None,
@@ -2587,6 +2606,12 @@ pub(super) fn apply_command_result(state: &mut TuiState, result: HostCommandResu
     }
     if let Some(footer) = result.footer {
         state.replace_command_footer(footer);
+    }
+    if let Some(link) = result.recovery_review
+        && link.session_id == state.session_id
+        && state.overlay.is_none()
+    {
+        crate::recovery_review::RecoveryReview::open(state, link, None);
     }
     apply_plan_selection(state, result.plan_selection) && continue_queue
 }

@@ -343,12 +343,13 @@ impl AgentService {
             .sessions
             .pending_recovery_review(&session_id)?
             .is_some();
+        let tools_paused = recovery_tools_held || control.is_some_and(RunControl::tools_paused);
         if recovery_tools_held && plan_target.is_some() {
             return Err(AgentError::Configuration(
                 "review the interrupted tool effects before running Plan Mode in this recovered conversation".into(),
             ));
         }
-        if !route.capabilities.tool_calls || recovery_tools_held {
+        if !route.capabilities.tool_calls || tools_paused {
             definitions.clear();
         }
         let initial_offered_tools = definitions
@@ -465,11 +466,11 @@ impl AgentService {
         let mut prospective_messages = messages.clone();
         prospective_messages.push(user_message.clone());
         let tool_instructions =
-            crate::code_mode::model_instructions(&instructions, interface, !recovery_tools_held);
+            crate::code_mode::model_instructions(&instructions, interface, !tools_paused);
         let prospective = ModelRequest {
             instructions: tool_instructions.clone(),
             messages: prospective_messages,
-            tools: if recovery_tools_held {
+            tools: if tools_paused {
                 Vec::new()
             } else {
                 project_tool_interface(&definitions, interface)
@@ -605,7 +606,7 @@ impl AgentService {
                 };
                 turn_eligible.retain(|definition| definition.name == required_tool);
             }
-            let mut turn_definitions = if recovery_tools_held || recovering_tool_evidence {
+            let mut turn_definitions = if tools_paused || recovering_tool_evidence {
                 Vec::new()
             } else {
                 project_tool_interface(&turn_eligible, interface)
