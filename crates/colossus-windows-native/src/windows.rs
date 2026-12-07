@@ -311,6 +311,43 @@ pub(super) fn replace_private_file(
     let destination_leaf = destination_path
         .file_name()
         .ok_or(WindowsNativeError::InvalidInput)?;
+    source
+        .file
+        .sync_all()
+        .map_err(|source| WindowsNativeError::Io {
+            operation: "flush private replacement file",
+            source,
+        })?;
+    source.revalidate()?;
+    parent.revalidate()?;
+    rename_open_file(&source.file, &parent.file, destination_leaf, true)?;
+    let committed = open_bound(destination_path, BoundKind::File)?;
+    if committed.identity != source.identity {
+        return Err(WindowsNativeError::IdentityChanged);
+    }
+    committed
+        .validate_ancestor_namespace_authority()
+        .and_then(|()| committed.validate_private_owner_dacl())
+        .and_then(|()| committed.revalidate())
+        .and_then(|()| parent.revalidate())
+}
+
+pub(super) fn discard_staged_file(file: &File) -> Result<(), WindowsNativeError> {
+    file_retirement::mark_for_unlink(file)
+}
+
+pub(super) fn rename_open_file(
+    source: &File,
+    parent: &File,
+    destination_leaf: &std::ffi::OsStr,
+    replace: bool,
+) -> Result<(), WindowsNativeError> {
+    if Path::new(destination_leaf).file_name() != Some(destination_leaf)
+        || destination_leaf.to_string_lossy().contains(':')
+        || crate::is_dos_device_name(destination_leaf)
+    {
+        return Err(WindowsNativeError::InvalidInput);
+    }
     let mut encoded = destination_leaf.encode_wide().collect::<Vec<_>>();
     if encoded.is_empty() || encoded.contains(&0) {
         return Err(WindowsNativeError::InvalidInput);
@@ -330,8 +367,13 @@ pub(super) fn replace_private_file(
         FILE_RENAME_INFORMATION::default();
         (buffer_bytes as usize).div_ceil(size_of::<FILE_RENAME_INFORMATION>())
     ];
-    buffer[0].Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
-    buffer[0].RootDirectory = parent.file.as_raw_handle().cast();
+    buffer[0].Anonymous.Flags = FILE_RENAME_POSIX_SEMANTICS
+        | if replace {
+            FILE_RENAME_REPLACE_IF_EXISTS
+        } else {
+            0
+        };
+    buffer[0].RootDirectory = parent.as_raw_handle().cast();
     buffer[0].FileNameLength = name_bytes;
     // SAFETY: the aligned allocation covers the header and entire UTF-16 name tail;
     // its destination range does not overlap the separate encoded-name allocation.
@@ -346,15 +388,6 @@ pub(super) fn replace_private_file(
             encoded.len(),
         );
     }
-    source
-        .file
-        .sync_all()
-        .map_err(|source| WindowsNativeError::Io {
-            operation: "flush private replacement file",
-            source,
-        })?;
-    source.revalidate()?;
-    parent.revalidate()?;
     let mut io_status = IO_STATUS_BLOCK::default();
     // Use the native operation for a leaf relative to the retained directory handle;
     // the Win32 wrapper performs DOS path conversion before calling this operation.
@@ -363,7 +396,7 @@ pub(super) fn replace_private_file(
     // replacement keeps existing readers attached to the displaced file object.
     let status = unsafe {
         NtSetInformationFile(
-            source.file.as_raw_handle().cast(),
+            source.as_raw_handle().cast(),
             &mut io_status,
             buffer.as_ptr().cast(),
             buffer_bytes,
@@ -374,20 +407,12 @@ pub(super) fn replace_private_file(
         // SAFETY: translating an NTSTATUS does not dereference caller-owned memory.
         let error = unsafe { RtlNtStatusToDosError(status) };
         return Err(WindowsNativeError::Io {
-            operation: "replace private file",
+            operation: "publish open file",
             source: std::io::Error::from_raw_os_error(error as i32),
         });
     }
 
-    let committed = open_bound(destination_path, BoundKind::File)?;
-    if committed.identity != source.identity {
-        return Err(WindowsNativeError::IdentityChanged);
-    }
-    committed
-        .validate_ancestor_namespace_authority()
-        .and_then(|()| committed.validate_private_owner_dacl())
-        .and_then(|()| committed.revalidate())
-        .and_then(|()| parent.revalidate())
+    Ok(())
 }
 
 fn nul_terminated_path(path: &Path) -> Result<Vec<u16>, WindowsNativeError> {

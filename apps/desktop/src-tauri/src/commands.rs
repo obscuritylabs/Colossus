@@ -365,7 +365,11 @@ async fn prepare_run_request(
         request.resolve_mentions(&available);
     }
     let request = request.into_sdk()?;
-    if request.tool_interface.is_some() && !client.capabilities().contains(CODE_MODE_CAPABILITY) {
+    if request
+        .tool_interface
+        .is_some_and(|interface| interface != colossus_sdk::ToolInterface::Direct)
+        && !client.capabilities().contains(CODE_MODE_CAPABILITY)
+    {
         return Err(CommandErrorDto::tool_interface_unavailable());
     }
     Ok(request)

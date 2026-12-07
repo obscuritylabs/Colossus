@@ -76,134 +76,6 @@ const PRIMARY_SCOPES: [&str; 15] = [
     scopes::ARTIFACTS_WRITE,
 ];
 
-const TRUSTED_BUILTIN_TOOL_GRANT: &[&str] = &[
-    "browser.open",
-    "browser.status",
-    "browser.tabs",
-    "browser.tab.open",
-    "browser.tab.select",
-    "browser.tab.close",
-    "browser.navigate",
-    "browser.back",
-    "browser.forward",
-    "browser.reload",
-    "browser.stop",
-    "browser.snapshot",
-    "browser.screenshot",
-    "browser.screenshot.annotated",
-    "browser.click",
-    "browser.evaluate",
-    "browser.cdp",
-    "browser.hover",
-    "browser.double_click",
-    "browser.right_click",
-    "browser.drag",
-    "browser.click_at",
-    "browser.drag_at",
-    "browser.annotate",
-    "browser.annotation.clear",
-    "browser.fill",
-    "browser.select",
-    "browser.press",
-    "browser.scroll",
-    "browser.wait",
-    "browser.upload",
-    "browser.download",
-    "browser.close",
-    "computer.windows",
-    "computer.open",
-    "computer.status",
-    "computer.snapshot",
-    "computer.screenshot",
-    "computer.focus",
-    "computer.move",
-    "computer.click",
-    "computer.drag",
-    "computer.scroll",
-    "computer.type",
-    "computer.press",
-    "computer.close",
-    "workflow.definition.list",
-    "workflow.definition.get",
-    "workflow.schedule.list",
-    "workflow.schedule.get",
-    "workflow.schedule.create",
-    "workflow.task.schedule",
-    "workflow.schedule.set_enabled",
-    "workflow.schedule.delete",
-    "agent.delegate",
-    "agent.list",
-    "agent.result",
-    "agent.participants",
-    "agent.send_message",
-    "agent.inbox",
-    "agent.await_message",
-    "context.compact",
-    "context.restore",
-    "context.show",
-    "context.snapshots",
-    "decision.archive",
-    "decision.create",
-    "decision.list",
-    "decision.supersede",
-    "decision.update",
-    "echo",
-    "filesystem.list",
-    "filesystem.read",
-    "image.view",
-    "filesystem.replace",
-    "filesystem.search",
-    "filesystem.write",
-    "git.diff",
-    "git.show",
-    "git.status",
-    "goal.show",
-    "goal.update",
-    "memory.archive",
-    "memory.create",
-    "memory.list",
-    "memory.search",
-    "memory.supersede",
-    "memory.update",
-    "mcp.call",
-    "mcp.servers",
-    "mcp.search",
-    "mcp.tools",
-    "network.http",
-    "patch.apply",
-    "patch.preview",
-    "patch.reverse",
-    "plan.create",
-    "plan.approve_request",
-    "plan.show",
-    "plan.update",
-    "repo.file_summary",
-    "repo.map",
-    "repo.references",
-    "repo.symbol_search",
-    "session.set_title",
-    "shell.run",
-    "shell.wait",
-    "shell.read",
-    "shell.list",
-    "shell.stop",
-    "plugin.list",
-    "plugin.inspect",
-    "plugin.skill.read",
-    "plugin.resource.list",
-    "plugin.resource.read",
-    "task.create",
-    "task.list",
-    "task.update",
-    "tool.search",
-    "trace.export",
-    "trace.show",
-    "user.ask",
-    "web.fetch",
-    "web.search",
-    "docs.fetch",
-];
-
 pub(crate) async fn start(
     state: &AppState,
     store: &SettingsStore,
@@ -1045,18 +917,16 @@ fn managed_bootstrap(
             companion.credential,
         )?);
     }
-    let bootstrap = SidecarBootstrapConfig::new(
-        workspace,
-        runtime,
-        application_grant(resolved.access_profile)?,
-    )?
-    .with_expected_workspace_identity(workspace_identity)?
-    .with_colossus_home(paths.colossus_home)?
-    .with_risk_auto_approvals()
-    .with_approval_broker_grant(approval_broker_grant)?
-    .with_connector_grant(connector_application_grant(resolved.access_profile)?)?
-    .with_host_credentials(host_credentials)?
-    .with_worker_ipc_authentication(Secret::new(worker_authentication.to_vec())?)?;
+    let desktop_grant = application_grant(&runtime)?;
+    let connector_grant = connector_application_grant(&runtime)?;
+    let bootstrap = SidecarBootstrapConfig::new(workspace, runtime, desktop_grant)?
+        .with_expected_workspace_identity(workspace_identity)?
+        .with_colossus_home(paths.colossus_home)?
+        .with_risk_auto_approvals()
+        .with_approval_broker_grant(approval_broker_grant)?
+        .with_connector_grant(connector_grant)?
+        .with_host_credentials(host_credentials)?
+        .with_worker_ipc_authentication(Secret::new(worker_authentication.to_vec())?)?;
     #[cfg(debug_assertions)]
     let bootstrap = bootstrap.with_plaintext_journal_for_development();
     let bootstrap = match paths.ca_bundle {
@@ -1460,19 +1330,19 @@ fn managed_worker_endpoint(
 }
 
 pub(crate) fn application_grant(
-    profile: AccessProfileSetting,
+    runtime: &ManagedRuntimeConfig,
 ) -> Result<SidecarApplicationGrant, SdkError> {
-    application_grant_for(profile, APPLICATION_ID, false)
+    application_grant_for(runtime, APPLICATION_ID, false)
 }
 
 fn connector_application_grant(
-    profile: AccessProfileSetting,
+    runtime: &ManagedRuntimeConfig,
 ) -> Result<SidecarApplicationGrant, SdkError> {
-    application_grant_for(profile, "app:colossus-desktop-cloud", true)
+    application_grant_for(runtime, "app:colossus-desktop-cloud", true)
 }
 
 fn application_grant_for(
-    profile: AccessProfileSetting,
+    runtime: &ManagedRuntimeConfig,
     application_id: &str,
     cloud: bool,
 ) -> Result<SidecarApplicationGrant, SdkError> {
@@ -1481,14 +1351,7 @@ fn application_grant_for(
         .map(ApiScope::new)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| SdkError::InvalidConfiguration("managed API scope is invalid"))?;
-    let tools = if profile == AccessProfileSetting::Minimal {
-        vec!["echo".to_owned()]
-    } else {
-        TRUSTED_BUILTIN_TOOL_GRANT
-            .iter()
-            .map(|tool| (*tool).to_owned())
-            .collect()
-    };
+    let tools = crate::managed_tool_grant::tool_grant(runtime);
     let scopes = if cloud {
         [
             scopes::RUNS_EXECUTE,
@@ -1735,7 +1598,10 @@ mod tests {
 
     #[test]
     fn desktop_grant_includes_every_declared_builtin_without_inventing_capabilities() {
-        let grant = application_grant(AccessProfileSetting::Development).expect("grant");
+        let grant = application_grant(&ManagedRuntimeConfig::echo(
+            ManagedAccessProfile::Development,
+        ))
+        .expect("grant");
         let debug = format!("{grant:?}");
         for required in [
             "browser.open",
@@ -1826,11 +1692,14 @@ mod tests {
     #[test]
     fn minimal_grant_only_exposes_echo() {
         for grant in [
-            application_grant(AccessProfileSetting::Minimal).expect("Desktop grant"),
-            connector_application_grant(AccessProfileSetting::Minimal).expect("connector grant"),
+            application_grant(&ManagedRuntimeConfig::echo(ManagedAccessProfile::Minimal))
+                .expect("Desktop grant"),
+            connector_application_grant(&ManagedRuntimeConfig::echo(ManagedAccessProfile::Minimal))
+                .expect("connector grant"),
         ] {
             let debug = format!("{grant:?}");
             assert!(debug.contains("echo"));
+            assert!(!debug.contains("code.exec"));
             assert!(!debug.contains("filesystem.read"));
             assert!(!debug.contains("browser."));
             assert!(!debug.contains("computer."));
@@ -1860,10 +1729,16 @@ mod tests {
             AccessProfileSetting::AllowAll,
         ] {
             for grant in [
-                application_grant(profile).expect("Desktop grant"),
-                connector_application_grant(profile).expect("connector grant"),
+                application_grant(&ManagedRuntimeConfig::echo(access_profile(profile)))
+                    .expect("Desktop grant"),
+                connector_application_grant(&ManagedRuntimeConfig::echo(access_profile(profile)))
+                    .expect("connector grant"),
             ] {
                 let debug = format!("{grant:?}");
+                assert_eq!(
+                    debug.contains("code.exec"),
+                    profile != AccessProfileSetting::Pinned
+                );
                 for tool in computer_tools {
                     assert!(debug.contains(tool), "{profile:?} grant missing {tool}");
                 }
@@ -1880,8 +1755,10 @@ mod tests {
             AccessProfileSetting::AllowAll,
         ] {
             for grant in [
-                application_grant(profile).expect("Desktop grant"),
-                connector_application_grant(profile).expect("connector grant"),
+                application_grant(&ManagedRuntimeConfig::echo(access_profile(profile)))
+                    .expect("Desktop grant"),
+                connector_application_grant(&ManagedRuntimeConfig::echo(access_profile(profile)))
+                    .expect("connector grant"),
             ] {
                 let debug = format!("{grant:?}");
                 for tool in [

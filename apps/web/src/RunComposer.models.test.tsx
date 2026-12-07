@@ -187,6 +187,193 @@ async function mode(value: string) {
   );
 }
 
+it("offers a code interface only for a model proved capable on the selected role", async () => {
+  const target = node();
+  target.presence!.capabilities = [...caps, "tools.code_mode.v1"];
+  resolveResource = ({ connection, operation }) =>
+    response(
+      connection,
+      operation === "context"
+        ? {
+            capabilities: target.presence!.capabilities,
+            tool_interface_profiles: [
+              {
+                role: "primary",
+                default_interface: "direct",
+                allowed_interfaces: ["direct"],
+              },
+            ],
+            model_override_interfaces: { primary: ["direct", "code_only"] },
+          }
+        : {
+            model_profiles: profiles,
+            model_tool_calls: { fast: true, careful: false },
+          },
+    );
+  await render(target);
+  const selector = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Tool interface"]',
+    )!;
+  async function openOptions() {
+    await act(() => selector().click());
+    const options = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+    ];
+    return options.find((option) => option.textContent?.includes("Code only"));
+  }
+  expect((await openOptions())?.disabled).toBe(true);
+  await act(() => selector().click());
+  await choose("Fast model");
+  const code = await openOptions();
+  expect(code?.disabled).toBe(false);
+  await act(() => code!.click());
+  await choose("Careful model");
+  await draft();
+  await send();
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+it("keeps a legacy role's Code-only choice but requires proof for a selected model", async () => {
+  const target = node();
+  target.presence!.capabilities = [...caps, "tools.code_mode.v1"];
+  resolveResource = ({ connection, operation }) =>
+    response(
+      connection,
+      operation === "context"
+        ? {
+            capabilities: target.presence!.capabilities,
+            tool_interface_profiles: [
+              {
+                role: "primary",
+                default_interface: "direct",
+                allowed_interfaces: ["direct", "code_only"],
+              },
+            ],
+          }
+        : { model_profiles: profiles },
+    );
+  await render(target);
+  await act(() =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Tool interface"]')!
+      .click(),
+  );
+  const code = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  ].find((option) => option.textContent?.includes("Code only"))!;
+  expect(code.disabled).toBe(false);
+  await act(() => code.click());
+  await choose("Fast model");
+  await draft();
+  expect(container.textContent).toContain(
+    "hasn't reported whether the selected model can call tools",
+  );
+  await send();
+  expect(onSubmit).not.toHaveBeenCalled();
+  await choose("Role default");
+  await send();
+  expect(onSubmit.mock.lastCall![0].tool_interface).toBe("code_only");
+  expect(onSubmit.mock.lastCall![0]).not.toHaveProperty("model_profile");
+});
+
+it("uses the Hosted research worker and its available MCP source on a primary-only node", async () => {
+  const target = node();
+  target.node.execution_kind = "hosted";
+  target.node.roles = ["primary"];
+  target.presence!.capabilities = [
+    ...caps,
+    "research.source.mcp",
+    "tools.code_mode.v1",
+  ];
+  resolveResource = ({ connection, operation }) =>
+    response(
+      connection,
+      operation === "context"
+        ? {
+            capabilities: target.presence!.capabilities,
+            tool_interface_profiles: [
+              {
+                role: "research_worker",
+                default_interface: "direct",
+                allowed_interfaces: ["direct", "code_only"],
+              },
+            ],
+          }
+        : { model_profiles: profiles },
+    );
+  await render(target);
+  await mode("research");
+  const source = (text: string) =>
+    [...container.querySelectorAll("label.research-source-option")]
+      .find((label) => label.textContent?.includes(text))!
+      .querySelector("input")!;
+  expect(source("Search the public web").disabled).toBe(true);
+  expect(source("MCP connections").disabled).toBe(false);
+  await act(() => source("MCP connections").click());
+  await act(() =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Tool interface"]')!
+      .click(),
+  );
+  const code = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  ].find((option) => option.textContent?.includes("Code only"))!;
+  await act(() => code.click());
+  await draft("Find evidence in the configured source");
+  await send();
+  expect(onSubmit.mock.lastCall![0]).toMatchObject({
+    mode: "research",
+    role: "primary",
+    research_sources: ["mcp"],
+    tool_interface: "code_only",
+  });
+});
+
+it("recovers a Code-only role default through the worker's verified Direct interface", async () => {
+  const target = node();
+  target.presence!.capabilities = [...caps, "tools.direct_interface.v1"];
+  resolveResource = ({ connection, operation }) =>
+    response(
+      connection,
+      operation === "context"
+        ? {
+            capabilities: target.presence!.capabilities,
+            tool_interface_profiles: [
+              {
+                role: "primary",
+                default_interface: "code_only",
+                allowed_interfaces: ["direct"],
+              },
+            ],
+          }
+        : { model_profiles: profiles },
+    );
+  await render(target);
+  await draft();
+  await send();
+  expect(onSubmit).not.toHaveBeenCalled();
+  await act(() =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Tool interface"]')!
+      .click(),
+  );
+  const options = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  ];
+  expect(
+    options.find((option) => option.textContent?.trim() === "Code only")
+      ?.disabled,
+  ).toBe(true);
+  const direct = options.find(
+    (option) => option.textContent?.trim() === "Direct tools",
+  )!;
+  expect(direct.disabled).toBe(false);
+  await act(() => direct.click());
+  await send();
+  expect(onSubmit.mock.lastCall![0].tool_interface).toBe("direct");
+});
+
 it("keeps role/model defaults unset and binds deliberate model or effort edits to new retry identities", async () => {
   await render();
   expect(calls.map((call) => call.operation)).toEqual([

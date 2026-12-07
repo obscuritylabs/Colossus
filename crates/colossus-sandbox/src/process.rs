@@ -260,7 +260,7 @@ impl SandboxProcessExecutor {
             permit.obligations().sandbox_backend.as_str(),
             "external" | "danger_full_access"
         );
-        let proxy_credential = if permit.obligations().network_destinations.is_empty()
+        let proxy_credential = if job_obligations.network_destinations.is_empty()
             || permit.obligations().sandbox_backend == "oci"
             || direct_execution
         {
@@ -273,7 +273,7 @@ impl SandboxProcessExecutor {
             mac.update(permit.nonce().as_bytes());
             Some(hex::encode(mac.finalize().into_bytes()))
         };
-        let proxy = if permit.obligations().network_destinations.is_empty() || direct_execution {
+        let proxy = if job_obligations.network_destinations.is_empty() || direct_execution {
             None
         } else if matches!(
             permit.obligations().sandbox_backend.as_str(),
@@ -281,7 +281,7 @@ impl SandboxProcessExecutor {
         ) {
             Some(
                 AllowlistProxy::start_authenticated(
-                    permit.obligations().network_destinations.clone(),
+                    job_obligations.network_destinations.clone(),
                     proxy_credential.as_deref().expect("credential is present"),
                 )
                 .await?,

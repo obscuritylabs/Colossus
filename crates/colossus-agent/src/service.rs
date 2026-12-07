@@ -2,6 +2,7 @@ use super::*;
 
 /// Reusable application service implementing the durable model/tool loop.
 pub struct AgentService {
+    pub(super) code_workspace: Option<Arc<dyn colossus_ports::CodeWorkspaceOwner>>,
     code_output_release: Option<Arc<dyn colossus_ports::CodeModeOutputRelease>>,
     pub(super) code_evaluator: Option<Arc<dyn colossus_ports::CodeModeEvaluator>>,
     tool_interface: colossus_contracts::ToolInterface,
@@ -29,6 +30,7 @@ impl AgentService {
         sessions: Arc<dyn SessionRepository>,
     ) -> Self {
         Self {
+            code_workspace: None,
             code_output_release: None,
             code_evaluator: None,
             tool_interface: colossus_contracts::ToolInterface::Direct,
@@ -45,6 +47,16 @@ impl AgentService {
             lifecycle: None,
             inbox: None,
         }
+    }
+
+    /// Attach the run owner for workspace placement and file transfer.
+    #[must_use]
+    pub fn with_code_workspace(
+        mut self,
+        owner: Arc<dyn colossus_ports::CodeWorkspaceOwner>,
+    ) -> Self {
+        self.code_workspace = Some(owner);
+        self
     }
 
     /// Attach the owning runtime's policy gate for computed tool results.

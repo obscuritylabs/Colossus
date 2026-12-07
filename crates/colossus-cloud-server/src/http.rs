@@ -413,14 +413,14 @@ async fn create(
     Json(input): Json<Create>,
 ) -> Result<Json<serde_json::Value>> {
     let caller = state.auth.caller(&headers, &project, true).await?;
-    let _hosted_admission = if let Some(hosted) = &state.hosted {
+    let (repo, _hosted_admission) = if let Some(hosted) = &state.hosted {
         hosted
             .admission(&caller, &input.node_id, &input.request)
             .await?
     } else {
-        None
+        (state.repo.clone(), None)
     };
-    let task = db(state.repo.clone(), move |repo| async move {
+    let task = db(repo, move |repo| async move {
         repo.create_task(&caller, &input.node_id, input.request)
             .await
     })
@@ -793,15 +793,14 @@ async fn create_thread(
     Json(input): Json<NewThread>,
 ) -> Result<Json<serde_json::Value>> {
     let caller = state.auth.caller(&headers, &project, true).await?;
-    let _hosted_admission = if let Some(hosted) = &state.hosted {
+    let (repo, _hosted_admission) = if let Some(hosted) = &state.hosted {
         hosted
             .admission(&caller, &input.node_id, &input.request)
             .await?
     } else {
-        None
+        (state.repo.clone(), None)
     };
-    let (thread, task) = state
-        .repo
+    let (thread, task) = repo
         .create_thread(&caller, &input.node_id, input.title, input.request)
         .await?;
     Ok(Json(serde_json::json!({"thread":thread,"task":task})))
@@ -844,16 +843,15 @@ async fn send_message(
     Json(input): Json<ThreadMessage>,
 ) -> Result<Json<serde_json::Value>> {
     let caller = state.auth.caller(&headers, &project, true).await?;
-    let _hosted_admission = if let Some(hosted) = &state.hosted {
+    let (repo, _hosted_admission) = if let Some(hosted) = &state.hosted {
         let thread = state.repo.get_thread(&caller, &id).await?;
         hosted
             .admission(&caller, &thread.thread.node_id, &input.request)
             .await?
     } else {
-        None
+        (state.repo.clone(), None)
     };
-    let (thread, task) = state
-        .repo
+    let (thread, task) = repo
         .send_message(&caller, &id, input.expected_revision, input.request)
         .await?;
     Ok(Json(serde_json::json!({"thread":thread,"task":task})))

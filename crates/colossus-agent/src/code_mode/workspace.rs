@@ -27,14 +27,51 @@ impl From<WorkspaceCellRequest> for WorkspaceState {
     }
 }
 
-pub(super) fn help() -> Value {
-    json!({
-        "command": {"op":"workspace","argv":["git","--version"],"justification":"Check the installed Git version."},
-        "javascript": {"op":"workspace","code":"const r = await workspace.exec({argv:['git','--version'], justification:'Check the installed Git version.'}); return r.stdout;"},
+pub(super) fn help(offered: OfferedWorkspace, eligible: &[ModelToolDefinition]) -> Value {
+    let target = offered.target;
+    let mut help = json!({
+        "command": {"op":"workspace","command":"echo workspace-ready","justification":"Check the workspace shell."},
+        "javascript": {"op":"workspace","code":"const r = await workspace.exec({command:'echo workspace-ready', justification:'Check the workspace shell.'}); return r.stdout;"},
         "exec": "Use exactly one of command (shell syntax) or argv (executable and arguments) plus justification. Commands finish in the foreground. Result: stdout, stderr, exit_code and truncated, with bounded previews. Save a long report in a workspace file.",
-        "files": "workspace.readText(path) reads text. workspace.writeText(path, content, mode) creates, overwrites or appends with mode create (default), overwrite or append. These helpers require eligible filesystem.read or filesystem.write; files persist across workspace cells in this run. Ordinary tools.call can read authorized project inputs or publish selected results.",
-        "target": "The default target is isolated. Set target:'host' on the outer workspace call only when the runtime permits host execution. Each workspace operation uses the run's ordinary policy."
-    })
+        "target": target
+    });
+    let read = eligible.iter().any(|tool| tool.name == "filesystem.read");
+    let write = eligible.iter().any(|tool| tool.name == "filesystem.write");
+    if read {
+        help["readText"] = json!("workspace.readText(path) reads complete small UTF-8 text.");
+    }
+    if write {
+        help["writeText"] = json!(
+            "workspace.writeText(path, content, mode) creates, overwrites or appends complete text. Mode defaults to create."
+        );
+    }
+    if offered.transfer_and_network && read && write {
+        help["max_transfer_bytes"] = json!(colossus_contracts::WORKSPACE_TRANSFER_LIMIT);
+        help["transfer"] = json!(
+            "workspace.importFile(projectPath, workspacePath, mode) and workspace.exportFile(workspacePath, projectPath, mode) copy complete binary or text files within policy bounds and return {bytes,sha256}. Mode defaults to create; use overwrite to replace."
+        );
+    }
+    if target == CodeWorkspaceTarget::Host {
+        help["command"]["target"] = json!("host");
+        help["javascript"]["target"] = json!("host");
+        help["placement"] = json!(
+            "Set target:'host' explicitly on every workspace call. Relative paths resolve from the selected project."
+        );
+    } else {
+        help["placement"] = json!(
+            "Commands run offline in this run's isolated directory. Files persist across cells until the run ends."
+        );
+        if offered.transfer_and_network {
+            help["network"] =
+                json!("Pass network:true to workspace.exec to request configured destinations.");
+        }
+    }
+    help
+}
+
+pub(super) fn receipt(bytes: &[u8]) -> Value {
+    use sha2::{Digest, Sha256};
+    json!({"bytes": bytes.len(), "sha256": hex::encode(Sha256::digest(bytes))})
 }
 
 impl CellBroker<'_, '_> {
@@ -65,8 +102,84 @@ impl CellBroker<'_, '_> {
                 .ok_or_else(|| invalid("workspace input already consumed")),
             "exec" => {
                 colossus_tools::validate_workspace_exec(&arguments)?;
-                let result = self.call("shell.run".into(), arguments, target).await?;
+                let mut arguments = arguments;
+                let network = arguments
+                    .as_object_mut()
+                    .and_then(|args| args.remove("network"));
+                if network.is_some()
+                    && (target != Some(CodeWorkspaceTarget::Isolated)
+                        || !self
+                            .run
+                            .workspace
+                            .is_some_and(|offer| offer.transfer_and_network))
+                {
+                    return Err(invalid("network selection requires the isolated target"));
+                }
+                let result = self
+                    .call_child(
+                        "shell.run".into(),
+                        arguments,
+                        target,
+                        ChildOperation::Process {
+                            network: network == Some(Value::Bool(true)),
+                        },
+                    )
+                    .await?;
                 process_preview(&result)
+            }
+            "importFile" | "exportFile" => {
+                if !self
+                    .run
+                    .workspace
+                    .is_some_and(|offer| offer.transfer_and_network)
+                {
+                    return Err(invalid("workspace transfer was not offered on this turn"));
+                }
+                if !["filesystem.read", "filesystem.write"]
+                    .iter()
+                    .all(|name| self.eligible.iter().any(|tool| tool.name == *name))
+                {
+                    return Err(ToolError::Unknown(
+                        "workspace transfer requires filesystem.read and filesystem.write".into(),
+                    ));
+                }
+                let (Some(from), Some(to)) = (arguments["from"].as_str(), arguments["to"].as_str())
+                else {
+                    return Err(invalid(
+                        "workspace transfer requires source and destination paths",
+                    ));
+                };
+                let mode = arguments.get("mode").map_or(Some("create"), Value::as_str);
+                if !matches!(mode, Some("create" | "overwrite")) || from.is_empty() || to.is_empty()
+                {
+                    return Err(invalid(
+                        "workspace transfer requires paths and create or overwrite mode",
+                    ));
+                }
+                let (source, destination) = if operation == "importFile" {
+                    (None, target)
+                } else {
+                    (target, None)
+                };
+                let mut buffer = None;
+                self.call_child(
+                    "filesystem.read".into(),
+                    json!({"path": from}),
+                    source,
+                    ChildOperation::Read(&mut buffer),
+                )
+                .await?;
+                let bytes = buffer.ok_or_else(|| invalid("workspace input was not released"))?;
+                let result = self
+                    .call_child(
+                        "filesystem.write".into(),
+                        json!({"path":to, "content":"", "mode":mode}),
+                        destination,
+                        ChildOperation::Write(bytes),
+                    )
+                    .await?;
+                serde_json::from_str(result["output"].as_str().unwrap_or_default())
+                    .map_err(|_| invalid("missing workspace transfer receipt"))
             }
             "readText" => {
                 let result = self

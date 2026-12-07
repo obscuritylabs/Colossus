@@ -89,8 +89,9 @@ To offer **Hybrid** and **Code-only** for eligible Hosted roles, set
 sidecar with an authenticated Unix socket on a private memory-backed volume. Each
 cell runs in a fresh worker without credentials or network access. The Hosted
 runtime still applies its existing tool grants and approval rules. The example
-includes `code.output.release` in `runtime.access.actions.allow` so the runtime
-can release cell output under that policy. When upgrading, keep existing projects
+includes `code.exec` in the pinned tool list and `code.output.release` in
+`runtime.access.actions.allow` so the runtime can release cell output under that
+policy. When upgrading, keep existing projects
 on Direct and defer project settings edits until all API and executor replicas
 run the compatible version. A settings save also records the project's effective
 permissions and interface profiles. Verify an existing conversation before

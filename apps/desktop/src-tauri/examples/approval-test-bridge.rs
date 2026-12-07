@@ -4,6 +4,8 @@
 mod approval_adapter;
 #[path = "approval-test-bridge/diagnostics.rs"]
 mod diagnostics;
+#[path = "../src/managed_tool_grant.rs"]
+mod managed_tool_grant;
 #[path = "approval-test-bridge/process_acceptance.rs"]
 mod process_acceptance;
 #[path = "approval-test-bridge/workflow_acceptance.rs"]
@@ -81,7 +83,7 @@ async fn main() -> anyhow::Result<()> {
         ]);
     }
     if code_mode {
-        tools.push("code.exec".into());
+        tools = managed_tool_grant::tool_grant(&runtime);
     }
     let grant = SidecarApplicationGrant::new(
         "app:approval-acceptance",

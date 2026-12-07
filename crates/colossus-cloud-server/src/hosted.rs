@@ -73,6 +73,7 @@ pub(crate) struct HostedExecution {
 }
 
 pub(crate) struct LiveRuntime {
+    research_sources: code_mode::ResearchSources,
     pub(crate) project_id: String,
     pub(crate) user_id: String,
     pub(crate) runtime: Arc<ChatRuntime>,

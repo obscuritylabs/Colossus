@@ -7,6 +7,7 @@ fn resources() -> ExecutionResources {
             "agent_runs.goal".into(),
         ],
         model_profiles: vec![colossus_sdk::ConfiguredModelProfile {
+            tool_calls: Some(true),
             profile: "primary-model".into(),
             model: "provider-model".into(),
             provider: "responses".into(),
@@ -37,6 +38,11 @@ async fn model_catalog_forwards_only_captured_public_metadata() {
             "reasoning_effort": "high",
             "default_roles": ["primary"],
         })
+    );
+    assert_eq!(value["model_tool_calls"]["primary-model"], true);
+    assert_eq!(
+        colossus_cloud_protocol::configured_models(value).unwrap()[0].tool_calls,
+        Some(true)
     );
     let ResourceReply::Result { value } = resources().execute(ResourceOperation::Context).await
     else {

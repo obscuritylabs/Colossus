@@ -64,6 +64,19 @@ Managed Local starts in **Risk auto**. Selecting a permission mode applies it di
 
 For a command requiring approval, **Review command…** opens a dedicated window with its full command and working directory. Choose **Allow once**, **Always allow**, or **Deny** there; closing the window leaves the command unapproved. **Always allow** remembers that exact executable, arguments, and working directory for this local workspace. A changed command, replaced workspace directory, or changed workspace configuration requires another decision. Redacted commands and External targets offer **Allow once** only. Remembered decisions survive app restarts, stay on this computer, and are omitted from setup exports. Clear them under **Workspace → Access → Clear remembered commands**. Policy denials and sandbox restrictions still apply.
 
+## Code Mode
+
+Under **Global → Defaults** or **Workspace → Runtime**, select the default
+tool interface and allowed interfaces. Set role-specific defaults using a JSON
+object such as `{"primary":"hybrid","research_worker":"direct"}`. Include each
+default in the allowed list. Apply the settings to restart the managed runtime.
+Importing a repository configuration copies its explicit values for these fields.
+
+With Development or Allow all access, the Work composer offers the interfaces
+released by the connected worker for the selected role and model. Minimal access
+keeps the managed application restricted to Echo. The command review window
+shows the execution target before you approve a workspace command.
+
 ## Connections, search, and telemetry
 
 Define reusable standalone MCP servers under **Global → MCP**, then enable and test the selected servers under **Workspace → MCP**. Plugin-provided servers are managed through **Plugins** settings. A new per-workspace plugin connection change overrides only that server; other plugin servers continue to inherit their accepted Global settings. Existing Workspace overrides that replaced the entire plugin server map keep that behavior. A health check reports bounded connection diagnostics from the authenticated workspace runtime. If a server works in the CLI but not Desktop, compare its effective endpoint, credential bindings, CA trust, and runtime permissions; Desktop and CLI can use different configuration and state. [MCP guide](../use/mcp-servers.md)

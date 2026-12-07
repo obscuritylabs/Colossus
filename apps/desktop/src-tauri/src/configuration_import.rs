@@ -1506,7 +1506,7 @@ mod tests {
                 "maxMemoryBytes": 134_217_728,
                 "maxConcurrency": 1
             },
-            "agent": { "maxTurns": 4 },
+            "agent": { "maxTurns": 4, "toolInterface": "hybrid", "allowedToolInterfaces": ["direct","hybrid","code_only"], "roleToolInterfaces": {"primary": "code_only"} },
             "subagents": { "maxConcurrent": 2 },
             "observability": { "enabled": false }
         });
@@ -1573,6 +1573,9 @@ mod tests {
                 "sandbox.maxMemoryBytes".into(),
                 "sandbox.maxConcurrency".into(),
                 "agent.maxTurns".into(),
+                "agent.toolInterface".into(),
+                "agent.allowedToolInterfaces".into(),
+                "agent.roleToolInterfaces".into(),
                 "subagents.maxConcurrent".into(),
             ],
             &BTreeMap::new(),
@@ -1598,6 +1601,20 @@ mod tests {
         );
         assert_eq!(target.configuration.model_roles["primary"], "primary");
         assert_eq!(target.access_profile, AccessProfileSetting::Pinned);
+        for id in [
+            "toolInterface",
+            "allowedToolInterfaces",
+            "roleToolInterfaces",
+        ] {
+            let field_id = format!("agent.{id}");
+            let field = target
+                .configuration
+                .field_overrides
+                .iter()
+                .find(|field| field.field_id == field_id)
+                .expect("imported agent field");
+            assert_eq!(field.value, runtime_only["agent"][id]);
+        }
         assert_eq!(
             target.configuration.access_profile_override,
             Some(AccessProfileSetting::Pinned)

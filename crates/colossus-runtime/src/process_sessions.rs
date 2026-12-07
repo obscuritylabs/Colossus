@@ -34,6 +34,7 @@ pub(super) struct ProcessSessions {
     gateway: Arc<EffectGateway>,
     executor: Arc<SandboxProcessExecutor>,
     identity: workspace_lease::WorkspaceIdentity,
+    scratch: Arc<code_workspace::ScratchCatalog>,
     lease: Arc<workspace_lease::WorkspaceOwnershipLease>,
     scoped_active: Arc<ConcurrencyScopes>,
     active: Arc<AtomicUsize>,
@@ -175,11 +176,14 @@ impl ProcessSessions {
         lease: Arc<workspace_lease::WorkspaceOwnershipLease>,
     ) -> Result<Self, StoreError> {
         let registry = persistence::recover(&journal)?;
+        let scratch =
+            code_workspace::ScratchCatalog::open(Arc::clone(&journal), Arc::clone(&lease))?;
         Ok(Self {
             journal,
             gateway,
             executor,
             identity: lease.identity(),
+            scratch,
             lease,
             scoped_active: Arc::new(ConcurrencyScopes::default()),
             active: Arc::new(AtomicUsize::new(0)),

@@ -15,6 +15,9 @@ import {
 } from "@obscuritylabs/colossus-sdk";
 import {
   AgentRunServiceClient,
+  InteractionKind,
+  InteractionStatus,
+  type Interaction,
   type CreateRunRequest,
   type CreateRunResponse,
   type ListRunsResponse,
@@ -524,8 +527,18 @@ export class WorkerClient {
       return this.runs.createRun(request, metadata, options, cb);
     });
   }
-  get(runId: string) {
-    return rpc<GetRunResponse>((cb) =>
+  private exposeManagedApproval(interaction: Interaction) {
+    if (
+      this.approvalClient &&
+      interaction.kind === InteractionKind.INTERACTION_KIND_APPROVAL &&
+      interaction.status === InteractionStatus.INTERACTION_STATUS_PENDING &&
+      interaction.etag &&
+      interaction.content?.$case === "approval"
+    )
+      interaction.respondableByCaller = true;
+  }
+  async get(runId: string) {
+    const response = await rpc<GetRunResponse>((cb) =>
       this.runs.getRun(
         { runId },
         new grpc.Metadata(),
@@ -533,6 +546,9 @@ export class WorkerClient {
         cb,
       ),
     );
+    for (const interaction of response.pendingInteractions)
+      this.exposeManagedApproval(interaction);
+    return response;
   }
   inboxParticipants(rootRunId: string) {
     return this.admittedRead(() =>
@@ -661,6 +677,8 @@ export class WorkerClient {
           for await (const response of stream as AsyncIterable<WatchRunResponse>) {
             unavailableRetries = 0;
             if (!response.update) throw new UserError("Empty run feed item.");
+            if (response.update.update?.$case === "interaction")
+              client.exposeManagedApproval(response.update.update.value);
             yield {
               runId: response.update.runId,
               sequence: response.update.sequence,

@@ -1,4 +1,8 @@
 use super::*;
+use colossus_contracts::WORKSPACE_TRANSFER_LIMIT;
+
+mod project_transfer;
+pub(crate) mod publication;
 
 /// Permit-bound filesystem adapter.
 #[derive(Default)]
@@ -38,11 +42,30 @@ impl EffectExecutor for FilesystemExecutor {
         let target = authorized_path(Path::new(&request.resource), mode, permit.obligations())?;
         let protected = self.protected.snapshot()?;
         protected.check_path(&target)?;
-        let max_output =
+        let mut max_output =
             usize::try_from(permit.obligations().max_output_bytes).map_err(adapter_failure)?;
+        let transfer = request.content["operation"] == "workspace_transfer";
+        if transfer {
+            if !request.context.code_workspace_transfer
+                || request
+                    .context
+                    .code_cell
+                    .as_ref()
+                    .is_none_or(|child| child.child_tool != request.action)
+                || !matches!(
+                    request.action.as_str(),
+                    "filesystem.read" | "filesystem.write"
+                )
+                || Path::new(&request.resource) != target
+            {
+                return Err(adapter_failure("invalid or redirected workspace transfer"));
+            }
+            max_output = max_output.min(WORKSPACE_TRANSFER_LIMIT);
+        }
         let verify_after_effect = || {
             protected.revalidate().map_err(|error| {
-                if request.context.code_workspace.is_some() && request.action == "filesystem.write"
+                if (request.context.code_workspace.is_some() || transfer)
+                    && request.action == "filesystem.write"
                 {
                     code_workspace::unconfirmed_write()
                 } else {
@@ -63,6 +86,11 @@ impl EffectExecutor for FilesystemExecutor {
             verify_after_effect()?;
             return Ok(result);
         }
+        if transfer {
+            let result = project_transfer::execute(&target, request, max_output, &protected)?;
+            verify_after_effect()?;
+            return Ok(result);
+        }
         let result = match request.action.as_str() {
             "filesystem.read" | "filesystem.read_run_input" | "filesystem.read_image" => {
                 let file = fs::File::open(&target).map_err(adapter_failure)?;
@@ -71,11 +99,11 @@ impl EffectExecutor for FilesystemExecutor {
                 if !metadata.is_file() {
                     return Err(adapter_failure("filesystem.read requires a regular file"));
                 }
-                if metadata.len() > permit.obligations().max_output_bytes {
+                if metadata.len() > max_output as u64 {
                     return Err(adapter_failure("file exceeds the permitted output bound"));
                 }
                 let mut bytes = Vec::new();
-                file.take(permit.obligations().max_output_bytes.saturating_add(1))
+                file.take((max_output as u64).saturating_add(1))
                     .read_to_end(&mut bytes)
                     .map_err(adapter_failure)?;
                 if bytes.len() > max_output {
@@ -496,6 +524,25 @@ pub(super) fn write_file(
         atomic_write(target, updated.as_bytes())?;
     }
     Ok(result)
+}
+
+pub(super) fn prepare_transfer(
+    content: &Value,
+    limit: usize,
+) -> Result<(Vec<u8>, bool, QuarantinedEffectResult), ExecutionError> {
+    let create = match content["mode"].as_str() {
+        Some("create") => true,
+        Some("overwrite") => false,
+        _ => return Err(adapter_failure("invalid workspace transfer mode")),
+    };
+    let bytes = proposed_write_bytes(content, limit.min(WORKSPACE_TRANSFER_LIMIT))?;
+    let receipt = json!({"bytes": bytes.len(), "sha256": sha256_hex(&bytes)});
+    if content["sha256"] != receipt["sha256"] || content["bytes"] != receipt["bytes"] {
+        return Err(adapter_failure(
+            "workspace transfer content does not match its receipt",
+        ));
+    }
+    Ok((bytes, create, bounded_json(receipt, limit)?))
 }
 
 pub(super) fn prepare_text_mutation(

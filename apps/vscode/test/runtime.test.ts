@@ -60,7 +60,7 @@ async function until(condition: () => boolean) {
 async function fixture(
   researchCapability?: boolean,
   modelCapability?: boolean,
-  profiledEndpoint?: "available" | "removed",
+  profiledEndpoint?: "available" | "removed" | "direct" | "model_override",
 ) {
   const home = await realpath(
     await mkdtemp(join(tmpdir(), "colossus-vscode-runtime-")),
@@ -205,6 +205,9 @@ async function fixture(
                 modelProfiles: [
                   {
                     profile: "fast",
+                    ...(profiledEndpoint === "model_override"
+                      ? { toolCalls: false }
+                      : {}),
                     model: "live-fast",
                     provider: "open_ai_compatible",
                     providerProfile: "first",
@@ -213,6 +216,9 @@ async function fixture(
                   },
                   {
                     profile: "deep",
+                    ...(profiledEndpoint === "model_override"
+                      ? { toolCalls: true }
+                      : {}),
                     model: "live-deep",
                     provider: "open_ai_compatible",
                     providerProfile: "second",
@@ -230,13 +236,33 @@ async function fixture(
           ...(profiledEndpoint
             ? {
                 capabilities: [
-                  { name: "tools.code_mode.v1", enabled: true, detail: "" },
+                  {
+                    name: "tools.code_mode.v1",
+                    enabled: profiledEndpoint !== "direct",
+                    detail: "",
+                  },
+                  ...(modelCapability
+                    ? [
+                        {
+                          name: "agent_runs.model_selection",
+                          enabled: true,
+                          detail: "",
+                        },
+                      ]
+                    : []),
                 ],
                 toolInterfaceProfiles: [
                   {
                     role: "primary",
                     defaultInterface: "direct",
-                    allowedInterfaces: ["direct", "code_only"],
+                    allowedInterfaces:
+                      profiledEndpoint === "model_override" ||
+                      profiledEndpoint === "direct"
+                        ? ["direct"]
+                        : ["direct", "code_only"],
+                    ...(profiledEndpoint === "model_override"
+                      ? { modelOverrideInterfaces: ["direct", "code_only"] }
+                      : {}),
                   },
                 ],
               }
@@ -276,7 +302,7 @@ async function fixture(
     },
     createRunWithToolInterface(call, callback) {
       auth(call);
-      if (profiledEndpoint !== "available") {
+      if (!profiledEndpoint || profiledEndpoint === "removed") {
         callback({
           code: grpc.status.UNIMPLEMENTED,
           message: "Method unavailable",
@@ -845,6 +871,51 @@ test("pinned code-only run restores the child and its pending approval across di
       resumed.view.messages.filter((m) => m.text === "Working done.").length,
       1,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test("explicit Direct uses the versioned RPC without an evaluator", async () => {
+  const f = await fixture(undefined, undefined, "direct");
+  try {
+    const controller = await f.controller();
+    await assert.rejects(
+      controller.send("Inspect", "execute", undefined, {}, "code_only"),
+    );
+    await controller.send("Inspect", "execute", undefined, {}, "direct");
+    assert.deepEqual(
+      f.createRequests.map((request) => request.toolInterface),
+      ["direct"],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("the host validates the interface against the explicitly selected model", async () => {
+  const f = await fixture(undefined, true, "model_override");
+  try {
+    const controller = await f.controller();
+    await assert.rejects(
+      controller.send(
+        "Inspect",
+        "execute",
+        undefined,
+        { modelProfile: "fast" },
+        "code_only",
+      ),
+    );
+    await controller.send(
+      "Inspect",
+      "execute",
+      undefined,
+      { modelProfile: "deep" },
+      "code_only",
+    );
+    assert.equal(f.createRequests.length, 1);
+    assert.equal(f.createRequests[0]?.modelProfile, "deep");
+    assert.equal(f.createRequests[0]?.toolInterface, "code_only");
   } finally {
     await f.close();
   }

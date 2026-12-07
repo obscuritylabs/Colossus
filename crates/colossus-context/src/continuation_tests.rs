@@ -145,6 +145,7 @@ fn candidate() -> ProviderContinuation {
             tool_calls: vec![],
         },
         hidden_reasoning: items,
+        replay_child_tools: None,
         replay_request: None,
         route_binding: String::new(),
     }

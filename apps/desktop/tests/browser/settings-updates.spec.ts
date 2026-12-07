@@ -135,6 +135,55 @@ async function saveGlobalTurns(page: Page) {
     .click();
 }
 
+test("Global defaults persist the Code Mode interface, keyboard-entered list and role defaults", async ({
+  page,
+}) => {
+  await installNativeSettingsMock(page, "idle");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Global", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("button", { name: "Defaults", exact: true })
+    .click();
+  await page.getByRole("combobox", { name: "Default tool interface" }).click();
+  await page.getByRole("option", { name: "hybrid", exact: true }).click();
+  const allowed = page.getByRole("textbox", {
+    name: "Allowed tool interfaces",
+  });
+  await allowed.fill("hybrid");
+  await allowed.press("End");
+  await allowed.press("Enter");
+  await allowed.pressSequentially("code_only");
+  await expect(allowed).toHaveValue("hybrid\ncode_only");
+  const roles = page.getByRole("textbox", { name: "Role tool interfaces" });
+  await roles.fill('{"primary":"code_only"}');
+  await roles.press("Tab");
+  await page
+    .getByRole("button", { name: "Save global changes", exact: true })
+    .click();
+  await expect(page.locator(".managed-settings-actions")).toContainText(
+    "All changes saved and applied",
+  );
+  const saved = await page.evaluate(
+    () =>
+      (
+        window as any
+      ).settingsUpdateMock.snapshot.globalConfiguration.defaults.revisions.at(
+        -1,
+      ).value.fieldOverrides,
+  );
+  expect(saved).toEqual(
+    expect.arrayContaining([
+      { fieldId: "agent.toolInterface", value: "hybrid" },
+      {
+        fieldId: "agent.allowedToolInterfaces",
+        value: ["hybrid", "code_only"],
+      },
+      { fieldId: "agent.roleToolInterfaces", value: { primary: "code_only" } },
+    ]),
+  );
+});
+
 test("browser settings persist globally and support workspace overrides and inheritance", async ({
   page,
 }) => {

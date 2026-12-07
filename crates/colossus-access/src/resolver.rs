@@ -109,7 +109,7 @@ pub fn resolve_access(
         .chain(&config.tools.exclude)
         .filter(|name| !name.contains('*'))
     {
-        if !known_tools.contains(name.as_str()) {
+        if name != "code.exec" && !known_tools.contains(name.as_str()) {
             return Err(AccessError::Unclassified(name.clone()));
         }
     }

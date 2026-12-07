@@ -4,6 +4,21 @@ use colossus_ports::ProviderReplayToolScope;
 use sha2::{Digest as _, Sha256};
 mod replay;
 
+struct Placement(CodeWorkspaceTarget);
+
+#[async_trait]
+impl colossus_ports::CodeWorkspaceOwner for Placement {
+    fn target(&self, _: &ExecutionContext) -> Option<CodeWorkspaceTarget> {
+        Some(self.0)
+    }
+    async fn read(&self, _: &ToolCall, _: ExecutionContext) -> Result<Vec<u8>, ToolError> {
+        panic!("unexpected transfer read")
+    }
+    async fn write(&self, _: &ToolCall, _: ExecutionContext, _: Vec<u8>) -> Result<(), ToolError> {
+        panic!("unexpected transfer write")
+    }
+}
+
 fn outer(arguments: Value) -> ToolCall {
     ToolCall {
         call_id: "workspace-call".into(),
@@ -17,6 +32,7 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
     let valid = [
         json!({"op":"workspace","code":"x".repeat(65536)}),
         json!({"op":"workspace","argv":["a"],"justification":"test"}),
+        json!({"op":"workspace","argv":["a"],"justification":"test","network":true}),
         json!({"op":"workspace","target":"host","command":"test","justification":"test"}),
     ];
     for arguments in valid {
@@ -40,6 +56,8 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
         json!({"op":"workspace","code":"x","argv":["a"],"justification":"test"}),
         json!({"op":"workspace","command":"x","argv":["a"],"justification":"test"}),
         json!({"op":"workspace","command":"x","justification":"test","lifetime":"workspace"}),
+        json!({"op":"workspace","target":"host","command":"x","justification":"test","network":true}),
+        json!({"op":"workspace","command":"x","justification":"test","network":"true"}),
         json!({"op":"workspace","argv":["a"],"justification":"test","yield_time_ms":0}),
         json!({"op":"start","code":"x","target":"host"}),
     ];
@@ -76,20 +94,20 @@ fn previous_shell_declarations_replay_only_with_the_same_eligible_catalog() {
     let eligible = colossus_tools::model_definitions(&registry);
     for interface in [ToolInterface::Hybrid, ToolInterface::CodeOnly] {
         let frozen = previous_shell_declaration(&eligible, interface);
-        let current = project_tool_interface(&eligible, interface);
+        let current = crate::code_mode::legacy_workspace_projection(&eligible, interface);
         assert_ne!(current, frozen);
         let call = outer(json!({"op":"workspace","code":"return 1"}));
         assert!(
             crate::code_mode::validate_offered_cell(
                 &call,
-                crate::code_mode::workspace_offered(&current)
+                crate::code_mode::offered_workspace(&current, Some(CodeWorkspaceTarget::Isolated))
             )
             .is_ok()
         );
         assert!(
             crate::code_mode::validate_offered_cell(
                 &call,
-                crate::code_mode::workspace_offered(&frozen)
+                crate::code_mode::offered_workspace(&frozen, Some(CodeWorkspaceTarget::Isolated))
             )
             .is_err()
         );
@@ -120,6 +138,48 @@ fn previous_shell_declarations_replay_only_with_the_same_eligible_catalog() {
         assert!(!crate::legacy_code_tools_recoverable(
             &narrower, &current, interface
         ));
+    }
+}
+
+#[test]
+fn previous_dual_target_turn_replays_under_the_live_boundary_and_never_defaults_to_host() {
+    let registry = StaticToolRegistry::builtins(&["shell.run".into()]).unwrap();
+    let eligible = colossus_tools::model_definitions(&registry);
+    for interface in [ToolInterface::Hybrid, ToolInterface::CodeOnly] {
+        let previous = crate::code_mode::legacy_workspace_projection(&eligible, interface);
+        let service = with_cells(
+            Arc::new(ScriptedProvider::new(vec![])),
+            Arc::new(WorkspaceChildren::default()),
+            &["shell.run"],
+            interface,
+        );
+        let context = ExecutionContext::default();
+        let no_workspace = service.project_run_tools(&eligible, interface, &context);
+        assert!(!crate::code_mode::workspace_offered(&no_workspace));
+        let service = service.with_code_workspace(Arc::new(Placement(CodeWorkspaceTarget::Host)));
+        let current = service.project_run_tools(&eligible, interface, &context);
+        let scope = Some(ProviderReplayToolScope {
+            interface,
+            eligible: &eligible,
+        });
+        assert!(crate::replay_tools_match(&current, &previous, scope));
+        let offered =
+            crate::code_mode::offered_workspace(&previous, Some(CodeWorkspaceTarget::Host));
+        let implicit =
+            outer(json!({"op":"workspace","command":"pwd","justification":"Locate project"}));
+        assert!(crate::code_mode::validate_offered_cell(&implicit, offered).is_err());
+        let explicit = outer(
+            json!({"op":"workspace","target":"host","command":"pwd","justification":"Locate project"}),
+        );
+        assert!(crate::code_mode::validate_offered_cell(&explicit, offered).is_ok());
+        assert!(
+            crate::code_mode::validate_offered_cell(
+                &explicit,
+                crate::code_mode::offered_workspace(&previous, None)
+            )
+            .is_err()
+        );
+        assert!(!crate::replay_tools_match(&no_workspace, &current, scope));
     }
 }
 
@@ -277,6 +337,7 @@ async fn workspace_requires_an_original_shell_grant_and_aborts_on_non_release() 
             unknown,
         });
         let result = with_cells(provider.clone(), executor.clone(), grants, iface)
+            .with_code_workspace(Arc::new(Placement(CodeWorkspaceTarget::Isolated)))
             .with_code_mode(
                 Some(Arc::new(WorkspaceDriver)),
                 iface,
@@ -328,6 +389,7 @@ async fn workspace_calls_keep_their_canonical_child_lineage_and_selected_target(
             &["filesystem.read", "filesystem.write", "shell.run"],
             iface,
         )
+        .with_code_workspace(Arc::new(Placement(target)))
         .with_code_mode(
             Some(Arc::new(WorkspaceDriver)),
             iface,
@@ -348,7 +410,10 @@ async fn workspace_calls_keep_their_canonical_child_lineage_and_selected_target(
         );
         let requests = provider.requests.lock().unwrap();
         assert_eq!(requests[0].tools.len(), 1);
-        assert!(requests[0].tools[0].input_schema["properties"]["target"].is_object());
+        assert_eq!(
+            requests[0].tools[0].input_schema["properties"]["target"]["enum"],
+            json!([target])
+        );
         let transcript = serde_json::to_string(&requests.last().unwrap().messages).unwrap();
         assert!(transcript.contains("user-selected summary"));
         assert!(!transcript.contains("test stderr"));

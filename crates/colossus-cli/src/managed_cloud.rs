@@ -99,10 +99,30 @@ fn retain_consented_access(
     Ok(())
 }
 
-fn grant(server: &WorkerServer, arguments: &LocalArguments) -> Grant {
-    let mut tools = server.active_tool_names();
+fn grant(
+    mut tools: Vec<String>,
+    arguments: &LocalArguments,
+    config: &RuntimeConfig,
+    retained: Option<&Grant>,
+) -> Grant {
+    const CODE_EXEC: &str = "code.exec";
     // The public worker deliberately does not expose private subagent dispatch.
-    tools.retain(|tool| tool != "agent.delegate");
+    tools.retain(|tool| tool != "agent.delegate" && tool != CODE_EXEC);
+    // The evaluator is synthetic. Existing credentials retain their exact reviewed ceiling.
+    let permit_code = retained.map_or_else(
+        || {
+            config
+                .agent
+                .allowed_tool_interfaces
+                .iter()
+                .any(|interface| *interface != colossus_contracts::ToolInterface::Direct)
+                && config.access.grants_code_mode()
+        },
+        |grant| grant.tools.iter().any(|tool| tool == CODE_EXEC),
+    );
+    if permit_code {
+        tools.push(CODE_EXEC.into());
+    }
     tools.sort();
     tools.dedup();
     Grant {
@@ -125,8 +145,10 @@ fn disclosure(binding: &Binding, owns_worker: bool) {
         binding.grant.tools.len()
     );
     eprintln!(
-        "Approvals: {}; human terminals: {}.",
-        binding.grant.allow_approvals, binding.grant.enable_human_terminals
+        "Code Mode: {}; approvals: {}; human terminals: {}.",
+        binding.grant.tools.iter().any(|tool| tool == "code.exec"),
+        binding.grant.allow_approvals,
+        binding.grant.enable_human_terminals
     );
     if owns_worker {
         eprintln!(
@@ -256,7 +278,12 @@ pub(super) async fn run(
                 "ready": false, "checks": [{"name": "host", "status": "fail", "detail": "The exporter diagnostic failed safely."}]
             }))
         });
-    let actual_grant = grant(&server, &arguments);
+    let actual_grant = grant(
+        server.active_tool_names(),
+        &arguments,
+        config,
+        (binding.stage != Stage::Planned).then_some(&binding.grant),
+    );
     if binding.stage != Stage::Planned && binding.grant != actual_grant {
         return Err("the runtime's active grant changed; reconnect with the original configuration or review a new named enrollment".into());
     }

@@ -39,6 +39,10 @@ compile_error!("Windows browser development is Debug-only on Windows");
 ))]
 compile_error!("Windows browser development uses the separate host, not the in-process preview");
 
+#[cfg(all(test, windows))]
+#[path = "managed_runtime/provider_acceptance_fixture.rs"]
+mod provider_acceptance_fixture;
+
 mod cloud_connector;
 mod control_plane_profiles;
 use cloud_connector::{
@@ -86,6 +90,7 @@ mod managed_configuration;
 mod managed_configuration_commands;
 mod managed_diagnostics;
 mod managed_runtime;
+mod managed_tool_grant;
 mod mcp_health;
 mod native_browser_authentication;
 mod next_prompt;

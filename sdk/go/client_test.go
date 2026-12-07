@@ -30,8 +30,19 @@ type connectorSystemService struct {
 
 type connectorAgentService struct {
 	v1alpha1.UnimplementedAgentRunServiceServer
-	response      *v1alpha1.GetRunResponse
-	legacyCreates atomic.Int32
+	response       *v1alpha1.GetRunResponse
+	legacyCreates  atomic.Int32
+	acceptExplicit atomic.Bool
+	lastRun        atomic.Pointer[v1alpha1.Run]
+}
+
+func (service *connectorAgentService) CreateRunWithToolInterface(_ context.Context, request *v1alpha1.CreateRunWithToolInterfaceRequest) (*v1alpha1.CreateRunWithToolInterfaceResponse, error) {
+	if !service.acceptExplicit.Load() {
+		return nil, status.Error(codes.Unimplemented, "explicit create unavailable")
+	}
+	run := &v1alpha1.Run{RunId: "explicit-run", ToolInterface: request.GetRequest().ToolInterface}
+	service.lastRun.Store(run)
+	return &v1alpha1.CreateRunWithToolInterfaceResponse{Run: run}, nil
 }
 
 func (service *connectorAgentService) CreateRun(context.Context, *v1alpha1.CreateRunRequest) (*v1alpha1.CreateRunResponse, error) {
@@ -39,10 +50,13 @@ func (service *connectorAgentService) CreateRun(context.Context, *v1alpha1.Creat
 	return &v1alpha1.CreateRunResponse{}, nil
 }
 
-func (service *connectorAgentService) GetRun(ctx context.Context, _ *v1alpha1.GetRunRequest) (*v1alpha1.GetRunResponse, error) {
+func (service *connectorAgentService) GetRun(ctx context.Context, request *v1alpha1.GetRunRequest) (*v1alpha1.GetRunResponse, error) {
 	requestMetadata, ok := metadata.FromIncomingContext(ctx)
 	if !ok || len(requestMetadata.Get("authorization")) != 1 || requestMetadata.Get("authorization")[0] != "Bearer connector-test-token" {
 		return nil, status.Error(codes.Unauthenticated, "invalid bearer credential")
+	}
+	if run := service.lastRun.Load(); run != nil && run.RunId == request.GetRunId() {
+		return &v1alpha1.GetRunResponse{Run: run}, nil
 	}
 	return service.response, nil
 }
@@ -217,6 +231,13 @@ func TestConnectorVerifiesPinnedTLSBearerAndLiveIdentity(t *testing.T) {
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("expected local capability rejection before CreateRun, got %v", err)
 	}
+	agentService.acceptExplicit.Store(true)
+	direct := "direct"
+	recovered, err := v1alpha1.NewAgentRunServiceClient(connection).CreateRun(ctx, &v1alpha1.CreateRunRequest{ToolInterface: &direct})
+	if err != nil || recovered.GetRun().GetToolInterface() != direct {
+		t.Fatalf("direct recovery without evaluator: %v", err)
+	}
+	agentService.acceptExplicit.Store(false)
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +254,17 @@ func TestConnectorVerifiesPinnedTLSBearerAndLiveIdentity(t *testing.T) {
 		_, err := runs.CreateRun(ctx, &v1alpha1.CreateRunRequest{ToolInterface: &selection})
 		if status.Code(err) != codes.Unimplemented || agentService.legacyCreates.Load() != 0 {
 			t.Fatalf("downgraded target accepted or replayed explicit create: %v, %d legacy calls", err, agentService.legacyCreates.Load())
+		}
+	}
+	agentService.acceptExplicit.Store(true)
+	for _, selection := range []string{"direct", "hybrid", "code_only"} {
+		created, err := runs.CreateRun(ctx, &v1alpha1.CreateRunRequest{ToolInterface: &selection})
+		if err != nil || created.GetRun().GetToolInterface() != selection {
+			t.Fatalf("explicit create for %s: %v", selection, err)
+		}
+		read, err := runs.GetRun(ctx, &v1alpha1.GetRunRequest{RunId: created.Run.RunId})
+		if err != nil || read.GetRun().GetToolInterface() != selection || agentService.legacyCreates.Load() != 0 {
+			t.Fatalf("explicit readback for %s: %v", selection, err)
 		}
 	}
 	if _, err := runs.CreateRun(ctx, &v1alpha1.CreateRunRequest{}); err != nil || agentService.legacyCreates.Load() != 1 {

@@ -3,18 +3,22 @@ use super::*;
 use colossus_contracts::CodeWorkspaceTarget;
 use colossus_home::ConfinedRoot;
 
+mod receipts;
 #[cfg(test)]
 mod tests;
+pub(super) use receipts::ScratchCatalog;
 
 pub(crate) struct RunDirectory {
     root: ConfinedRoot,
     project: workspace_lease::WorkspaceIdentity,
     serial: TokioMutex<()>,
+    receipt: Option<(Arc<ScratchCatalog>, Uuid)>,
 }
 
 impl RunDirectory {
-    fn create(project: &workspace_lease::WorkspaceIdentity) -> Result<Self, ToolError> {
-        project.revalidate().map_err(process_failure)?;
+    fn temporary_parent(
+        project: &workspace_lease::WorkspaceIdentity,
+    ) -> Result<PathBuf, ToolError> {
         #[cfg(windows)]
         let temporary =
             colossus_windows_native::current_user_profile_directory().map_err(process_failure)?;
@@ -25,7 +29,11 @@ impl RunDirectory {
                 "Code Mode requires a private scratch location outside the selected project".into(),
             ));
         }
-        let path = temporary.join(format!(".colossus-code-{}", Uuid::now_v7()));
+        Ok(temporary)
+    }
+
+    fn allocate(parent: &Path, id: Uuid) -> Result<ConfinedRoot, ToolError> {
+        let path = parent.join(format!(".colossus-code-{id}"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt as _;
@@ -36,18 +44,28 @@ impl RunDirectory {
         }
         #[cfg(windows)]
         colossus_windows_native::create_private_directory(&path).map_err(process_failure)?;
-        let root = ConfinedRoot::bind(&path).map_err(|error| {
+        ConfinedRoot::bind(&path).map_err(|error| {
             // This exclusive allocation has not been published to any run yet.
             // Remove only the empty leaf if namespace validation is unavailable.
             let _ = fs::remove_dir(&path);
             process_failure(error)
-        })?;
-        let directory = Self {
+        })
+    }
+
+    fn create(catalog: &Arc<ScratchCatalog>) -> Result<Self, ToolError> {
+        let project = catalog.project();
+        project.revalidate().map_err(process_failure)?;
+        let id = Uuid::now_v7();
+        let root = Self::allocate(&Self::temporary_parent(&project)?, id)?;
+        let mut directory = Self {
             root,
-            project: project.clone(),
+            project,
             serial: TokioMutex::new(()),
+            receipt: None,
         };
         directory.revalidate()?;
+        catalog.register(id, &directory.root)?;
+        directory.receipt = Some((Arc::clone(catalog), id));
         Ok(directory)
     }
 
@@ -85,9 +103,7 @@ impl RunDirectory {
     #[cfg(unix)]
     fn empty(&self) -> Result<(), ToolError> {
         fn empty_fd(directory: &std::fs::File, remaining_depth: usize) -> std::io::Result<()> {
-            use rustix::fs::{
-                AtFlags, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat,
-            };
+            use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fstat, statat, unlinkat};
             let device = fstat(directory)?.st_dev;
             for entry in Dir::read_from(directory)? {
                 let entry = entry?;
@@ -97,12 +113,18 @@ impl RunDirectory {
                 }
                 let meta = statat(directory, leaf, AtFlags::SYMLINK_NOFOLLOW)?;
                 let flags = if FileType::from_raw_mode(meta.st_mode) == FileType::Directory {
-                    let fd = openat(
+                    let flags =
+                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                    #[cfg(target_os = "linux")]
+                    let fd = rustix::fs::openat2(
                         directory,
                         leaf,
-                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                        flags,
                         Mode::empty(),
+                        rustix::fs::ResolveFlags::NO_XDEV,
                     )?;
+                    #[cfg(not(target_os = "linux"))]
+                    let fd = rustix::fs::openat(directory, leaf, flags, Mode::empty())?;
                     let opened = fstat(&fd)?;
                     if remaining_depth == 0
                         || opened.st_dev != device
@@ -134,6 +156,10 @@ impl Drop for RunDirectory {
         };
         if cleanup().is_err() {
             tracing::warn!("could not safely remove a Code Mode run workspace");
+        } else if let Some((catalog, id)) = self.receipt.take()
+            && catalog.retire(id).is_err()
+        {
+            tracing::warn!("could not retire Code Mode workspace receipt");
         }
     }
 }
@@ -168,6 +194,29 @@ impl WorkspaceAction {
 }
 
 impl GatewayToolExecutor {
+    /// Hold the admitted run across policy and approval for the project side of a transfer.
+    pub(crate) fn project_transfer_action(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<WorkspaceAction, ToolError> {
+        let sessions = self
+            .process_sessions
+            .as_ref()
+            .ok_or_else(|| ToolError::Denied("Code Mode requires a registered local run".into()))?;
+        let registry = sessions.registry();
+        let owner = context
+            .run_id
+            .as_ref()
+            .and_then(|id| registry.runs.get(id))
+            .ok_or_else(|| ToolError::Denied("active run ownership is required".into()))?;
+        owner.require_active(context)?;
+        Ok(WorkspaceAction {
+            sessions: Arc::clone(sessions),
+            control: owner.control.clone(),
+            directory: None,
+        })
+    }
+
     pub(crate) fn workspace_action(
         &self,
         call: &ToolCall,
@@ -220,8 +269,7 @@ impl GatewayToolExecutor {
         let directory = match target {
             CodeWorkspaceTarget::Isolated => {
                 if owner.code_directory.is_none() {
-                    owner.code_directory =
-                        Some(Arc::new(RunDirectory::create(&sessions.identity)?));
+                    owner.code_directory = Some(Arc::new(RunDirectory::create(&sessions.scratch)?));
                 }
                 owner.code_directory.clone()
             }
@@ -252,11 +300,15 @@ impl GatewayToolExecutor {
                 .await
                 .map_err(tool_gateway_error);
         };
-        let guarded = OwnedExecutor { action, executor };
+        let guarded = OwnedExecutor {
+            action,
+            executor,
+            write_may_have_published: AtomicBool::new(false),
+        };
         let execute = self
             .gateway
             .execute_controlled(request, &guarded, &action.control);
-        if let Some(directory) = &action.directory {
+        let result = if let Some(directory) = &action.directory {
             let _serial = directory.serial.lock().await;
             colossus_sandbox::with_code_workspace(
                 directory.root.clone(),
@@ -264,16 +316,23 @@ impl GatewayToolExecutor {
                 execute,
             )
             .await
-            .map_err(tool_gateway_error)
         } else {
-            execute.await.map_err(tool_gateway_error)
-        }
+            execute.await
+        };
+        result.map_err(|error| {
+            if guarded.write_may_have_published.load(Ordering::Acquire) {
+                ToolError::OutcomeUnknown("workspace write may have been published without a released receipt; inspect the destination before retry".into())
+            } else {
+                tool_gateway_error(error)
+            }
+        })
     }
 }
 
 struct OwnedExecutor<'a> {
     action: &'a WorkspaceAction,
     executor: &'a dyn EffectExecutor,
+    write_may_have_published: AtomicBool,
 }
 
 #[async_trait]
@@ -288,6 +347,15 @@ impl EffectExecutor for OwnedExecutor<'_> {
         self.action
             .validate(&request.context)
             .map_err(|_| ExecutionError::AuthorityRevoked)?;
-        self.executor.execute(request, permit).await
+        let result = self.executor.execute(request, permit).await;
+        if request.action == "filesystem.write"
+            && (result.as_ref().is_ok_and(|result| result.effect_succeeded)
+                || matches!(&result, Err(ExecutionError::OutcomeUnknown(_))))
+        {
+            // Approval preceded the write. A withheld receipt or lost journal
+            // after this point cannot turn it back into a known, unexecuted write.
+            self.write_may_have_published.store(true, Ordering::Release);
+        }
+        result
     }
 }

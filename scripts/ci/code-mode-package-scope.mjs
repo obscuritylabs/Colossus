@@ -8,7 +8,11 @@ const packagePaths = [
   /^\.github\/workflows\/(?:premerge|release)\.yml$/u,
   /^crates\/colossus-(?:code-mode|darwin-process|windows-process|windows-native)\//u,
   /^crates\/colossus-(?:cli|sidecar)\/(?:Cargo\.toml|build\.rs|src\/(?:main|entrypoint|managed)\.rs)$/u,
-  /^crates\/.*\/code_mode[./_]/u,
+  /^crates\/.*\/code_(?:mode|workspace)[./_]/u,
+  /^crates\/colossus-sandbox\/src\/(?:filesystem(?:\/(?:project_transfer|publication))?|process)\.rs$/u,
+  /^crates\/colossus-policy\/src\/kernel\.rs$/u,
+  /^crates\/colossus-runtime\/src\/(?:process_sessions|workspace_lease|gateway_tool_dispatch\/workspace)\.rs$/u,
+  /^crates\/colossus-home\/src\/(?:confined|identity)\.rs$/u,
   /^scripts\/stage-ripgrep\.mjs$/u,
   /^scripts\/ci\/(?:code-mode-package-scope\.mjs|installed-code-mode\.py|release-unix\.sh|release-windows\.ps1|windows-release-fixture\.ps1)$/u,
 ];

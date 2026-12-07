@@ -342,7 +342,9 @@ type ConfiguredModelProfile struct {
 	// reasoning_effort is the configured default, when explicitly set.
 	ReasoningEffort *string `protobuf:"bytes,5,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
 	// default_roles lists only caller-authorized roles resolving to this profile.
-	DefaultRoles  []string `protobuf:"bytes,6,rep,name=default_roles,json=defaultRoles,proto3" json:"default_roles,omitempty"`
+	DefaultRoles []string `protobuf:"bytes,6,rep,name=default_roles,json=defaultRoles,proto3" json:"default_roles,omitempty"`
+	// tool_calls identifies an explicitly supported model capability when reported.
+	ToolCalls     *bool `protobuf:"varint,7,opt,name=tool_calls,json=toolCalls,proto3,oneof" json:"tool_calls,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -419,6 +421,13 @@ func (x *ConfiguredModelProfile) GetDefaultRoles() []string {
 	return nil
 }
 
+func (x *ConfiguredModelProfile) GetToolCalls() bool {
+	if x != nil && x.ToolCalls != nil {
+		return *x.ToolCalls
+	}
+	return false
+}
+
 // ToolInterfaceProfile describes operator and placement support for one role.
 type ToolInterfaceProfile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -430,8 +439,11 @@ type ToolInterfaceProfile struct {
 	AllowedInterfaces []string `protobuf:"bytes,3,rep,name=allowed_interfaces,json=allowedInterfaces,proto3" json:"allowed_interfaces,omitempty"`
 	// unavailable_reason explains omitted choices without revealing private policy.
 	UnavailableReason *string `protobuf:"bytes,4,opt,name=unavailable_reason,json=unavailableReason,proto3,oneof" json:"unavailable_reason,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// model_override_interfaces are the permitted choices for a tool-capable model
+	// override when the default model cannot call tools. Otherwise use allowed_interfaces.
+	ModelOverrideInterfaces []string `protobuf:"bytes,5,rep,name=model_override_interfaces,json=modelOverrideInterfaces,proto3" json:"model_override_interfaces,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *ToolInterfaceProfile) Reset() {
@@ -490,6 +502,13 @@ func (x *ToolInterfaceProfile) GetUnavailableReason() string {
 		return *x.UnavailableReason
 	}
 	return ""
+}
+
+func (x *ToolInterfaceProfile) GetModelOverrideInterfaces() []string {
+	if x != nil {
+		return x.ModelOverrideInterfaces
+	}
+	return nil
 }
 
 // ServerInfo contains credential-free compatibility information.
@@ -878,20 +897,24 @@ const file_colossus_api_v1alpha1_system_proto_rawDesc = "" +
 	"capability\x18\x01 \x01(\tR\n" +
 	"capability\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12H\n" +
-	"\x12removal_not_before\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10removalNotBefore\"\xf9\x01\n" +
+	"\x12removal_not_before\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x10removalNotBefore\"\xac\x02\n" +
 	"\x16ConfiguredModelProfile\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
 	"\bprovider\x18\x03 \x01(\tR\bprovider\x12)\n" +
 	"\x10provider_profile\x18\x04 \x01(\tR\x0fproviderProfile\x12.\n" +
 	"\x10reasoning_effort\x18\x05 \x01(\tH\x00R\x0freasoningEffort\x88\x01\x01\x12#\n" +
-	"\rdefault_roles\x18\x06 \x03(\tR\fdefaultRolesB\x13\n" +
-	"\x11_reasoning_effort\"\xd1\x01\n" +
+	"\rdefault_roles\x18\x06 \x03(\tR\fdefaultRoles\x12\"\n" +
+	"\n" +
+	"tool_calls\x18\a \x01(\bH\x01R\ttoolCalls\x88\x01\x01B\x13\n" +
+	"\x11_reasoning_effortB\r\n" +
+	"\v_tool_calls\"\x8d\x02\n" +
 	"\x14ToolInterfaceProfile\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12+\n" +
 	"\x11default_interface\x18\x02 \x01(\tR\x10defaultInterface\x12-\n" +
 	"\x12allowed_interfaces\x18\x03 \x03(\tR\x11allowedInterfaces\x122\n" +
-	"\x12unavailable_reason\x18\x04 \x01(\tH\x00R\x11unavailableReason\x88\x01\x01B\x15\n" +
+	"\x12unavailable_reason\x18\x04 \x01(\tH\x00R\x11unavailableReason\x88\x01\x01\x12:\n" +
+	"\x19model_override_interfaces\x18\x05 \x03(\tR\x17modelOverrideInterfacesB\x15\n" +
 	"\x13_unavailable_reason\"\x8a\x05\n" +
 	"\n" +
 	"ServerInfo\x12\x1f\n" +

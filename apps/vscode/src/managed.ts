@@ -45,6 +45,7 @@ export interface ManagedSetup {
   models: ManagedModel[];
   primary: string;
   access: "minimal" | "development";
+  executionBoundary?: "full_access" | "workspace_isolated";
 }
 
 export interface BrowserSettings {
@@ -86,6 +87,10 @@ export function runtimeConfiguration(
   if (
     setup.version !== 1 ||
     !["minimal", "development"].includes(setup.access) ||
+    (setup.executionBoundary !== undefined &&
+      !["full_access", "workspace_isolated"].includes(
+        setup.executionBoundary,
+      )) ||
     !Array.isArray(setup.providers) ||
     setup.providers.length < 1 ||
     setup.providers.length > 16 ||
@@ -97,7 +102,8 @@ export function runtimeConfiguration(
     throw new UserError("Configure a provider and model for Managed Local.");
   return {
     access_profile: setup.access,
-    execution_boundary: "full_access",
+    // Existing setups selected the original full-access boundary.
+    execution_boundary: setup.executionBoundary ?? "full_access",
     providers: setup.providers,
     models: setup.models,
     roles: { primary: setup.primary },

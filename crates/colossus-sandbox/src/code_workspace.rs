@@ -102,6 +102,9 @@ pub(super) fn restrict_process(
         ));
     }
     authorized_path(root.path(), "write", obligations)?;
+    if !request.context.code_workspace_network {
+        obligations.network_destinations.clear();
+    }
     // Keep previously permitted programs and read-only resources (such as a
     // Python installation). A grant overlapping the selected project would
     // expose sibling inputs and other runs. Never carry another write root.

@@ -135,7 +135,7 @@ impl RuntimeConnection for Connection {
             Some(inventory)
         };
         let discovery_enabled = inventory.is_some();
-        let tool_interface_profiles = if hello.tool_interface_profiles_json.is_empty() {
+        let mut tool_interface_profiles = if hello.tool_interface_profiles_json.is_empty() {
             Vec::new()
         } else {
             if hello.tool_interface_profiles_json.len() > 64 * 1024 {
@@ -151,6 +151,36 @@ impl RuntimeConnection for Connection {
             }
             profiles
         };
+        let model_support = if hello.model_interface_support_json.is_empty() {
+            colossus_cloud_protocol::ModelInterfaceSupport::default()
+        } else {
+            if hello.model_interface_support_json.len() > 64 * 1024 {
+                return Err(Status::invalid_argument("oversized model interface proof"));
+            }
+            let proof: colossus_cloud_protocol::ModelInterfaceSupport =
+                decode(&hello.model_interface_support_json)
+                    .map_err(|_| Status::invalid_argument("invalid model interface proof"))?;
+            if proof.role_interfaces.len() > 64 || proof.model_tool_calls.len() > 256 {
+                return Err(Status::invalid_argument("oversized model interface proof"));
+            }
+            proof
+        };
+        colossus_cloud_protocol::bind_role_overrides(
+            &mut tool_interface_profiles,
+            &model_support.role_interfaces,
+        );
+        // A capability copied from enrollment cannot prove a strict Direct RPC.
+        // A current Hello binds its SDK role records to this exact connection.
+        hello
+            .capabilities
+            .retain(|cap| cap != colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY);
+        if !hello.model_interface_support_json.is_empty()
+            && colossus_cloud_protocol::advertises_direct(&tool_interface_profiles)
+        {
+            hello
+                .capabilities
+                .push(colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY.into());
+        }
         // A legacy Hello can report generic capabilities, but cannot bind an
         // explicit interface to this authenticated connection's execution roles.
         if tool_interface_profiles.is_empty() {
@@ -290,6 +320,7 @@ impl RuntimeConnection for Connection {
                     model_catalog_enabled,
                     transcript_enabled,
                     tool_interface_profiles,
+                    model_tool_calls: model_support.model_tool_calls,
                 },
                 inbound,
                 &sender,
@@ -331,6 +362,7 @@ struct ConnectionScope {
     model_catalog_enabled: bool,
     transcript_enabled: bool,
     tool_interface_profiles: Vec<colossus_sdk::ToolInterfaceProfile>,
+    model_tool_calls: std::collections::BTreeMap<String, bool>,
 }
 async fn serve_connection(
     state: Arc<State>,
@@ -348,6 +380,7 @@ async fn serve_connection(
         model_catalog_enabled,
         transcript_enabled,
         tool_interface_profiles,
+        model_tool_calls,
     } = scope;
     let mut last_heartbeat = Instant::now();
     let mut sent = HashSet::new();
@@ -507,7 +540,12 @@ async fn serve_connection(
                     return Err(Status::resource_exhausted("connection command limit"));
                 }
                 if !repo
-                    .prepare_fleet_dispatch(&node, &command, &tool_interface_profiles)
+                    .prepare_fleet_dispatch(
+                        &node,
+                        &command,
+                        &tool_interface_profiles,
+                        &model_tool_calls,
+                    )
                     .await
                     .map_err(status)?
                 {

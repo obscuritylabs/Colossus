@@ -185,6 +185,10 @@ pub enum CodeWorkspaceTarget {
     Host,
 }
 
+/// Largest byte-preserving transfer between a Code Mode workspace and its project.
+/// Individual filesystem permits and release policies can impose a lower limit.
+pub const WORKSPACE_TRANSFER_LIMIT: usize = 4 * 1024 * 1024;
+
 impl CodeWorkspaceTarget {
     /// Prefix on the host-generated child call ID, retained with its existing
     /// causation ID in signed effects, approvals and journals.
@@ -203,6 +207,13 @@ pub struct ExecutionContext {
     /// Transient executor hint supplied only by the admitted workspace dispatcher.
     #[serde(skip)]
     pub code_workspace: Option<CodeWorkspaceTarget>,
+    /// Bind an isolated command's explicit use of existing egress grants into
+    /// the approved request. Only an in-process workspace binding can use it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code_workspace_network: bool,
+    /// Transient proof that the owning runtime is brokering a bounded file transfer.
+    #[serde(skip)]
+    pub code_workspace_transfer: bool,
     /// Parent evaluator identity when this operation runs inside a code cell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_cell: Option<CodeCellLineage>,

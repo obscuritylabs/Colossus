@@ -119,9 +119,11 @@ so the runtime can return the cell's result under its disclosure policy.
 
 ### Write a helper and run it again
 
-When `shell.run` is available in Hybrid or Code-only, the agent can use the
-`workspace` operation on `code.exec`. The default target is an isolated directory
-on the machine running the agent. Its files survive foreground commands and
+The `code.exec` declaration advertises the `workspace` operation when the
+execution owner can run commands with the caller's shell grant. A native
+sandbox offers an isolated directory on the machine running the agent.
+A host-only placement requires an explicit `"target":"host"` on every call.
+The isolated directory's files survive foreground commands and
 later cells in the same live run. Interpreters and external programs must be
 available on that machine and permitted by its sandbox.
 
@@ -153,20 +155,31 @@ A later `code.exec` call can run the existing helper directly.
 Give the agent eligible `filesystem.read` and `filesystem.write` tools to use
 `workspace.readText` and `workspace.writeText`. Inside a workspace cell the
 agent can also create and edit files through its permitted shell or interpreter.
-That requires only the shell grant. Ordinary project tools can import a selected input or
-save a helper or deliverable before the run ends. For example, a workspace
-cell can copy its tested script back to the project.
+That requires only the shell grant. With both file grants, a cell can import
+inputs and export selected deliverables as bytes. Each transfer returns a byte
+count and SHA-256 digest. The runtime checks read and write permissions before
+publishing the destination. A failure before publication preserves an existing
+file. If publication succeeds and the runtime cannot release the receipt, the
+outcome is unknown to the caller. Inspect the destination before retrying.
+The transfer ceiling is 4 MiB and the configured limits can lower it. To
+count the project's records with the helper above, replace its sample input
+with an import. To save the helper for another run, export it to the project.
+Transfers create the destination by default. Use `"overwrite"` to replace it.
 
 ```javascript
-await tools.call("filesystem.write", {
-  path: "count.py", content: await workspace.readText("count.py"), mode: "create"
-});
-return "Saved count.py";
+await workspace.importFile("records.txt", "records.txt", "overwrite");
+const result = await workspace.exec({argv: ["python3", "count.py"], justification: "Count the project records."});
+const saved = await workspace.exportFile("count.py", "count.py");
+return {count: result.stdout, saved};
 ```
 
 Large intermediate files can stay
 in the directory while the model receives a count, a few rows or a path it
-asked to save. A new run starts with fresh scratch.
+asked to save. A new run starts with fresh scratch. When a runtime with durable
+storage reopens the same project and journal, it checks recorded directory
+identities and removes scratch left by interrupted runs. Isolated commands run
+offline by default. An explicit `network: true` on `workspace.exec` requests
+the destinations permitted by the existing sandbox policy.
 
 ### Choose host execution
 

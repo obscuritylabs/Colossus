@@ -205,7 +205,9 @@ fn collect_explicit_field_ids(value: &serde_json::Value, prefix: &str, output: &
         return;
     }
     match value {
-        serde_json::Value::Object(object) if !object.is_empty() => {
+        serde_json::Value::Object(object)
+            if !object.is_empty() && prefix != "agent.roleToolInterfaces" =>
+        {
             for (key, child) in object {
                 let field = if prefix.is_empty() {
                     key.clone()
@@ -2277,6 +2279,15 @@ mod tests {
             ("sandbox.maxMemoryBytes", serde_json::json!(134_217_728)),
             ("sandbox.maxConcurrency", serde_json::json!(1)),
             ("agent.maxTurns", serde_json::json!(4)),
+            (
+                "agent.allowedToolInterfaces",
+                serde_json::json!(["direct", "hybrid", "code_only"]),
+            ),
+            ("agent.toolInterface", serde_json::json!("hybrid")),
+            (
+                "agent.roleToolInterfaces",
+                serde_json::json!({"primary": "code_only"}),
+            ),
             ("browser.enabled", serde_json::json!(false)),
             ("browser.maxSessions", serde_json::json!(1)),
             ("browser.maxTabs", serde_json::json!(2)),
@@ -2479,6 +2490,28 @@ mod tests {
         assert!(
             unclassified.is_empty(),
             "unclassified RuntimeConfig fields: {unclassified:?}"
+        );
+    }
+
+    #[test]
+    fn repository_import_keeps_the_complete_explicit_tool_interface_policy() {
+        let mut ids = Vec::new();
+        collect_explicit_field_ids(
+            &serde_json::json!({"agent": {
+                "toolInterface": "hybrid", "allowedToolInterfaces": ["hybrid", "code_only"],
+                "roleToolInterfaces": {"primary": "code_only", "research_worker": "hybrid"}
+            }}),
+            "",
+            &mut ids,
+        );
+        ids.sort();
+        assert_eq!(
+            ids,
+            [
+                "agent.allowedToolInterfaces",
+                "agent.roleToolInterfaces",
+                "agent.toolInterface"
+            ]
         );
     }
 

@@ -207,7 +207,7 @@ fn configure_primary_model(
 
 struct PrivateOutputProcess;
 
-struct RuntimePostDenyPolicy(BuiltInPolicy);
+pub(crate) struct RuntimePostDenyPolicy(pub(crate) BuiltInPolicy);
 
 struct RecordingDenyPolicy {
     inner: BuiltInPolicy,

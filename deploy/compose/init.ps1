@@ -102,7 +102,7 @@ Write-Private 'material/bootstrap/ca.pem' ([IO.File]::ReadAllText((Join-Path $ro
 Write-Private 'admin-login.txt' "Username: admin`nPassword: $adminPassword`n"
 $config=Get-Content (Join-Path $PSScriptRoot 'config/control-plane.example.json') -Raw | ConvertFrom-Json -AsHashtable
 $config.public_origin="https://$($HostName):$Port"; $config.grpc_endpoint="https://$($HostName):$ConnectorPort"
-$config.chat.projects.local=New-ColossusControlledProject
+$config.chat.projects.local=New-ColossusControlledProject -EnableCodeMode:$EnableCodeMode
 if ($EnableCodeMode) {
     $config.chat.code_evaluator=@{socket='/run/colossus-code-evaluator/evaluator.sock'; key_file='/run/colossus-code-evaluator/key'}
 } else {

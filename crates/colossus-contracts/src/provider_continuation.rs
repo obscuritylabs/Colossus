@@ -57,6 +57,10 @@ pub struct ProviderContinuation {
     /// Exact released request for an unfinished native exchange; image references only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_request: Option<crate::ModelRequest>,
+    /// Ordered child names used to bind a Code-only model request. Used only to
+    /// verify previously released effects during recovery, never to grant a tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_child_tools: Option<Vec<String>>,
     /// Provider route and reasoning binding, independent of frozen instructions/tools.
     #[serde(default)]
     pub route_binding: String,

@@ -1318,13 +1318,10 @@ async fn configure_managed_provider_runtime(
     appearance: colossus_native_credential_ui::DialogAppearance,
 ) -> Result<DesktopStatusDto, CommandErrorDto> {
     let previous_settings = settings.clone();
-    let destination = provider_enrollment::ProviderCredentialDestination::new(
-        request.provider_kind,
-        request
-            .base_url
-            .as_deref()
-            .unwrap_or_else(|| crate::desktop_settings::provider_base_url(request.provider_kind)),
-    )?;
+    let base_url = crate::provider_catalog::setup_base_url(&settings, &request).to_owned();
+    let destination =
+        provider_enrollment::ProviderCredentialDestination::new(request.provider_kind, &base_url)?;
+    request.base_url = Some(base_url);
     let secret = provider_enrollment::request_provider_secret(
         credential_parent(app)?,
         appearance,
@@ -1905,24 +1902,14 @@ fn persist_reused_provider_configuration(
     save_settings: impl FnOnce(&DesktopSettings) -> Result<(), CommandErrorDto>,
 ) -> Result<DesktopSettings, CommandErrorDto> {
     let previous = settings.clone();
-    let provider_profile = settings
+    settings
         .primary_provider()
         .filter(|provider| provider.kind == request.provider_kind)
-        .map(|provider| provider.profile.clone())
         .ok_or_else(CommandErrorDto::not_configured)?;
     let model_profile = settings
         .primary_model()
         .map(|model| model.profile.clone())
         .ok_or_else(CommandErrorDto::not_configured)?;
-    let provider = settings
-        .providers
-        .iter_mut()
-        .find(|provider| provider.profile == provider_profile)
-        .ok_or_else(CommandErrorDto::not_configured)?;
-    if provider.kind != request.provider_kind {
-        return Err(CommandErrorDto::not_configured());
-    }
-    provider_base_url(provider.kind).clone_into(&mut provider.base_url);
     settings
         .models
         .iter_mut()
@@ -1984,7 +1971,7 @@ fn persist_provider_rotation(
         credential_required: false,
         profile: "primary-provider".into(),
         kind: request.provider_kind,
-        base_url: provider_base_url(request.provider_kind).to_owned(),
+        base_url: crate::provider_catalog::setup_base_url(settings, request).to_owned(),
         credential_id: Some(credential_id.clone()),
         timeout_ms: None,
     }];
@@ -2965,7 +2952,7 @@ async fn desktop_status_with_metadata(
     if managed_ready && let Some(space_id) = selected_managed_id.as_deref() {
         state.ensure_approval_mode_synchronized_for(space_id).await;
     }
-    let (advertised, tool_interface_profiles) =
+    let (advertised, tool_interface_profiles, model_tool_calls) =
         connected_runtime_capabilities(state, &connection).await;
     let capabilities = desktop_capabilities(
         state,
@@ -2998,13 +2985,18 @@ async fn desktop_status_with_metadata(
         client_identity: ClientIdentityStatusDto::from_settings(settings),
         capabilities,
         tool_interface_profiles,
+        model_tool_calls,
     })
 }
 
 async fn connected_runtime_capabilities(
     state: &AppState,
     connection: &ConnectionStatusDto,
-) -> (ServerCapabilities, Vec<ToolInterfaceProfileDto>) {
+) -> (
+    ServerCapabilities,
+    Vec<ToolInterfaceProfileDto>,
+    BTreeMap<String, bool>,
+) {
     if connection.state == ConnectionStateDto::Connected
         && let Some(target_id) = &connection.target_id
         && let Some(target) = state.target(target_id).await
@@ -3016,7 +3008,13 @@ async fn connected_runtime_capabilities(
             .into_iter()
             .map(ToolInterfaceProfileDto::from)
             .collect();
-        (capabilities, profiles)
+        let model_tool_calls = target
+            .client
+            .model_profiles()
+            .into_iter()
+            .filter_map(|model| Some((model.profile, model.tool_calls?)))
+            .collect();
+        (capabilities, profiles, model_tool_calls)
     } else {
         Default::default()
     }
@@ -3690,6 +3688,7 @@ mod tests {
     fn reused_provider_update_preserves_key_identity_and_is_transactional() {
         let credential_id = Uuid::now_v7().to_string();
         let mut settings = settings_with_provider(&credential_id);
+        settings.providers[0].base_url = "https://private-provider.example/v1".into();
         let original = settings.clone();
         let mut request = provider_request();
         request.model = "updated-model".into();
@@ -3705,6 +3704,7 @@ mod tests {
                 .expect("reuse provider configuration");
         assert_eq!(previous, original);
         let provider = settings.primary_provider().expect("provider");
+        assert_eq!(provider.base_url, "https://private-provider.example/v1");
         assert_eq!(
             provider.credential_id.as_deref(),
             Some(credential_id.as_str())
@@ -3769,6 +3769,7 @@ mod tests {
     fn provider_rotation_never_overwrites_the_durable_old_credential() {
         let old_id = Uuid::now_v7().to_string();
         let mut settings = settings_with_provider(&old_id);
+        settings.providers[0].base_url = "https://custom.example.test/v1".into();
         let mut request = provider_request();
         let secret = provider_secret();
         let stored = std::cell::RefCell::new(Vec::<String>::new());
@@ -3784,6 +3785,10 @@ mod tests {
             |_| Ok(()),
         )
         .expect("stage rotation");
+        assert_eq!(
+            settings.primary_provider().unwrap().base_url,
+            "https://custom.example.test/v1"
+        );
 
         assert_eq!(
             rotation.previous_credential_id.as_deref(),

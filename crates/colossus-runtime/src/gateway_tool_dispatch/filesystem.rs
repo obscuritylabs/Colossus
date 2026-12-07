@@ -83,12 +83,15 @@ impl GatewayToolExecutor {
                 let result = self
                     .execute_workspace_effect(request, self.filesystem.as_ref(), workspace.as_ref())
                     .await?;
-                bounded_tool_text(
-                    &String::from_utf8(result.bytes).map_err(|_| {
-                        ToolError::Failed("filesystem.read returned non-UTF-8".into())
-                    })?,
-                    1024 * 1024,
-                )
+                let text = String::from_utf8(result.bytes)
+                    .map_err(|_| ToolError::Failed("filesystem.read returned non-UTF-8".into()))?;
+                if context.code_cell.is_some() {
+                    // The cell broker marks oversized results as omitted. A truncated
+                    // prefix would otherwise look like the complete contents.
+                    text
+                } else {
+                    bounded_tool_text(&text, 1024 * 1024)
+                }
             }
             "filesystem.search" => {
                 let input = optional_tool_string(&call, "path")?.unwrap_or(".");
@@ -199,7 +202,7 @@ impl GatewayToolExecutor {
 }
 
 /// Preserve the lexical child path for no-follow opens at permit consumption.
-fn run_file_path(root: &Path, input: &str) -> Result<PathBuf, ToolError> {
+pub(super) fn run_file_path(root: &Path, input: &str) -> Result<PathBuf, ToolError> {
     let relative = Path::new(input);
     if relative.as_os_str().is_empty()
         || relative.file_name().is_none()

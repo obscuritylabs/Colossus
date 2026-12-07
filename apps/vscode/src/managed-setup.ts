@@ -58,6 +58,7 @@ export async function configureManaged(
         models: [],
         primary: "",
         access: "minimal",
+        executionBoundary: "workspace_isolated",
       };
   const action = saved
     ? await vscode.window.showQuickPick(
@@ -65,6 +66,14 @@ export async function configureManaged(
           { label: "Add model", id: "model" },
           { label: "Change default model", id: "default" },
           { label: "Change access", id: "access", description: setup.access },
+          {
+            label: "Change execution boundary",
+            id: "boundary",
+            description:
+              setup.executionBoundary === "workspace_isolated"
+                ? "Workspace isolated"
+                : "Full access",
+          },
           { label: "Replace provider credential", id: "credential" },
           { label: "Select this workspace again", id: "workspace" },
         ],
@@ -87,6 +96,39 @@ export async function configureManaged(
     delete setup.nativeWorkspaceIdentity;
     setup.workspaceIdentity = selectedWorkspace.identity;
     setup.access = "minimal";
+    setup.executionBoundary = "workspace_isolated";
+  } else if (action.id === "boundary") {
+    const selected = await vscode.window.showQuickPick(
+      [
+        {
+          label: "Workspace isolated",
+          value: "workspace_isolated" as const,
+          description: "Run helpers in a private workspace",
+        },
+        {
+          label: "Full access",
+          value: "full_access" as const,
+          description: "Permit authorized commands on the host",
+        },
+      ],
+      { title: "Managed Local execution boundary", ignoreFocusOut: true },
+    );
+    if (!selected) return;
+    if (
+      selected.value === "full_access" &&
+      setup.executionBoundary === "workspace_isolated"
+    ) {
+      const confirmed = await vscode.window.showWarningMessage(
+        "Allow authorized tools to run on the host?",
+        {
+          modal: true,
+          detail: `Workspace: ${workspace}\n\nCommands can access files and network resources available to your OS account. Runtime policy and approvals still apply.`,
+        },
+        "Use Full access",
+      );
+      if (confirmed !== "Use Full access") return;
+    }
+    setup.executionBoundary = selected.value;
   } else if (action.id === "access") {
     const selected = await vscode.window.showQuickPick(
       [
@@ -110,7 +152,7 @@ export async function configureManaged(
         "Allow development tools for this workspace?",
         {
           modal: true,
-          detail: `Workspace: ${workspace}\n\nColossus may read and edit files, inspect Git, create plans, and run shell commands. Full access can reach files and network resources outside this workspace. Runtime policy and native approval dialogs still apply.`,
+          detail: `Workspace: ${workspace}\n\nColossus may read and edit files, inspect Git, create plans, and run shell commands. ${setup.executionBoundary === "workspace_isolated" ? "Commands run inside the workspace isolation boundary." : "Full access can reach files and network resources outside this workspace."} Runtime policy and native approval dialogs still apply.`,
         },
         "Allow development tools",
       );

@@ -53,6 +53,21 @@ impl ConfinedRoot {
         &self.path
     }
 
+    /// Recoverable identity of the bound directory object, captured from its retained handle.
+    pub fn workspace_identity(&self) -> Result<crate::WorkspaceIdentity, HomeError> {
+        self.revalidate()?;
+        #[cfg(unix)]
+        {
+            crate::identity::bound_unix_identity(&self.directory, self.path.clone())
+        }
+        #[cfg(windows)]
+        {
+            crate::identity::bound_windows_identity(&self.binding)
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(HomeError::InvalidWorkspace(self.path.clone()))
+    }
+
     /// Clone the retained Unix directory authority without reopening its pathname.
     /// Native descriptor-relative metadata walkers must still revalidate this root
     /// before and after an operation; the clone does not grant model/tool access.

@@ -49,7 +49,10 @@ APIs and loopback HTTP servers.
 API keys are entered in native password prompts and stored in VS Code SecretStorage.
 Model capabilities start at Auto. Minimal access allows chat; Development adds the
 bounded filesystem, Git, patch, shell, question, and Plan tools after native confirmation.
-Development uses Full access, which can reach resources beyond the workspace; runtime
+Development also enables Code Mode for compatible models. New setups use **Workspace
+isolated**. Choose **Configure Managed Local → Change execution boundary** to select
+**Full access** and permit authorized commands on the extension host. Existing
+setups keep their previous Full access boundary until changed. Runtime
 policy and native approvals still govern individual effects. MCP and advanced runtime
 configuration remain available through the external-worker connection.
 

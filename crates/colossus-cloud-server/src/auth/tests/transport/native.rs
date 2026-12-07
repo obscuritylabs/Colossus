@@ -445,6 +445,7 @@ async fn local_native_client_selects_real_model_streams_resumes_and_approves() {
         .model_profiles()
         .into_iter()
         .map(|route| ConfiguredModelProfile {
+            tool_calls: Some(route.capabilities.tool_calls),
             default_roles: if route.model_profile == default_profile {
                 vec!["primary".into()]
             } else {
@@ -491,6 +492,7 @@ async fn local_native_client_selects_real_model_streams_resumes_and_approves() {
         .unwrap()
         .with_resources(ConnectorResources {
             capabilities: vec!["agent_runs.model_selection".into()],
+            tool_interface_profiles: vec![runtime.tool_interface_profile("primary", false)],
             model_profiles,
             ..Default::default()
         })
@@ -516,6 +518,16 @@ async fn local_native_client_selects_real_model_streams_resumes_and_approves() {
             if let Some(node) = fleet["nodes"].as_array().unwrap().iter().find(|node| {
                 node["node"]["node_id"] == connection.node_id && node["presence"]["ready"] == true
             }) {
+                let caps = node["presence"]["capabilities"].as_array().unwrap();
+                assert!(
+                    caps.iter()
+                        .any(|cap| cap == colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY)
+                );
+                assert!(
+                    !caps
+                        .iter()
+                        .any(|cap| cap == colossus_cloud_protocol::CODE_MODE_CAPABILITY)
+                );
                 return node["presence"]["connection_id"]
                     .as_str()
                     .unwrap()
@@ -563,7 +575,7 @@ async fn local_native_client_selects_real_model_streams_resumes_and_approves() {
     assert_eq!(choice["reasoning_effort"], "medium");
     let created = operator.request(Operation::CreateThread {
         project: PROJECT.into(), node: connection.node_id.clone(),
-        request: json!({"model_profile":choice["profile"],"reasoning_effort":"high","plugin_skill_ids":[],"input":[{"text":"Perform the isolated file write after approval."}],"session_id":null,"end_user_id":null,"role":"primary","mode":"execute","research_depth":null,"research_sources":[],"plan_action":null,"branch":null,"max_turns":8,"idempotency_key":"native-model-once"}),
+        request: json!({"tool_interface":"direct","model_profile":choice["profile"],"reasoning_effort":"high","plugin_skill_ids":[],"input":[{"text":"Perform the isolated file write after approval."}],"session_id":null,"end_user_id":null,"role":"primary","mode":"execute","research_depth":null,"research_sources":[],"plan_action":null,"branch":null,"max_turns":8,"idempotency_key":"native-model-once"}),
     }).await.unwrap();
     let id = created["task"]["task_id"].as_str().unwrap();
     let (sender, mut events) = mpsc::channel(128);

@@ -62,6 +62,10 @@ pub struct ToolInterfaceProfile {
     pub default_interface: ToolInterface,
     /// Interfaces supported on this placement and within the caller ceiling.
     pub allowed_interfaces: Vec<ToolInterface>,
+    /// Choices for a tool-capable model override when the default route cannot use tools.
+    /// An empty list inherits the ordinary role choices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_override_interfaces: Vec<ToolInterface>,
     /// Bounded user-facing explanation for unavailable choices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<String>,

@@ -46,6 +46,7 @@ impl HostedExecution {
                     .is_some_and(|value| value.enabled)
             })
             .map(|(id, model)| colossus_sdk::ConfiguredModelProfile {
+                tool_calls: Some(model.capabilities.capabilities().tool_calls),
                 profile: id.clone(),
                 model: model.model.clone(),
                 provider: configuration
@@ -66,8 +67,13 @@ impl HostedExecution {
                     .collect(),
             })
             .collect();
+        let sources = if caller.require(CloudPermission::Execute).is_ok() {
+            super::code_mode::research_sources(&configuration, &availability)
+        } else {
+            Default::default()
+        };
         let tool_interface_profiles = self
-            .visible_tool_interfaces(caller, &configuration, &availability)
+            .visible_tool_interfaces(caller, &configuration, &availability, sources)
             .await;
         let code_mode = super::code_mode::advertises_code(&tool_interface_profiles);
         let suffix = if code_mode { "-code-mode" } else { "" };
@@ -76,7 +82,7 @@ impl HostedExecution {
             ExecutionResources {
                 workflows: None,
                 plugins: None,
-                capabilities: super::pool::capabilities(code_mode),
+                capabilities: super::pool::capabilities(&tool_interface_profiles, sources),
                 model_profiles: profiles,
                 tool_interface_profiles,
             },

@@ -63,6 +63,7 @@ chat:
             - memory.search
             - memory.archive
             - memory.supersede
+            - code.exec
             - mcp.servers*
             - mcp.search*
             - mcp.tools*

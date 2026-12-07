@@ -200,6 +200,7 @@ impl ProviderExecutor {
             },
             plan: plan.clone(),
             settled_hash: String::new(),
+            replay_child_tools: None,
             replay_request: None,
             route_binding: String::new(),
             assistant,

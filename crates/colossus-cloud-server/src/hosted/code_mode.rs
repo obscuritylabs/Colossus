@@ -6,6 +6,10 @@ use colossus_cloud_protocol::{ResourceOperation, ResourceReply};
 use colossus_sdk::{CreateRunRequest, RunMode, ToolInterface, ToolInterfaceProfile};
 use std::{result::Result, sync::atomic::Ordering, time::Duration};
 
+mod profiles;
+use profiles::configured_model_calls_tools;
+pub(super) use profiles::{ResearchSources, configured_profiles, research_sources};
+
 const RESEARCH_EXECUTION_ROLE: &str = "research_worker";
 
 enum Placement {
@@ -20,6 +24,7 @@ pub(super) fn advertises_code(profiles: &[ToolInterfaceProfile]) -> bool {
         profile
             .allowed_interfaces
             .iter()
+            .chain(&profile.model_override_interfaces)
             .any(|interface| *interface != ToolInterface::Direct)
     })
 }
@@ -37,12 +42,21 @@ fn remote_supports(
     role: &str,
     interface: ToolInterface,
     uses_default: bool,
+    override_model: bool,
 ) -> bool {
     profiles.iter().any(|profile| {
         profile.role == role
-            && profile.allowed_interfaces.contains(&interface)
+            && interfaces_for(profile, override_model).contains(&interface)
             && (!uses_default || profile.default_interface == interface)
     })
+}
+
+fn interfaces_for(profile: &ToolInterfaceProfile, override_model: bool) -> &[ToolInterface] {
+    if override_model && !profile.model_override_interfaces.is_empty() {
+        &profile.model_override_interfaces
+    } else {
+        &profile.allowed_interfaces
+    }
 }
 
 impl HostedExecution {
@@ -102,6 +116,7 @@ impl HostedExecution {
         &self,
         caller: &CloudCaller,
         lease: &ChatLease,
+        selected_model: Option<&str>,
     ) -> Option<Vec<ToolInterfaceProfile>> {
         let store = self.repo.storage();
         let sql = self.shared.as_ref()?.sql.clone();
@@ -112,25 +127,55 @@ impl HostedExecution {
                 .read_lease(caller.project_id(), &node, now())
                 .await
                 .ok()?;
-            let id = store
-                .resource_submit(caller, &connection, ResourceOperation::Context, now())
-                .await
-                .ok()?;
-            let reply = loop {
-                if let Some(reply) = store.resource_read(caller, &id).await.ok()? {
-                    break reply;
+            let read = |operation| async {
+                let id = store
+                    .resource_submit(caller, &connection, operation, now())
+                    .await
+                    .ok()?;
+                loop {
+                    if let Some(reply) = store.resource_read(caller, &id).await.ok()? {
+                        return match reply {
+                            ResourceReply::Result { value } => Some(value),
+                            _ => None,
+                        };
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
             };
-            let ResourceReply::Result { mut value } = reply else {
-                return None;
-            };
+            let mut value = read(ResourceOperation::Context).await?;
+            let mut selected_tools = None;
+            if let Some(model) = selected_model {
+                let models = colossus_cloud_protocol::configured_models(
+                    read(ResourceOperation::ModelCatalog {}).await?,
+                )
+                .ok()?;
+                selected_tools = models
+                    .iter()
+                    .find(|profile| profile.profile == model)?
+                    .tool_calls;
+            }
             store.verify_lease(&connection, now()).await.ok()?;
             tokio::task::spawn_blocking(move || sql.verify_lease(&owner))
                 .await
                 .ok()?
                 .ok()?;
-            serde_json::from_value(value.get_mut("tool_interface_profiles")?.take()).ok()
+            let mut profiles: Vec<ToolInterfaceProfile> =
+                serde_json::from_value(value.get_mut("tool_interface_profiles")?.take()).ok()?;
+            if let Some(overrides) = value.get_mut("model_override_interfaces") {
+                colossus_cloud_protocol::bind_role_overrides(
+                    &mut profiles,
+                    &serde_json::from_value(overrides.take()).ok()?,
+                );
+            }
+            if selected_model.is_some() && selected_tools != Some(true) {
+                for profile in &mut profiles {
+                    profile.model_override_interfaces.clear();
+                    profile
+                        .allowed_interfaces
+                        .retain(|interface| *interface == ToolInterface::Direct);
+                }
+            }
+            Some(profiles)
         })
         .await
         .ok()
@@ -142,47 +187,37 @@ impl HostedExecution {
         caller: &CloudCaller,
         configuration: &ChatProjectConfig,
         availability: &ConnectionAvailabilities,
+        sources: ResearchSources,
     ) -> Vec<ToolInterfaceProfile> {
+        if caller.require(CloudPermission::Execute).is_err() {
+            return vec![];
+        }
         let placement = self
             .placement(caller)
             .await
             .unwrap_or(Placement::Unverified);
-        let local_ready = caller.require(CloudPermission::Execute).is_ok()
-            && self.evaluator_ready_for(&placement).await;
-        let mut profiles = tool_interfaces(
-            configuration
-                .runtime
-                .models
-                .roles
-                .keys()
-                .filter(|role| {
-                    availability
-                        .roles
-                        .get(*role)
-                        .is_some_and(|entry| entry.enabled)
-                })
-                .map(String::as_str),
-            &configuration.runtime.agent.allowed_tool_interfaces,
-            |role| configuration.runtime.agent.tool_interface_for(role, None),
-            local_ready || matches!(&placement, Placement::Remote(_)),
-        );
+        let code_ready = matches!(&placement, Placement::Remote(_))
+            || self.evaluator_ready_for(&placement).await;
+        let mut profiles = configured_profiles(configuration, availability, sources, code_ready);
         if let Placement::Remote(lease) = placement {
             let reported = self
-                .remote_profiles(caller, &lease)
+                .remote_profiles(caller, &lease, None)
                 .await
                 .unwrap_or_default();
             for profile in &mut profiles {
                 let peer = reported.iter().find(|peer| peer.role == profile.role);
                 profile.allowed_interfaces.retain(|interface| {
                     peer.is_some_and(|peer| peer.allowed_interfaces.contains(interface))
-                        && (caller.require(CloudPermission::Execute).is_ok()
-                            || *interface == ToolInterface::Direct)
+                });
+                profile.model_override_interfaces.retain(|interface| {
+                    peer.is_some_and(|peer| interfaces_for(peer, true).contains(interface))
                 });
                 profile.unavailable_reason = unavailable_reason(&profile.allowed_interfaces);
             }
         } else if matches!(placement, Placement::Unverified) {
             for profile in &mut profiles {
                 profile.allowed_interfaces.clear();
+                profile.model_override_interfaces.clear();
                 profile.unavailable_reason = unavailable_reason(&profile.allowed_interfaces);
             }
         }
@@ -211,13 +246,31 @@ impl HostedExecution {
         if request.tool_interface.is_none() && interface == ToolInterface::Direct {
             return Ok(());
         }
+        if interface != ToolInterface::Direct
+            && !configured_model_calls_tools(configuration, role, request.model_profile.as_deref())
+        {
+            return Err(CloudError::Conflict);
+        }
         let placement = self.placement(caller).await?;
         let supported = if let Placement::Remote(lease) = &placement {
-            self.remote_profiles(caller, lease)
-                .await
-                .is_some_and(|profiles| {
-                    remote_supports(&profiles, role, interface, request.tool_interface.is_none())
-                })
+            self.remote_profiles(
+                caller,
+                lease,
+                request
+                    .model_profile
+                    .as_deref()
+                    .filter(|_| interface != ToolInterface::Direct),
+            )
+            .await
+            .is_some_and(|profiles| {
+                remote_supports(
+                    &profiles,
+                    role,
+                    interface,
+                    request.tool_interface.is_none(),
+                    request.model_profile.is_some(),
+                )
+            })
         } else {
             !matches!(placement, Placement::Unverified)
                 && (interface == ToolInterface::Direct
@@ -268,18 +321,26 @@ impl LiveRuntime {
             .roles
             .iter()
             .any(|role| role == RESEARCH_EXECUTION_ROLE)
+            && (self.research_sources.web || self.research_sources.mcp)
             && runtime
                 .model_route_with_options(RESEARCH_EXECUTION_ROLE, &Default::default())
                 .is_ok();
-        tool_interfaces(
-            node.roles
-                .iter()
-                .map(String::as_str)
-                .chain(research_fallback.then_some(RESEARCH_EXECUTION_ROLE)),
-            runtime.allowed_tool_interfaces(),
-            |role| runtime.resolve_tool_interface(role, None),
-            code_ready,
-        )
+        node.roles
+            .iter()
+            .map(String::as_str)
+            .chain(research_fallback.then_some(RESEARCH_EXECUTION_ROLE))
+            .map(|role| {
+                let internal_worker = research_fallback && role == RESEARCH_EXECUTION_ROLE;
+                let mut profile = runtime.tool_interface_profile(
+                    role,
+                    code_ready && (!internal_worker || self.research_sources.mcp),
+                );
+                if internal_worker {
+                    profile.model_override_interfaces.clear();
+                }
+                profile
+            })
+            .collect()
     }
 
     pub(super) fn requests_code(&self, request: &CreateRunRequest) -> bool {
@@ -288,27 +349,6 @@ impl LiveRuntime {
             .resolve_tool_interface(tool_interface_role(request), request.tool_interface)
             != ToolInterface::Direct
     }
-}
-
-fn tool_interfaces<'a>(
-    roles: impl Iterator<Item = &'a str>,
-    allowed: &[ToolInterface],
-    default: impl Fn(&str) -> ToolInterface,
-    code_ready: bool,
-) -> Vec<ToolInterfaceProfile> {
-    let allowed_interfaces: Vec<_> = allowed
-        .iter()
-        .copied()
-        .filter(|interface| code_ready || *interface == ToolInterface::Direct)
-        .collect();
-    roles
-        .map(|role| ToolInterfaceProfile {
-            role: role.into(),
-            default_interface: default(role),
-            unavailable_reason: unavailable_reason(&allowed_interfaces),
-            allowed_interfaces: allowed_interfaces.clone(),
-        })
-        .collect()
 }
 
 fn unavailable_reason(allowed: &[ToolInterface]) -> Option<String> {
@@ -328,6 +368,7 @@ mod tests {
             role: "primary".into(),
             default_interface: ToolInterface::Direct,
             allowed_interfaces: ToolInterface::ALL.to_vec(),
+            model_override_interfaces: vec![],
             unavailable_reason: None,
         };
         let mut reported = vec![primary.clone()];
@@ -335,7 +376,8 @@ mod tests {
             &reported,
             RESEARCH_EXECUTION_ROLE,
             ToolInterface::CodeOnly,
-            true
+            true,
+            false
         ));
         reported.push(ToolInterfaceProfile {
             role: RESEARCH_EXECUTION_ROLE.into(),
@@ -345,12 +387,14 @@ mod tests {
             &reported,
             RESEARCH_EXECUTION_ROLE,
             ToolInterface::CodeOnly,
-            true
+            true,
+            false
         ));
         assert!(remote_supports(
             &reported,
             RESEARCH_EXECUTION_ROLE,
             ToolInterface::CodeOnly,
+            false,
             false
         ));
         reported[1].default_interface = ToolInterface::CodeOnly;
@@ -358,14 +402,16 @@ mod tests {
             &reported,
             RESEARCH_EXECUTION_ROLE,
             ToolInterface::CodeOnly,
-            true
+            true,
+            false
         ));
         reported[1].allowed_interfaces = vec![ToolInterface::Direct];
         assert!(!remote_supports(
             &reported,
             RESEARCH_EXECUTION_ROLE,
             ToolInterface::CodeOnly,
-            true
+            true,
+            false
         ));
     }
 }

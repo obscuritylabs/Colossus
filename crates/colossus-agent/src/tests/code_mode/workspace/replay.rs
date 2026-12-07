@@ -86,6 +86,7 @@ async fn protected_provider_turn_keeps_legacy_help_and_cannot_execute_new_worksp
         });
         let children = Arc::new(WorkspaceChildren::default());
         with_cells(provider.clone(), children.clone(), &grants, interface)
+            .with_code_workspace(Arc::new(Placement(CodeWorkspaceTarget::Isolated)))
             .with_code_mode(
                 Some(Arc::new(WorkspaceDriver)),
                 interface,

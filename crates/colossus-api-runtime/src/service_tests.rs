@@ -767,10 +767,11 @@ async fn policy_metadata_is_scoped_path_free_and_updates_with_native_mode(runtim
             .any(|profile| profile.role == "research_worker")
     );
     assert!(profiles.iter().all(|profile| {
-        profile
-            .allowed_interfaces
-            .iter()
-            .all(|value| *value == colossus_api::ToolInterface::Direct)
+        profile.model_override_interfaces.is_empty()
+            && profile
+                .allowed_interfaces
+                .iter()
+                .all(|value| *value == colossus_api::ToolInterface::Direct)
     }));
     let first = api
         .get_runtime_policy_posture(&reader)

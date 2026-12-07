@@ -67,7 +67,7 @@ when those boundaries change.
 | `colossus-runtime` | Keep composition and cross-service security tests. |
 | `colossus-sandbox` | Keep native/OCI/Windows contract, broker, cleanup, and hostile-input tests. |
 | `colossus-sdk` | Keep embedded/native-sidecar/gRPC parity and subprocess lifecycle tests. |
-| `colossus-app-host` | Keep bounded private framing checks; VS Code's `test:managed` exercises the bundled native lifecycle, authenticated turns, provider credentials, restart, writer conflicts, and recovery. |
+| `colossus-app-host` | Keep bounded private framing checks. VS Code's `test:managed` exercises the bundled native lifecycle, authenticated turns, provider credentials, restart, writer conflicts, and recovery. It verifies that Minimal denies Code-only and that a Development caller with Full access can approve separate host commands to write and run a helper. |
 | `colossus-search` | Keep SearXNG/SerpAPI parsing, credentials, bounds, and role-routing tests. |
 | `colossus-session` | Keep message, branch, restore, and context-view repository tests. |
 | `colossus-sidecar-protocol` | Keep authenticated framing and workspace-identity compatibility tests; they protect deployed sidecars. |
@@ -228,8 +228,11 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --no-defau
 ```
 
 The check reopens disposable settings, restarts Managed Local for each profile and
-reads authenticated tool, MCP, search and plugin inventories without external provider
-requests. It closes the sidecar before removing generated keys and home.
+reads authenticated tool, MCP, search and plugin inventories. It checks saved
+role defaults and the allowed interfaces for both the Desktop application and its
+Fleet connector. The connector must reject Code-only under Minimal. Under Allow
+All, a local provider drives a Code-only run that writes, reads and executes a
+workspace helper. The check closes the sidecar before removing its keys and home.
 
 Native acceptance needs an unlocked interactive desktop under the ordinary user's
 token. Its disposable target must be the verified host's sibling: host, controller and

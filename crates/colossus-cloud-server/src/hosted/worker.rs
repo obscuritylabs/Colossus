@@ -164,7 +164,7 @@ async fn serve(
                 if matches!(&request.operation, ResourceOperation::Context | ResourceOperation::ModelCatalog {}) {
                     live.verify_tool_placement().await?;
                     resources.tool_interface_profiles = live.tool_interface_profiles(&node, live.code_mode_ready().await?);
-                    resources.capabilities = super::pool::capabilities(super::code_mode::advertises_code(&resources.tool_interface_profiles));
+                    resources.capabilities = super::pool::capabilities(&resources.tool_interface_profiles, live.research_sources);
                     live.verify_tool_placement().await?;
                 }
                 let reply = resources.execute_with_runs(request.operation, runs.as_ref()).await;

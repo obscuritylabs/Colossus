@@ -7,6 +7,8 @@ mod network;
 mod process;
 mod repository;
 mod work;
+mod workspace;
+pub(crate) use workspace::WorkspaceFiles;
 
 // Keep each tool family in its own async state machine. Polling one tool must
 // not reserve stack for every unrelated filesystem, MCP, and workflow path.

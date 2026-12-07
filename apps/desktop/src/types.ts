@@ -250,12 +250,14 @@ export interface DesktopStatus {
   clientIdentity: ClientIdentityStatus;
   capabilities: DesktopCapabilities;
   toolInterfaceProfiles?: readonly DesktopToolInterfaceProfile[];
+  modelToolCalls?: Readonly<Record<string, boolean>>;
 }
 
 export interface DesktopToolInterfaceProfile {
   role: string;
   defaultInterface: ToolInterface;
   allowedInterfaces: readonly ToolInterface[];
+  modelOverrideInterfaces?: readonly ToolInterface[];
   unavailableReason?: string;
 }
 

@@ -27,17 +27,22 @@ pub(super) fn workspace_offered(definitions: &[ModelToolDefinition]) -> bool {
 
 pub(super) fn validate_offered_cell(
     call: &ToolCall,
-    workspace_offered: bool,
+    workspace: Option<OfferedWorkspace>,
 ) -> Result<(), ToolError> {
-    match colossus_tools::code_cell_request(call)? {
-        colossus_tools::CodeCellRequest::Workspace(_) if !workspace_offered => {
-            Err(ToolError::InvalidArguments {
-                tool: CODE_EXEC.into(),
-                message: "workspace was not offered on this turn".into(),
-            })
+    if let colossus_tools::CodeCellRequest::Workspace(request) =
+        colossus_tools::code_cell_request(call)?
+    {
+        let offered = workspace.ok_or_else(|| invalid("workspace was not offered on this turn"))?;
+        if offered.target != request.target {
+            return Err(invalid(
+                "use the workspace target offered for this turn. Host execution requires explicit target:'host'.",
+            ));
         }
-        _ => Ok(()),
+        if !offered.transfer_and_network && call.arguments.get("network").is_some() {
+            return Err(invalid("network selection was not offered on this turn"));
+        }
     }
+    Ok(())
 }
 
 pub(super) fn model_instructions(
@@ -54,12 +59,90 @@ pub(super) fn model_instructions(
     }
 }
 
-/// Map the already-qualified tool catalog to the selected provider surface.
-/// Even an empty child catalog permits pure computation on a tool-capable turn.
-/// A caller preparing an evidence-only or explicitly tool-less request omits all tools.
+/// Intersect the exact declaration sent to the provider with the live placement.
+#[derive(Clone, Copy)]
+pub(super) struct OfferedWorkspace {
+    target: CodeWorkspaceTarget,
+    transfer_and_network: bool,
+}
+
+pub(super) fn offered_workspace(
+    definitions: &[ModelToolDefinition],
+    target: Option<CodeWorkspaceTarget>,
+) -> Option<OfferedWorkspace> {
+    let target = target?;
+    if !workspace_offered(definitions) {
+        return None;
+    }
+    let targets = definitions
+        .iter()
+        .find(|d| d.name == CODE_EXEC)?
+        .input_schema
+        .pointer("/properties/target/enum")?
+        .as_array()?;
+    targets
+        .contains(&json!(target))
+        .then_some(OfferedWorkspace {
+            target,
+            transfer_and_network: targets.len() == 1,
+        })
+}
+
+/// Project a tool interface without an OS owner. A runtime supplies its actual
+/// placement when projecting tools for an admitted run.
 pub fn project_tool_interface(
     eligible: &[ModelToolDefinition],
     interface: ToolInterface,
+) -> Vec<ModelToolDefinition> {
+    project_for_target(eligible, interface, None)
+}
+
+/// Exact declaration emitted when every shell grant advertised both OS targets.
+pub(super) fn legacy_workspace_projection(
+    eligible: &[ModelToolDefinition],
+    interface: ToolInterface,
+) -> Vec<ModelToolDefinition> {
+    project(
+        eligible,
+        interface,
+        colossus_tools::add_workspace_cell_definition,
+    )
+}
+
+fn project_for_target(
+    eligible: &[ModelToolDefinition],
+    interface: ToolInterface,
+    target: Option<CodeWorkspaceTarget>,
+) -> Vec<ModelToolDefinition> {
+    project(eligible, interface, |cell| {
+        if let Some(target) = target {
+            colossus_tools::add_scoped_workspace_definition(cell, target);
+        }
+    })
+}
+
+impl AgentService {
+    pub(super) fn project_run_tools(
+        &self,
+        eligible: &[ModelToolDefinition],
+        interface: ToolInterface,
+        context: &ExecutionContext,
+    ) -> Vec<ModelToolDefinition> {
+        project_for_target(eligible, interface, self.workspace_target(context))
+    }
+
+    pub(super) fn workspace_target(
+        &self,
+        context: &ExecutionContext,
+    ) -> Option<CodeWorkspaceTarget> {
+        self.code_workspace.as_ref()?.target(context)
+    }
+}
+
+fn project(
+    eligible: &[ModelToolDefinition],
+    interface: ToolInterface,
+    workspace: impl FnOnce(&mut ModelToolDefinition),
 ) -> Vec<ModelToolDefinition> {
     if interface == ToolInterface::Direct {
         return eligible.to_vec();
@@ -71,7 +154,7 @@ pub fn project_tool_interface(
     };
     let mut cell = cell_definition(eligible, interface);
     if workspace::available(eligible) {
-        colossus_tools::add_workspace_cell_definition(&mut cell);
+        workspace(&mut cell);
     }
     tools.push(cell);
     tools
@@ -192,7 +275,7 @@ impl CodeCellState {
 }
 
 pub(super) struct CodeCellRun<'a, 'observer> {
-    pub(super) workspace_offered: bool,
+    pub(super) workspace: Option<OfferedWorkspace>,
     pub(super) dispatch_call_id: &'a str,
     pub(super) budget: &'a mut ToolCallBudget,
     pub(super) stream_id: &'a str,
@@ -315,17 +398,17 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                     "usage": "One background cell per run. Wait to dispatch pending tool calls and collect the final output. A running response includes the cell_id. Repeat wait until completion or cancel."
                 },
                 "scratch": "Use await store(key,value) and await load(key) for small JSON values across successful cells in this run.",
-                "results": "Each child returns {output,exit_code,images}. Parse JSON text with JSON.parse(result.output). For a released image return {colossus_image_handle:result.images[0],output:'caption'}."
+                "results": "Each child returns {output,exit_code,images}. When output exceeds the evaluator transport bound, output_omitted is true and output is absent. Parse complete JSON text with JSON.parse(result.output). For a released image return {colossus_image_handle:result.images[0],output:'caption'}."
                 });
-                if self.run.workspace_offered && workspace::available(self.eligible) {
-                    help["workspace"] = workspace::help();
+                if let Some(offered) = self.run.workspace {
+                    help["workspace"] = workspace::help(offered, self.eligible);
                 }
                 Ok(help)
             }
             CodeModeOperation::Describe { name } => {
                 describe_code_tool(self.eligible, &name).map(|mut description| {
                     description["result_schema"] = json!({
-                        "type":"object", "required":["output","exit_code","images"], "properties":{
+                        "type":"object", "required":["exit_code","images"], "properties":{
                             "output":{"type":"string"}, "exit_code":{"type":"integer"},
                             "images":{"type":"array","items":{"type":"string"}},
                             "output_omitted":{"type":"boolean"}, "output_bytes":{"type":"integer"}
@@ -445,12 +528,30 @@ impl CellProgress {
     }
 }
 
+enum ChildOperation<'a> {
+    Tool,
+    Process { network: bool },
+    Read(&'a mut Option<Vec<u8>>),
+    Write(Vec<u8>),
+}
+
 impl CellBroker<'_, '_> {
     async fn call(
         &mut self,
         name: String,
         arguments: Value,
         workspace: Option<CodeWorkspaceTarget>,
+    ) -> Result<Value, ToolError> {
+        self.call_child(name, arguments, workspace, ChildOperation::Tool)
+            .await
+    }
+
+    async fn call_child(
+        &mut self,
+        name: String,
+        arguments: Value,
+        workspace: Option<CodeWorkspaceTarget>,
+        operation: ChildOperation<'_>,
     ) -> Result<Value, ToolError> {
         if name == CODE_EXEC || !self.eligible.iter().any(|tool| tool.name == name) {
             return Err(ToolError::Unknown(
@@ -474,6 +575,8 @@ impl CellBroker<'_, '_> {
         self.progress.ordinal += 1;
         let mut context = self.context.clone();
         context.code_workspace = workspace;
+        context.code_workspace_network =
+            matches!(&operation, ChildOperation::Process { network: true });
         context.causation_id = Some(child.call_id.clone());
         context.code_cell = Some(CodeCellLineage {
             cell_id: self.cell_id.into(),
@@ -543,12 +646,42 @@ impl CellBroker<'_, '_> {
             gen_ai.tool.call.id = %child.call_id, colossus.code.cell_id = %self.cell_id,
             colossus.code.child_ordinal = self.progress.ordinal
         );
-        let executed = self
-            .service
-            .executor
-            .execute(child.clone(), context.clone())
-            .instrument(span.clone())
-            .await;
+        let executed = async {
+            let owner = || {
+                self.service
+                    .code_workspace
+                    .as_deref()
+                    .ok_or_else(|| invalid("workspace file transfer unavailable"))
+            };
+            let result = |receipt: Value| ToolResult {
+                call_id: child.call_id.clone(),
+                name: child.name.clone(),
+                output: receipt.to_string(),
+                exit_code: 0,
+                images: Vec::new(),
+            };
+            match operation {
+                ChildOperation::Tool | ChildOperation::Process { .. } => {
+                    self.service
+                        .executor
+                        .execute(child.clone(), context.clone())
+                        .await
+                }
+                ChildOperation::Read(slot) => {
+                    let bytes = owner()?.read(&child, context.clone()).await?;
+                    // The caller takes the private buffer only after journal and release succeed.
+                    *slot = Some(bytes);
+                    Ok(result(json!({"read":true})))
+                }
+                ChildOperation::Write(bytes) => {
+                    let receipt = workspace::receipt(&bytes);
+                    owner()?.write(&child, context.clone(), bytes).await?;
+                    Ok(result(receipt))
+                }
+            }
+        }
+        .instrument(span.clone())
+        .await;
         let outcome = match &executed {
             Ok(result) if result.exit_code == 0 => "success",
             Ok(_) => "failed",
@@ -605,7 +738,7 @@ impl CellBroker<'_, '_> {
             || serde_json::to_vec(&result.output).is_ok_and(|bytes| bytes.len() > 512 * 1024)
         {
             return Ok(
-                json!({"output":"", "output_omitted":true, "output_bytes":result.output.len(),
+                json!({"output_omitted":true, "output_bytes":result.output.len(),
                 "exit_code":result.exit_code,"images":handles}),
             );
         }

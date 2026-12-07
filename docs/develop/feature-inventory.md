@@ -78,16 +78,25 @@ grants. Web Fleet runs follow the selected worker, while Hosted Chat and the
 Research selection evaluator have no workspace shell. The workspace target is
 a per-operation choice made by the model. Clients continue to present concrete
 child approvals. The CLI `approval_smoke/code_mode/workspace` fixture covers
-helper reuse, explicit export, provider-history size and the host boundary.
-The sandbox owner owns future OCI support, which requires an authenticated
-run volume at the daemon.
+helper reuse, bounded binary transfer, provider-history size and the host boundary.
+The role and model catalog distinguishes a tool-less default, an eligible
+configured model override and a caller without an evaluator grant. The CLI
+line runner accepts per-conversation overrides in embedded and worker modes.
+Desktop Work, VS Code Managed Local and managed Fleet enrollment include the
+evaluator in their development grants. An existing named Fleet enrollment
+can opt in by enrolling under a new name and revoking its old grant. Desktop
+presents the execution target in the final command review. A durable journal
+records scratch directory identities so a restart can reclaim interrupted runs.
+The sandbox owner tracks OCI support. It requires an authenticated run volume
+at the daemon.
 
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on
 the same tasks. The [Desktop approval flow](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/approval-runtime.spec.ts)
 and [web composer tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/web/tests/browser/composer.browser.ts)
 cover child activity, approvals and reconnection. The [installer acceptance fixture](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
-exercises the packaged evaluator with an empty executable search path.
+exercises the packaged evaluator with an empty executable search path and
+creates, revises and reruns an on-disk helper on isolated and host targets.
 
 The **active terminal turn interrupt** is owned by the runtime effect gateway and
 agent settlement loop. The CLI TUI invokes it through its embedded runtime or

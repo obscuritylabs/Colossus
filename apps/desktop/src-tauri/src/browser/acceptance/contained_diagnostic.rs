@@ -785,7 +785,7 @@ fn grant() -> anyhow::Result<SidecarApplicationGrant> {
     // Exercise the interactive app's authenticated tool ceiling rather than
     // supplying a fixture-only grant that can hide Desktop composition gaps.
     Ok(crate::managed_runtime::application_grant(
-        crate::desktop_settings::AccessProfileSetting::AllowAll,
+        &colossus_sdk::ManagedRuntimeConfig::echo(colossus_sdk::ManagedAccessProfile::AllowAll),
     )?)
 }
 

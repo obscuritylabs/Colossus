@@ -101,6 +101,26 @@ impl Default for AccessConfig {
     }
 }
 
+impl AccessConfig {
+    /// An operator's exact or wildcard selection for the synthetic evaluator.
+    #[must_use]
+    pub fn code_mode_selection(&self) -> Option<bool> {
+        colossus_contracts::code_mode_tool_selection(
+            self.tools.include.iter().map(String::as_str),
+            self.tools.exclude.iter().map(String::as_str),
+        )
+    }
+
+    /// Whether an automatically enrolled application may receive the evaluator.
+    #[must_use]
+    pub fn grants_code_mode(&self) -> bool {
+        self.code_mode_selection().unwrap_or(matches!(
+            self.profile,
+            AccessProfile::Development | AccessProfile::AllowAll
+        ))
+    }
+}
+
 /// Access metadata or selection failure.
 #[derive(Debug, Error)]
 pub enum AccessError {

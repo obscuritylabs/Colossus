@@ -141,19 +141,10 @@ async fn create_thread(
 ) -> Result<Json<serde_json::Value>> {
     let caller = state.auth.caller(&headers, &project, true).await?;
     caller.require(CloudPermission::Execute)?;
-    let node_id = service(&state)?
-        .register_target(&state, &caller)
-        .await?
-        .node_id;
-    let _lifecycle = service(&state)?.lifecycle.lock().await;
-    service(&state)?
-        .require_live_submission(&caller, &node_id)
-        .await?;
-    service(&state)?
-        .require_request(&caller, &input.request)
-        .await?;
-    let (thread, task) = state
-        .repo
+    let hosted = service(&state)?;
+    let node_id = hosted.node_id(&caller)?.ok_or(CloudError::NotFound)?;
+    let (repo, _lifecycle) = hosted.admission(&caller, &node_id, &input.request).await?;
+    let (thread, task) = repo
         .create_personal_thread(&caller, &node_id, None, input.request)
         .await?;
     service(&state)?.notify();

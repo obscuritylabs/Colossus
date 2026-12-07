@@ -232,7 +232,11 @@ impl CodeCells {
             CodeCellRequest::Start(source) => (Some((source, None, true)), None),
             CodeCellRequest::Execute(source) => (Some((source, None, false)), None),
             CodeCellRequest::Workspace(request) => {
-                if !run.workspace_offered || !workspace::available(eligible) {
+                if run
+                    .workspace
+                    .is_none_or(|offered| offered.target != request.target)
+                    || !workspace::available(eligible)
+                {
                     return Err(ToolError::Denied(
                         "workspace requires eligible shell.run".into(),
                     ));

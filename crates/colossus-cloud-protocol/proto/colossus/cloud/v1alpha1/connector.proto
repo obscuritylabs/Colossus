@@ -61,6 +61,8 @@ message RuntimeHello {
   // Caller-bound tool interfaces from this exact connector's local SDK client.
   // Absent on older connectors, which cannot receive explicit profile requests.
   bytes tool_interface_profiles_json = 7;
+  // Optional credential-free model tool support and conditional role interfaces.
+  bytes model_interface_support_json = 8;
 }
 // Cloud requests only caller-visible runs beneath the dedicated native grant.
 message DiscoverRuns {

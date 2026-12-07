@@ -1,7 +1,7 @@
 //! Compatibility for the previously released Code Mode presentation in protected provider turns.
 
 use super::{CODE_EXEC, ModelToolDefinition, ProviderReplayToolScope, ToolInterface};
-use super::{bind_code_catalog, project_tool_interface};
+use super::{bind_code_catalog, legacy_workspace_projection};
 use serde_json::json;
 
 /// Verify the frozen projection against the currently authorized tool scope.
@@ -18,11 +18,20 @@ pub fn replay_tools_match(
     if current.is_empty() && frozen.is_empty() {
         return true;
     }
-    if current != project_tool_interface(scope.eligible, scope.interface) {
-        // Preparation can retry after already selecting the frozen tool list.
-        return current == frozen && previous_projection_matches(frozen, scope);
-    }
-    current == frozen || previous_projection_matches(frozen, scope)
+    // Invocation intersects the previous dual-target declaration with today's
+    // placement. A change between two single-target declarations needs a new turn.
+    let exact = [
+        None,
+        Some(super::CodeWorkspaceTarget::Isolated),
+        Some(super::CodeWorkspaceTarget::Host),
+    ]
+    .into_iter()
+    .any(|target| current == super::project_for_target(scope.eligible, scope.interface, target));
+    let old = |tools: &[ModelToolDefinition]| {
+        tools == legacy_workspace_projection(scope.eligible, scope.interface)
+            || previous_projection_matches(tools, scope)
+    };
+    (exact || old(current)) && (current == frozen || old(frozen))
 }
 
 /// Verify an old tool projection during local settlement of completed effects.
@@ -53,7 +62,14 @@ pub fn legacy_code_tools_recoverable(
         eligible,
     };
     // Modern declarations can also need strict reconstruction at settlement.
-    frozen == project_tool_interface(eligible, interface)
+    [
+        None,
+        Some(super::CodeWorkspaceTarget::Isolated),
+        Some(super::CodeWorkspaceTarget::Host),
+    ]
+    .into_iter()
+    .any(|target| frozen == super::project_for_target(eligible, interface, target))
+        || frozen == legacy_workspace_projection(eligible, interface)
         || previous_projection_matches(frozen, scope)
 }
 

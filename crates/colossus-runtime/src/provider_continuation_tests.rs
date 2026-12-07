@@ -34,6 +34,7 @@ mod replay_admission {
         fixture_with_tools(
             assistant_text,
             instructions,
+            vec!["test.lookup".into()],
             vec![ModelToolDefinition {
                 name: "test.lookup".into(),
                 description: "lookup".into(),
@@ -51,6 +52,7 @@ mod replay_admission {
     fn fixture_with_tools(
         assistant_text: &str,
         instructions: &str,
+        offered_tools: Vec<String>,
         tools: Vec<ModelToolDefinition>,
         call: ModelToolCall,
         settle: bool,
@@ -168,6 +170,7 @@ mod replay_admission {
         let context = ExecutionContext {
             session_id: Some("replay-session".into()),
             run_id: Some("original-run".into()),
+            offered_tools,
             ..Default::default()
         };
         let mut request = ModelRequest {
@@ -211,6 +214,7 @@ mod replay_admission {
             plan,
             settled_hash: String::new(),
             assistant: assistant.clone(),
+            replay_child_tools: None,
             replay_request: None,
             route_binding: String::new(),
             hidden_reasoning,
@@ -219,8 +223,7 @@ mod replay_admission {
         let resolved = provider.providers.resolve("primary").unwrap();
         provider
             .remember_released_candidate(
-                Some("replay-session"),
-                Some("original-run"),
+                &context,
                 Some("released-candidate".into()),
                 &request,
                 &resolved,
@@ -649,6 +652,11 @@ mod replay_admission {
         fixture_with_tools(
             "",
             "instructions from the original Code Mode turn",
+            frozen_code_mode_catalog()
+                .0
+                .into_iter()
+                .map(|definition| definition.name)
+                .collect(),
             tools,
             ModelToolCall {
                 call_id: "original-cell".into(),
@@ -915,13 +923,38 @@ mod replay_admission {
             let frozen_tools =
                 frozen_tools_for_interface(&eligible, legacy_cell.clone(), interface);
             let fixture = frozen_code_mode_turn(frozen_tools, false);
-            let (candidate, _) = fixture
+            let (mut candidate, _) = fixture
                 .provider
                 .continuations
                 .admitted_for_run("replay-session", "original-run")
                 .unwrap()
                 .unwrap();
             assert!(candidate.settled_hash.is_empty());
+            if interface == ToolInterface::CodeOnly && declared == Some(interface) {
+                assert_eq!(
+                    candidate.replay_child_tools.as_ref(),
+                    Some(&fixture.context.offered_tools)
+                );
+                for (available, provable) in [(catalog, true), (&eligible[..1], false)] {
+                    let recovered = fixture
+                        .provider
+                        .recovered_settlement(
+                            candidate.clone(),
+                            &fixture.request.messages,
+                            &fixture.context,
+                            "primary",
+                            &WorkflowAgentOptions {
+                                tool_interface: declared,
+                                ..Default::default()
+                            },
+                            &registry(available),
+                        )
+                        .unwrap();
+                    assert_eq!(recovered.is_some(), provable);
+                }
+            }
+            // Simulate pre-scope receipts which carry only the provider projection.
+            candidate.replay_child_tools = None;
             let settlement = fixture
                 .provider
                 .recovered_settlement(

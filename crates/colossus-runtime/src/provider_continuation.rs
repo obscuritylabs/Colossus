@@ -206,13 +206,14 @@ impl GatewayModelProvider {
 
     pub(super) fn remember_released_candidate(
         &self,
-        session: Option<&str>,
-        run_id: Option<&str>,
+        context: &ExecutionContext,
         id: Option<String>,
         request: &ModelRequest,
         resolved: &colossus_provider::ResolvedModel,
         effort: Option<ReasoningEffort>,
     ) -> Result<(), ModelProviderError> {
+        let session = context.session_id.as_deref();
+        let run_id = context.run_id.as_deref();
         if let (Some(session), Some(id)) = (session, id.as_deref()) {
             if let Some(mut state) = self.continuations.take_staged(id).map_err(|_| {
                 ModelProviderError::Failed("unable to adopt released provider state".into())
@@ -223,6 +224,10 @@ impl GatewayModelProvider {
                     ));
                 }
                 if state.view.replay {
+                    if matches!(request.tools.as_slice(), [cell] if cell.name == colossus_tools::CODE_EXEC)
+                    {
+                        state.replay_child_tools = Some(context.offered_tools.clone());
+                    }
                     state.replay_request = Some(request.clone());
                     state.route_binding = self.route_binding(resolved, effort)?;
                 }
@@ -661,14 +666,33 @@ impl GatewayModelProvider {
             else {
                 return Ok(None);
             };
-            let current_tools = colossus_tools::model_definitions(tools);
+            let registered = colossus_tools::model_definitions(tools);
+            let current_tools = if let Some(names) = &state.replay_child_tools {
+                // Reconstruct in the original order. A removed or modified schema
+                // must still fail the frozen declaration's digest check below.
+                let mut catalog: std::collections::BTreeMap<_, _> = registered
+                    .into_iter()
+                    .map(|tool| (tool.name.clone(), tool))
+                    .collect();
+                let Some(issued) = names
+                    .iter()
+                    .map(|name| catalog.remove(name))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Ok(None);
+                };
+                issued
+            } else {
+                registered
+            };
             let code = colossus_tools::agent_code_mode_definition();
-            let current_projection = saved.tools.iter().all(|tool| {
-                current_tools.contains(tool)
-                    || (tool.name == code.name
-                        && tool.input_schema == code.input_schema
-                        && tool.description.starts_with(&code.description))
-            });
+            let current_projection = state.replay_child_tools.is_none()
+                && saved.tools.iter().all(|tool| {
+                    current_tools.contains(tool)
+                        || (tool.name == code.name
+                            && tool.input_schema == code.input_schema
+                            && tool.description.starts_with(&code.description))
+                });
             // This only settles observed effects. Any later provider dispatch
             // must revalidate the frozen catalog against the new run's scope.
             if state.route_binding != route_binding

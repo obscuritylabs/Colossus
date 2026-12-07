@@ -119,6 +119,7 @@ pub(crate) async fn run() -> Result<()> {
         vec!["echo".to_owned()]
     } else {
         [
+            "code.exec",
             "echo",
             "filesystem.list",
             "filesystem.read",

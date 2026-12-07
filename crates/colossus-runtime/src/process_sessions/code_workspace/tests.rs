@@ -188,6 +188,86 @@ async fn workspace_approval_cannot_outlive_its_run() {
     );
 }
 
+#[tokio::test]
+async fn withheld_transfer_receipt_does_not_report_an_unexecuted_write() {
+    use colossus_ports::CodeWorkspaceOwner as _;
+
+    let project = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(project.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(project.path()).unwrap(),
+    )
+    .unwrap();
+    let mut tools = crate::test_support::gateway_tool_executor(&runtime, &runtime.workspace);
+    let journal: Arc<dyn EventJournal> =
+        Arc::new(colossus_testkit::InMemoryEventJournal::default());
+    let policy = BuiltInPolicy::offline_default()
+        .with_sandbox(&runtime.sandbox_backend, "test", false)
+        .with_action("filesystem.write", DecisionOutcome::Allow)
+        .with_post_effect(true)
+        .with_filesystem_root(runtime.workspace.display().to_string(), "write");
+    tools.gateway = Arc::new(EffectGateway::new(
+        Arc::clone(&journal),
+        Arc::new(crate::tests::RuntimePostDenyPolicy(policy)),
+        Arc::new(DenyApproval),
+        SafetyKernel::new(["filesystem.write".into()]),
+        [6; 32],
+    ));
+    let files = crate::gateway_tool_dispatch::WorkspaceFiles {
+        tools: Arc::new(tools),
+        isolating: true,
+    };
+    let call = ToolCall {
+        call_id: Uuid::now_v7().to_string(),
+        name: "filesystem.write".into(),
+        arguments: json!({"path":"selected.bin","mode":"create"}),
+    };
+    let context = ExecutionContext {
+        run_id: Some("published-run".into()),
+        session_id: Some("session".into()),
+        causation_id: Some(call.call_id.clone()),
+        code_cell: Some(CodeCellLineage {
+            cell_id: "cell".into(),
+            outer_call_id: "outer".into(),
+            ordinal: 2,
+            child_tool: call.name.clone(),
+        }),
+        ..Default::default()
+    };
+    runtime
+        .process_sessions
+        .begin_run(&context, &terminal_actor(), RunControl::default())
+        .unwrap();
+    let error = files
+        .write(&call, context.clone(), vec![0, 255, 129])
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ToolError::OutcomeUnknown(_)), "{error}");
+    assert_eq!(
+        fs::read(runtime.workspace.join("selected.bin")).unwrap(),
+        [0, 255, 129]
+    );
+    assert!(
+        journal
+            .read_global(1, 64)
+            .unwrap()
+            .iter()
+            .any(|e| e.event_type == "effect.release_denied.v1")
+    );
+
+    // Atomic create refuses this existing destination before publication.
+    let error = files.write(&call, context, vec![42]).await.unwrap_err();
+    assert!(!matches!(error, ToolError::OutcomeUnknown(_)), "{error}");
+    assert_eq!(
+        fs::read(runtime.workspace.join("selected.bin")).unwrap(),
+        [0, 255, 129]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn replaced_run_workspace_is_never_recursively_removed() {
@@ -197,7 +277,9 @@ fn replaced_run_workspace_is_never_recursively_removed() {
         &project.path().join("leases"),
     )
     .unwrap();
-    let scratch = RunDirectory::create(&lease.identity()).unwrap();
+    let journal = Arc::new(colossus_testkit::InMemoryEventJournal::default());
+    let catalog = ScratchCatalog::open(journal, Arc::new(lease)).unwrap();
+    let scratch = RunDirectory::create(&catalog).unwrap();
     let path = scratch.root.path().to_path_buf();
     let moved = path.with_extension("moved");
     fs::rename(&path, &moved).unwrap();
@@ -209,4 +291,53 @@ fn replaced_run_workspace_is_never_recursively_removed() {
     fs::remove_file(path.join("keep")).unwrap();
     fs::remove_dir(path).unwrap();
     fs::remove_dir(moved).unwrap();
+}
+
+#[test]
+fn restart_reclaims_recorded_orphan_without_touching_another_live_workspace() {
+    use colossus_testkit::InMemoryEventJournal;
+    let projects = crate::test_support::private_tempdir();
+    let leases = projects.path().join("leases");
+    let first = projects.path().join("first");
+    let second = projects.path().join("second");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
+    let acquire = |project| {
+        Arc::new(workspace_lease::WorkspaceOwnershipLease::acquire_at(project, &leases).unwrap())
+    };
+    let live_catalog = ScratchCatalog::open(journal.clone(), acquire(&second)).unwrap();
+    let live = RunDirectory::create(&live_catalog).unwrap();
+    fs::write(live.root.path().join("keep"), b"live run").unwrap();
+    let catalog = ScratchCatalog::open(journal.clone(), acquire(&first)).unwrap();
+    // This parent differs from the restarting runtime's current temp directory.
+    let original_parent = crate::test_support::private_tempdir();
+    let id = Uuid::now_v7();
+    let interrupted = RunDirectory::allocate(original_parent.path(), id).unwrap();
+    let orphan = interrupted.path().to_owned();
+    catalog.register(id, &interrupted).unwrap();
+    fs::write(orphan.join("partial"), b"unfinished helper").unwrap();
+    // Release the OS handles while preserving exactly the journal and directory
+    // state an abrupt process exit leaves on disk.
+    drop(interrupted);
+    let replaced_id = Uuid::now_v7();
+    let old = RunDirectory::allocate(original_parent.path(), replaced_id).unwrap();
+    let old_path = old.path().to_owned();
+    catalog.register(replaced_id, &old).unwrap();
+    drop(old);
+    fs::rename(&old_path, original_parent.path().join("moved")).unwrap();
+    let replacement = RunDirectory::allocate(original_parent.path(), replaced_id).unwrap();
+    fs::write(replacement.path().join("keep"), b"replacement").unwrap();
+    drop(catalog);
+    let restarted = ScratchCatalog::open(journal, acquire(&first)).unwrap();
+    assert!(!orphan.exists());
+    assert_eq!(
+        fs::read(replacement.path().join("keep")).unwrap(),
+        b"replacement"
+    );
+    assert_eq!(
+        fs::read(live.root.path().join("keep")).unwrap(),
+        b"live run"
+    );
+    drop(restarted);
 }

@@ -1,4 +1,44 @@
 use super::*;
+use colossus_contracts::{ToolInterface, ToolInterfaceProfile, WorkflowAgentOptions};
+
+pub(super) fn line_interface_argument(line: &str) -> Option<&str> {
+    let (command, argument) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    (command == "/tool-interface").then_some(argument.trim())
+}
+
+pub(super) fn line_interface_command(
+    selections: &mut BTreeMap<String, ToolInterface>,
+    session: &str,
+    argument: &str,
+    profile: &ToolInterfaceProfile,
+    research_default: ToolInterface,
+) -> Result<Value, String> {
+    match argument {
+        "" => {}
+        "default" => {
+            selections.remove(session);
+        }
+        name => {
+            let requested = crate::cli::parse_tool_interface(name)?;
+            if !profile.allowed_interfaces.contains(&requested) {
+                return Err(profile
+                    .unavailable_reason
+                    .clone()
+                    .unwrap_or_else(|| "This interface is unavailable.".into()));
+            }
+            if selections.len() >= 128 && !selections.contains_key(session) {
+                return Err("Tool interface session limit reached.".into());
+            }
+            selections.insert(session.to_owned(), requested);
+        }
+    }
+    Ok(
+        json!({"effective": selections.get(session).unwrap_or(&profile.default_interface),
+        "default": profile.default_interface, "allowed": profile.allowed_interfaces,
+        "research_effective": selections.get(session).unwrap_or(&research_default),
+        "unavailable_reason": profile.unavailable_reason}),
+    )
+}
 
 pub(super) async fn line_runner(
     runtime: &Runtime,
@@ -36,6 +76,7 @@ pub(super) async fn line_runner(
     let mut sticky_skills = Vec::<String>::new();
     let mut pending_line = None::<String>;
     let mut plan_state = LinePlanState::default();
+    let mut interfaces = BTreeMap::new();
     println!(
         "Colossus Rust {}. session={active_session_id}; mode=execute; /help for commands; Ctrl-D to exit.",
         env!("CARGO_PKG_VERSION")
@@ -108,16 +149,38 @@ pub(super) async fn line_runner(
                 continue;
             }
         }
-        if handle_embedded_line_plan(
-            runtime,
-            line,
-            &active_session_id,
-            &stdin,
-            &mut plan_state,
-            &mut pending_line,
-            &preferences,
-        )
-        .await?
+        if let Some(argument) = line_interface_argument(line) {
+            let profile = runtime.tool_interface_profile("primary", true);
+            match line_interface_command(
+                &mut interfaces,
+                &active_session_id,
+                argument,
+                &profile,
+                runtime.resolve_tool_interface("research_worker", None),
+            ) {
+                Ok(status) => print_json(&status)?,
+                Err(error) => eprintln!("{error}"),
+            }
+            continue;
+        }
+        let options = WorkflowAgentOptions {
+            tool_interface: interfaces.get(&active_session_id).copied(),
+            ..Default::default()
+        };
+        if runtime
+            .with_model_selection(
+                options.clone(),
+                handle_embedded_line_plan(
+                    runtime,
+                    line,
+                    &active_session_id,
+                    &stdin,
+                    &mut plan_state,
+                    &mut pending_line,
+                    &preferences,
+                ),
+            )
+            .await?
         {
             continue;
         }
@@ -194,7 +257,10 @@ pub(super) async fn line_runner(
         } else if let Some(objective) = line.strip_prefix("/goal ") {
             print_json(
                 &runtime
-                    .run_goal("primary", objective.trim(), &active_session_id, 5, None)
+                    .with_model_selection(
+                        options,
+                        runtime.run_goal("primary", objective.trim(), &active_session_id, 5, None),
+                    )
                     .await?,
             )?;
         } else if line == "/agents" {
@@ -218,15 +284,18 @@ pub(super) async fn line_runner(
         } else if let Some(question) = line.strip_prefix("/research ") {
             print_json(
                 &runtime
-                    .run_research(
-                        &active_session_id,
-                        question.trim(),
-                        ResearchDepth::Standard,
-                        vec![
-                            ResearchSourceKind::Repo,
-                            ResearchSourceKind::Web,
-                            ResearchSourceKind::Mcp,
-                        ],
+                    .with_model_selection(
+                        options,
+                        runtime.run_research(
+                            &active_session_id,
+                            question.trim(),
+                            ResearchDepth::Standard,
+                            vec![
+                                ResearchSourceKind::Repo,
+                                ResearchSourceKind::Web,
+                                ResearchSourceKind::Mcp,
+                            ],
+                        ),
                     )
                     .await?,
             )?;
@@ -435,18 +504,21 @@ pub(super) async fn line_runner(
                     UsageTrackingObserver::new(&mut observer, Some(&active_session_id));
                 let mut plan_observer = LinePlanEventObserver::new(&mut usage_observer);
                 let outcome = runtime
-                    .run_with_mode_with_skills_stream_controlled(
-                        mode,
-                        "primary",
-                        "You are Colossus.",
-                        &prompt,
-                        None,
-                        Some(&active_session_id),
-                        &explicit_skills,
-                        &sticky_skills,
-                        false,
-                        &mut plan_observer,
-                        &control,
+                    .with_model_selection(
+                        options,
+                        runtime.run_with_mode_with_skills_stream_controlled(
+                            mode,
+                            "primary",
+                            "You are Colossus.",
+                            &prompt,
+                            None,
+                            Some(&active_session_id),
+                            &explicit_skills,
+                            &sticky_skills,
+                            false,
+                            &mut plan_observer,
+                            &control,
+                        ),
                     )
                     .await;
                 let written_plan = plan_observer.into_written_plan();
@@ -858,4 +930,42 @@ async fn resume_embedded_goal(
         StreamTarget::Stdout,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::*;
+
+    #[test]
+    fn line_selector_is_session_local_and_allows_recovery_from_an_unavailable_default() {
+        let profile = ToolInterfaceProfile {
+            role: "primary".into(),
+            default_interface: ToolInterface::CodeOnly,
+            allowed_interfaces: vec![ToolInterface::Direct],
+            model_override_interfaces: Vec::new(),
+            unavailable_reason: Some("Evaluator unavailable".into()),
+        };
+        let mut selections = BTreeMap::new();
+        assert_eq!(
+            line_interface_argument("/tool-interface  direct"),
+            Some("direct")
+        );
+        assert!(line_interface_argument("/tool-interfaces").is_none());
+        let mut command = |session, value| {
+            line_interface_command(
+                &mut selections,
+                session,
+                value,
+                &profile,
+                ToolInterface::Hybrid,
+            )
+        };
+        assert!(command("one", "code-only").is_err());
+        assert_eq!(command("one", "direct").unwrap()["effective"], "direct");
+        assert_eq!(command("two", "").unwrap()["effective"], "code_only");
+        assert_eq!(
+            command("one", "default").unwrap()["research_effective"],
+            "hybrid"
+        );
+    }
 }

@@ -22,6 +22,16 @@ leave the tool interface at the agent default for older runtimes. The web
 composer offers explicit choices once the connected runtime advertises them
 for the selected role. [Run tool interfaces](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
 
+When you choose a model explicitly, Hybrid and Code-only require the worker
+to report that the selected model can call tools. **Role default** keeps the
+role's advertised choices on a worker that lacks per-model metadata.
+If an evaluator goes offline while the role defaults to Code-only, choose
+**Direct tools** when the worker advertises that option to start a new run.
+
+If the web composer reports an unconfirmed submission, send the same draft
+again to reconcile its original request. This also works after the evaluator
+disconnects. Editing the request starts a new submission.
+
 ## Enroll Desktop
 
 1. Select a Managed Local workspace and open **Control Plane** settings.
@@ -77,6 +87,13 @@ configured `primary` role and its existing allowed tools, and answer user prompt
 Local policy and sandbox restrictions still apply. Policy approval responses and
 human shells require separate explicit enrollment choices: `--allow-approvals` and
 `--enable-human-terminals`. An existing name cannot silently gain either permission.
+
+New CLI enrollments include Code Mode when the runtime permits a code interface
+and the access profile grants it. Existing named enrollments retain the reviewed
+tool list. To add Code Mode, stop the owning worker when idle, obtain a new
+Fleet invitation, and run `cloud enroll URL --name NEW_NAME` with the same
+workspace and configuration. Verify Code Mode on the new Fleet agent, then revoke
+the previous enrollment by name.
 
 In another terminal, inspect or disconnect the connection:
 

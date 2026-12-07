@@ -315,19 +315,23 @@ impl Runtime {
         let automatic_agent_instructions =
             options.automatic_agent_instructions && !options.controlled_chat;
         let model_network_tools = options.model_network_tools && !options.controlled_chat;
-        let code_evaluator = options.code_evaluator.clone().or_else(|| {
-            if options.controlled_chat
-                || !config
-                    .agent
-                    .allowed_tool_interfaces
-                    .iter()
-                    .any(|interface| *interface != colossus_contracts::ToolInterface::Direct)
-            {
-                return None;
-            }
-            colossus_code_mode::RestrictedCodeEvaluator::current_host()
-                .map(|worker| Arc::new(worker) as Arc<dyn colossus_ports::CodeModeEvaluator>)
-        });
+        let code_evaluator = if config.access.code_mode_selection() == Some(false) {
+            None
+        } else {
+            options.code_evaluator.clone().or_else(|| {
+                if options.controlled_chat
+                    || !config
+                        .agent
+                        .allowed_tool_interfaces
+                        .iter()
+                        .any(|interface| *interface != colossus_contracts::ToolInterface::Direct)
+                {
+                    return None;
+                }
+                colossus_code_mode::RestrictedCodeEvaluator::current_host()
+                    .map(|worker| Arc::new(worker) as Arc<dyn colossus_ports::CodeModeEvaluator>)
+            })
+        };
         let browser_host = options.browser_host.clone();
         let computer_host = options.computer_host.clone();
         let computer_artifacts = options.computer_artifacts.clone();
@@ -1120,6 +1124,11 @@ impl Runtime {
             process: raw_process_executor,
             identity: workspace_identity.clone(),
         };
+        let code_workspace = Arc::new(crate::gateway_tool_dispatch::WorkspaceFiles {
+            tools: Arc::clone(&shell_tools),
+            isolating: config.sandbox.backend == crate::config::default_isolating_sandbox_backend()
+                && matches!(config.sandbox.backend.as_str(), "native" | "windows_job"),
+        });
         let gateway_tool_executor: Arc<dyn ToolExecutor> = shell_tools;
         let gateway_tool_executor: Arc<dyn ToolExecutor> = if let Some(computer) = &computer {
             Arc::new(crate::computer_tools::ComputerToolExecutor {
@@ -1217,6 +1226,7 @@ impl Runtime {
             )
             .with_context_preparer(Arc::clone(&context) as Arc<dyn ContextPreparer>)
             .with_code_output_release(gateway.clone())
+            .with_code_workspace(code_workspace)
             .with_inbox(Arc::clone(&communication) as Arc<dyn colossus_ports::AgentInbox>)
             .with_run_provenance(Arc::new(CatalogRunProvenance))
             .with_run_lifecycle(run_lifecycle),

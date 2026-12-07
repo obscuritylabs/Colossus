@@ -14,6 +14,7 @@ fn a_legacy_controller_cannot_start_a_non_direct_research_default() {
         request: Box::new(request),
     };
     let mut profile = ToolInterfaceProfile {
+        model_override_interfaces: Vec::new(),
         role: "research_worker".into(),
         default_interface: ToolInterface::CodeOnly,
         allowed_interfaces: ToolInterface::ALL.to_vec(),

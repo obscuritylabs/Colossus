@@ -301,11 +301,8 @@ impl ProviderRegistry {
     /// Sorted configured model routes without credentials.
     pub fn models(&self) -> Vec<ModelRoute> {
         self.models
-            .values()
-            .filter_map(|model| {
-                let provider = self.profiles.get(&model.provider_profile)?;
-                Some(model_route("", model, provider.profile()))
-            })
+            .keys()
+            .filter_map(|name| self.model(name).ok().map(|resolved| resolved.route()))
             .collect()
     }
 

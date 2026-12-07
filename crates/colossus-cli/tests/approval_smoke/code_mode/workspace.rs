@@ -2,10 +2,6 @@
 use super::*;
 use std::path::PathBuf;
 
-#[cfg(windows)]
-#[path = "workspace/windows_policy.rs"]
-mod windows_policy;
-
 const PRIVATE_ROW: &str = "discard,workspace-fixture-data-8d73a9";
 const FIRST: &str = "ticket-13ba";
 const SECOND: &str = "ticket-af42";
@@ -99,23 +95,18 @@ fn configure(root: &Path, origin: &str, host: bool) -> PathBuf {
 }
 
 fn run(config: &Path, turns: &str) -> Output {
-    let execute = || {
-        command(Path::new(env!("CARGO_BIN_EXE_colossus")), config)
-            .env("SHELL", shell())
-            .args([
-                "--tool-interface",
-                "code-only",
-                "run",
-                "Run the workspace fixture.",
-                "--max-turns",
-                turns,
-            ])
-            .output()
-            .expect("run installed CLI")
-    };
-    #[cfg(windows)]
-    let execute = || windows_policy::with_offline_shell(config, execute);
-    execute()
+    command(Path::new(env!("CARGO_BIN_EXE_colossus")), config)
+        .env("SHELL", shell())
+        .args([
+            "--tool-interface",
+            "code-only",
+            "run",
+            "Run the workspace fixture.",
+            "--max-turns",
+            turns,
+        ])
+        .output()
+        .expect("run installed CLI")
 }
 
 fn workspace_call(id: &str, arguments: Value) -> Value {
@@ -135,8 +126,7 @@ fn returned(request: &Value, id: &str) -> String {
 fn prepare_helper() -> String {
     format!(
         r#"
-        const input = await tools.call('filesystem.read', {{path:'project-input.csv'}});
-        await workspace.writeText('input.csv', input.output, 'create');
+        await workspace.importFile('project-input.csv', 'input.csv');
         await workspace.writeText({}, {}, 'create');
         await workspace.writeText({}, {}, 'create');
         await workspace.exec({{argv:{}, justification:'Check the initial grouping rule.'}});
@@ -251,6 +241,19 @@ fn host_target_writes_to_the_project_only_with_ambient_authority() {
         let output = run(&config, "1");
         let requests = provider.join().unwrap();
         only_cell_tool(&requests[0].body);
+        let advertised = &requests[0].body["tools"][0]["function"];
+        assert_eq!(
+            advertised["parameters"]["properties"]["target"]["enum"],
+            json!([if host { "host" } else { "isolated" }])
+        );
+        if host {
+            assert!(
+                advertised["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("target:'host'")
+            );
+        }
         if host {
             assert_eq!(
                 fs::read_to_string(marker).ok().as_deref().map(str::trim),
@@ -265,6 +268,93 @@ fn host_target_writes_to_the_project_only_with_ambient_authority() {
             );
         }
     }
+}
+
+#[test]
+fn transfers_complete_binary_files_and_rejects_missing_text_in_the_previous_staging_recipe() {
+    use sha2::{Digest, Sha256};
+    let directory = tempdir().unwrap();
+    let project = directory.path();
+    let binary: Vec<u8> = (0_u8..=255).cycle().take(600 * 1024).collect();
+    let expected = hex::encode(Sha256::digest(&binary));
+    fs::write(project.join("input.bin"), &binary).unwrap();
+    fs::write(project.join("input.txt"), PRIVATE_ROW.repeat(20_000)).unwrap();
+    fs::File::create(project.join("oversized.bin"))
+        .unwrap()
+        .set_len(1_048_577)
+        .unwrap();
+    let copy = r#"
+        const staged = await workspace.importFile('input.bin','private.bin');
+        const published = await workspace.exportFile('private.bin','published.bin');
+        if (published.sha256 !== staged.sha256) throw Error('mismatch');
+        return published;
+    "#;
+    let try_previous = r#"
+        const input = await tools.call('filesystem.read', {path:'input.txt'});
+        if (!input.output_omitted) throw Error('expected an omitted read');
+        await workspace.writeText('prior.txt','preserved');
+        try { await workspace.writeText('prior.txt',input.output,'overwrite'); } catch {}
+        try { await workspace.importFile('oversized.bin','prior.txt','overwrite'); } catch {}
+        return await workspace.readText('prior.txt');
+    "#;
+    let (origin, provider) = scripted_provider(3, move |turn, request| {
+        assert!(!request.to_string().contains(PRIVATE_ROW));
+        match turn {
+            0 => workspace_call("transfer", json!({"op":"workspace","code":copy})),
+            1 => {
+                let receipt = returned(request, "transfer");
+                assert!(
+                    receipt.contains(&expected) && receipt.contains("614400"),
+                    "{receipt}"
+                );
+                workspace_call("previous", json!({"op":"workspace","code":try_previous}))
+            }
+            2 => {
+                assert!(returned(request, "previous").contains("preserved"));
+                provider_answer("verified both files")
+            }
+            _ => unreachable!(),
+        }
+    });
+    let config = configure(project, &origin, false);
+    let result: Value = successful_json(&run(&config, "3"));
+    provider.join().unwrap();
+    assert_eq!(result["output"], "verified both files");
+    assert_eq!(fs::read(project.join("published.bin")).unwrap(), binary);
+    assert!(!project.join("private.bin").exists());
+}
+
+#[test]
+fn a_host_session_can_correct_an_implicit_target_on_the_next_turn() {
+    let directory = tempdir().unwrap();
+    let (origin, provider) = scripted_provider(3, |turn, request| match turn {
+        0 => workspace_call(
+            "implicit",
+            json!({"op":"workspace","code":"await workspace.writeText('unexpected.txt','implicit');"}),
+        ),
+        1 => {
+            let feedback = returned(request, "implicit");
+            assert!(feedback.contains("host"), "{feedback}");
+            workspace_call(
+                "explicit",
+                json!({"op":"workspace","target":"host","code":"await workspace.writeText('explicit.txt','chosen'); return 'saved';"}),
+            )
+        }
+        2 => {
+            assert!(returned(request, "explicit").contains("saved"));
+            provider_answer("saved the chosen file")
+        }
+        _ => unreachable!(),
+    });
+    let config = configure(directory.path(), &origin, true);
+    let result: Value = successful_json(&run(&config, "3"));
+    provider.join().unwrap();
+    assert_eq!(result["output"], "saved the chosen file");
+    assert_eq!(
+        fs::read(directory.path().join("explicit.txt")).unwrap(),
+        b"chosen"
+    );
+    assert!(!directory.path().join("unexpected.txt").exists());
 }
 
 #[test]

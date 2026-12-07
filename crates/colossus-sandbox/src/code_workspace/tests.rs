@@ -38,6 +38,7 @@ async fn process_permit_retains_only_granted_executables_and_the_bound_run_direc
     };
     let mut policy = PolicyObligations {
         sandbox_backend: "native".into(),
+        network_destinations: vec!["https://provider.example".into()],
         filesystem: vec![
             grant("write", &root),
             grant("write", project.path()),
@@ -56,6 +57,11 @@ async fn process_permit_retains_only_granted_executables_and_the_bound_run_direc
             unavailable.sandbox_backend = backend.into();
             assert!(restrict_process(&request, &spec, &mut unavailable).is_err());
         }
+        let mut networked = request.clone();
+        networked.context.code_workspace_network = true;
+        let mut explicit = policy.clone();
+        restrict_process(&networked, &spec, &mut explicit).unwrap();
+        assert_eq!(explicit.network_destinations, policy.network_destinations);
         assert!(
             restrict_process(&request, &spec, &mut policy)
                 .unwrap()
@@ -66,6 +72,7 @@ async fn process_permit_retains_only_granted_executables_and_the_bound_run_direc
             [grant("execute", &shell), grant("write", &root)]
         );
         assert!(!policy.allow_sandbox_downgrade);
+        assert!(policy.network_destinations.is_empty());
     })
     .await;
 }

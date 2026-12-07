@@ -404,6 +404,11 @@ impl SystemService for SystemServiceAdapter {
                     .into_iter()
                     .map(
                         |profile| colossus_api_proto::v1alpha1::ToolInterfaceProfile {
+                            model_override_interfaces: profile
+                                .model_override_interfaces
+                                .into_iter()
+                                .map(|value| value.as_str().into())
+                                .collect(),
                             role: profile.role,
                             default_interface: profile.default_interface.as_str().into(),
                             allowed_interfaces: profile
@@ -884,6 +889,7 @@ mod tests {
                 assert!(caller.principal().has_scope(scopes::RUNS_EXECUTE));
                 vec![
                     ConfiguredModelProfile {
+                        tool_calls: Some(true),
                         profile: "deep".into(),
                         model: "test-model".into(),
                         provider: "open_ai_compatible".into(),
