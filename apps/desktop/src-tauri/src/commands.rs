@@ -1,6 +1,6 @@
 use colossus_sdk::{
-    ApprovalInteraction, ArtifactPurpose, GetRunRequest, IdempotencyKey, InteractionAnswer,
-    UploadArtifactRequest,
+    ApprovalInteraction, ArtifactPurpose, Colossus, CreateRunRequest, GetRunRequest,
+    IdempotencyKey, InteractionAnswer, UploadArtifactRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::{fs::File, io::Read as _, path::Path};
@@ -13,6 +13,7 @@ mod image_preview_timing;
 
 use crate::{
     conversation_runs::ConversationSource,
+    desktop_dto::CODE_MODE_CAPABILITY,
     desktop_settings::{AsideSetting, SettingsStore},
     dto::{
         ArtifactContentDto, ArtifactReferenceDto, AsideDto, CancelRunInput, CommandErrorDto,
@@ -264,7 +265,7 @@ mod attachment_tests {
 pub(crate) async fn create_run(
     state: State<'_, AppState>,
     target_id: String,
-    mut request: CreateRunInput,
+    request: CreateRunInput,
 ) -> Result<RunDto, CommandErrorDto> {
     let branch = request.branch_link();
     let thread_fork = request.is_thread_fork();
@@ -273,20 +274,7 @@ pub(crate) async fn create_run(
         require_selected_space(&settings, &target_id)?;
     }
     let target = target(&state, &target_id).await?;
-    if request.has_leading_mention()
-        && let Some(plugins) = target.target.client.plugins()
-    {
-        let available = plugins
-            .list()
-            .await
-            .map_err(CommandErrorDto::from_api)?
-            .into_iter()
-            .filter(|plugin| plugin.available)
-            .flat_map(|plugin| plugin.skills.into_iter().map(|skill| skill.id))
-            .collect::<Vec<_>>();
-        request.resolve_mentions(&available);
-    }
-    let request = request.into_sdk()?;
+    let request = prepare_run_request(&target.target.client, request).await?;
     let managed_run_creation = if matches!(
         target.target.consent,
         TargetConsentContext::ManagedLocal
@@ -357,6 +345,30 @@ pub(crate) async fn create_run(
     )?;
     index_released_runs(&target_id, std::slice::from_ref(&run));
     Ok(run)
+}
+
+async fn prepare_run_request(
+    client: &Colossus,
+    mut request: CreateRunInput,
+) -> Result<CreateRunRequest, CommandErrorDto> {
+    if request.has_leading_mention()
+        && let Some(plugins) = client.plugins()
+    {
+        let available = plugins
+            .list()
+            .await
+            .map_err(CommandErrorDto::from_api)?
+            .into_iter()
+            .filter(|plugin| plugin.available)
+            .flat_map(|plugin| plugin.skills.into_iter().map(|skill| skill.id))
+            .collect::<Vec<_>>();
+        request.resolve_mentions(&available);
+    }
+    let request = request.into_sdk()?;
+    if request.tool_interface.is_some() && !client.capabilities().contains(CODE_MODE_CAPABILITY) {
+        return Err(CommandErrorDto::tool_interface_unavailable());
+    }
+    Ok(request)
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -484,6 +496,7 @@ async fn list_history(
             let mut run = conversation_dto(run, source, continuable);
             if response.listing == Listing::Threads {
                 run.thread_title_revision = Some(title_revision);
+                run.tool_interface = None;
             }
             run.discovery_proof = proof;
             run

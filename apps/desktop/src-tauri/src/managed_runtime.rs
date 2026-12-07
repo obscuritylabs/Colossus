@@ -726,6 +726,7 @@ fn offline_self_test_request(idempotency_key: IdempotencyKey) -> CreateRunReques
     CreateRunRequest {
         model_profile: None,
         reasoning_effort: None,
+        tool_interface: None,
         input: vec![InputContentPart::Text("offline self-test".into())],
         plugin_skill_ids: Vec::new(),
         session_id: None,

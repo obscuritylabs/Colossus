@@ -20,6 +20,8 @@ mod public;
 mod tests;
 use concurrency::ConcurrencyScopes;
 use output::LogDecoder;
+#[cfg(test)]
+pub(crate) use tests::seed_released_workspace_output;
 
 const RETAINED_SESSIONS: usize = 256;
 const MAX_ACTIVE_SESSIONS: usize = 32;

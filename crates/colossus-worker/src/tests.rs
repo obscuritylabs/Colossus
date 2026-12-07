@@ -759,7 +759,18 @@ fn worker_frames_round_trip_both_approval_review_notice_kinds() {
 fn authentication_detects_tampering_and_replay() {
     let key = [7_u8; 32];
     let mut request =
-        signed_request(&key, WorkerOperation::Ping, "connection-one").expect("request");
+        signed_request(&key, WorkerOperation::Ping, None, "connection-one").expect("request");
+    request.tool_interface = Some(colossus_contracts::ToolInterface::CodeOnly);
+    assert!(
+        validate_request(
+            &key,
+            &request,
+            &Mutex::new(ReplayGuard::default()),
+            "connection-one"
+        )
+        .is_err()
+    );
+    request.tool_interface = None;
     request.operation = WorkerOperation::Echo {
         message: "tampered".into(),
     };
@@ -769,7 +780,8 @@ fn authentication_detects_tampering_and_replay() {
         Err(WorkerError::Protocol(_))
     ));
 
-    let request = signed_request(&key, WorkerOperation::Ping, "connection-two").expect("request");
+    let request =
+        signed_request(&key, WorkerOperation::Ping, None, "connection-two").expect("request");
     validate_request(&key, &request, &replay, "connection-two").expect("first request");
     assert!(matches!(
         validate_request(&key, &request, &replay, "connection-two"),
@@ -1681,6 +1693,7 @@ async fn hosted_direct_plan_execute_polls_snapshot_scoped_agent_on_worker_stack(
 
 fn socket_test_event() -> RunEventEnvelope {
     RunEventEnvelope {
+        code_cell: None,
         schema_version: 1,
         run_id: "run".into(),
         session_id: "session".into(),

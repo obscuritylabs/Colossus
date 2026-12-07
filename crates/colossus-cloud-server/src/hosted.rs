@@ -1,5 +1,6 @@
 //! Tenant-bound Hosted runtime lifecycle, dispatch and managed artifacts.
 use crate::{
+    code_evaluator::{BoundEvaluator, EvaluatorClient},
     config::{ChatConfig, ChatProjectConfig},
     http::{Result, now},
     server::State,
@@ -22,6 +23,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 
 mod admission;
 pub(crate) mod catalog;
+mod code_mode;
 mod context;
 mod credentials;
 pub(crate) mod files;
@@ -55,6 +57,7 @@ pub(crate) fn router() -> Router<Arc<State>> {
 
 pub(crate) struct HostedExecution {
     pub(crate) deployment: ChatConfig,
+    pub(crate) evaluator: Option<Arc<EvaluatorClient>>,
     pub(crate) root: ConfinedRoot,
     pub(crate) repo: colossus_cloud::CloudRepository,
     pub(crate) projects: RwLock<BTreeMap<String, ChatProjectConfig>>,
@@ -73,6 +76,8 @@ pub(crate) struct LiveRuntime {
     pub(crate) project_id: String,
     pub(crate) user_id: String,
     pub(crate) runtime: Arc<ChatRuntime>,
+    evaluator: Option<Arc<BoundEvaluator>>,
+    execution_fence: Option<Arc<dyn colossus_ports::RuntimeExecutionFence>>,
     pub(crate) node_id: String,
     shutdown: watch::Sender<bool>,
     worker: Mutex<Option<tokio::task::JoinHandle<std::result::Result<(), &'static str>>>>,

@@ -1,14 +1,18 @@
 use super::*;
 use colossus_contracts::{ModelLimits, ResearchLaneStatus, ResearchStatus};
+mod code_mode;
 use colossus_testkit::InMemoryEventJournal;
 use sha2::{Digest as _, Sha256};
 use std::sync::Mutex;
 
+#[derive(Debug)]
 struct Tools {
     advertised: Vec<McpToolSummary>,
     calls: Mutex<Vec<Value>>,
+    lineage: Mutex<Vec<Option<CodeCellLineage>>>,
     discoveries: Mutex<usize>,
     change_schema: bool,
+    allow_code_release: bool,
     delay_ms: u64,
     timeout_ms: u64,
 }
@@ -46,6 +50,10 @@ impl EffectExecutor for Tools {
         } else {
             assert_eq!(request.action, "mcp.call");
             self.calls.lock().expect("calls").push(operation.clone());
+            self.lineage
+                .lock()
+                .expect("lineage")
+                .push(request.context.code_cell.clone());
             json!({"server": operation["server"], "tool": operation["tool"],
                 "result": {"content": [{"type": "text", "text": "Released MCP research evidence"}]}})
         };
@@ -135,8 +143,10 @@ fn tools() -> Arc<Tools> {
     Arc::new(Tools {
         advertised: vec![tool("search_events"), tool("blocked")],
         calls: Mutex::new(Vec::new()),
+        lineage: Mutex::new(Vec::new()),
         discoveries: Mutex::new(0),
         change_schema: false,
+        allow_code_release: true,
         delay_ms: 0,
         timeout_ms: 30_000,
     })
@@ -182,7 +192,7 @@ fn server(allowed: &[&str], projections: Vec<McpResearchToolConfig>) -> McpServe
     }
 }
 
-fn gateway(allow_call: bool, timeout_ms: u64) -> EffectGateway {
+fn gateway(allow_call: bool, allow_code_release: bool, timeout_ms: u64) -> EffectGateway {
     let decision = if allow_call {
         DecisionOutcome::Allow
     } else {
@@ -191,6 +201,14 @@ fn gateway(allow_call: bool, timeout_ms: u64) -> EffectGateway {
     let policy = BuiltInPolicy::offline_default()
         .with_action("mcp.tools", DecisionOutcome::Allow)
         .with_action("mcp.call", decision)
+        .with_action(
+            "code.output.release",
+            if allow_code_release {
+                DecisionOutcome::Allow
+            } else {
+                DecisionOutcome::Deny
+            },
+        )
         .with_action_timeout("mcp.tools", timeout_ms)
         .with_action_timeout("mcp.call", timeout_ms)
         .with_post_effect(false)
@@ -211,7 +229,7 @@ fn gateway(allow_call: bool, timeout_ms: u64) -> EffectGateway {
         Arc::new(InMemoryEventJournal::default()),
         Arc::new(policy),
         Arc::new(DenyApproval),
-        SafetyKernel::new(["mcp.invoke".into()]),
+        SafetyKernel::new(["mcp.invoke".into(), "code.output.release".into()]),
         [5_u8; 32],
     )
 }
@@ -243,6 +261,35 @@ async fn collect(
     allow_call: bool,
     limit: usize,
 ) -> ResearchCollection {
+    collect_using_profile(
+        servers,
+        tools,
+        model,
+        allow_call,
+        limit,
+        Profile {
+            interface: ToolInterface::Direct,
+            evaluator: None,
+            scratch: &AsyncMutex::default(),
+        },
+    )
+    .await
+}
+
+struct Profile<'a> {
+    interface: ToolInterface,
+    evaluator: Option<&'a dyn CodeModeEvaluator>,
+    scratch: &'a AsyncMutex<CodeCellState>,
+}
+
+async fn collect_using_profile(
+    servers: BTreeMap<String, McpServerConfig>,
+    tools: Arc<Tools>,
+    model: Arc<Model>,
+    allow_call: bool,
+    limit: usize,
+    profile: Profile<'_>,
+) -> ResearchCollection {
     let workspace = tempfile::tempdir().expect("workspace");
     let executor = McpExecutor::new(
         &McpConfig {
@@ -254,13 +301,16 @@ async fn collect(
         Arc::clone(&tools) as Arc<dyn EffectExecutor>,
     )
     .expect("executor");
-    let gateway = gateway(allow_call, tools.timeout_ms);
+    let gateway = gateway(allow_call, tools.allow_code_release, tools.timeout_ms);
     let model = GatewayResearchModel { provider: model };
     McpResearchCollector {
         gateway: &gateway,
         executor: &executor,
         effect: tools.as_ref(),
         model: &model,
+        tool_interface: profile.interface,
+        code_mode_evaluator: profile.evaluator,
+        code_scratch: profile.scratch,
     }
     .collect(&run(), "event evidence", limit)
     .await

@@ -43,7 +43,8 @@ pub use windows::AppContainerPrincipal;
 #[cfg(windows)]
 pub use windows::{
     ExclusiveAppContainerProfile, OwnedAppContainerWindowStation, PrivateDirectoryCreation,
-    current_user_profile_directory, system_windows_directory,
+    current_user_local_app_data_directory, current_user_profile_directory,
+    system_windows_directory,
 };
 
 #[cfg(windows)]

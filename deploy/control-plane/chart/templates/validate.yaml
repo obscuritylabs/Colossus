@@ -4,6 +4,9 @@
 {{- if and .Values.chat.enabled (not .Values.chat.existingSecret) -}}
   {{- fail "hosted chat requires chat.existingSecret with independent externally managed keys" -}}
 {{- end -}}
+{{- if and .Values.chat.codeEvaluator.enabled (not .Values.chat.enabled) -}}
+  {{- fail "chat.codeEvaluator.enabled requires Hosted chat" -}}
+{{- end -}}
 {{- if and .Values.chat.enabled .Values.postgres.enabled -}}
   {{- fail "hosted runtime journals require external verified-TLS PostgreSQL; set postgres.enabled=false" -}}
 {{- end -}}

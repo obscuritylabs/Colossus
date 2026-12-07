@@ -84,6 +84,8 @@ fn native_wait_requires_frame_release_and_the_exact_same_document_at_completion(
 fn terminal_tool_activity_cannot_be_mistaken_for_an_in_progress_wait() {
     let activity = colossus_sdk::ToolActivity {
         call_id: CALL.into(),
+        parent_call_id: None,
+        child_ordinal: None,
         tool_name: "browser.wait".into(),
         state: ToolActivityState::Started,
         summary: String::new(),

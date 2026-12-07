@@ -204,3 +204,20 @@ pub(super) fn operation_name(operation: &WorkerOperation) -> &'static str {
         WorkerOperation::Shutdown => "shutdown",
     }
 }
+
+pub(super) fn operation_accepts_tool_interface(operation: &WorkerOperation) -> bool {
+    match operation {
+        WorkerOperation::RunInteractive { request, .. } => matches!(
+            request,
+            InteractiveWorkerRequest::Run { .. }
+                | InteractiveWorkerRequest::PlanExecute { .. }
+                | InteractiveWorkerRequest::GoalResume { .. }
+        ),
+        WorkerOperation::RunModel { .. }
+        | WorkerOperation::RunPlan { .. }
+        | WorkerOperation::PlanRun { .. }
+        | WorkerOperation::GoalRun { .. }
+        | WorkerOperation::ResearchRun { .. } => true,
+        _ => false,
+    }
+}

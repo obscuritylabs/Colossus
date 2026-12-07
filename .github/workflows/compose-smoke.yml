@@ -5,6 +5,12 @@ on:
     paths:
       - deploy/compose/**
       - deploy/control-plane/controlled-project.ps1
+      - deploy/control-plane/Dockerfile
+      - crates/colossus-code-mode/**
+      - crates/colossus-cloud-server/src/bin/colossus-code-evaluator.rs
+      - crates/colossus-cloud-server/src/code_evaluator*
+      - crates/colossus-cloud-server/src/code_evaluator/**
+      - crates/colossus-cloud-server/src/hosted/code_mode.rs
       - .github/workflows/compose-smoke.yml
   workflow_dispatch:
 
@@ -17,9 +23,15 @@ concurrency:
 
 jobs:
   smoke:
-    name: Compose Chat smoke test
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Compose Chat smoke test, mode: released, timeout: 15}
+          - {name: Compose Code Mode smoke test, mode: source, timeout: 60}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,14 +41,18 @@ jobs:
           node-version: 22.18.0
       - name: Check initialization does not replace credentials
         shell: pwsh
-        run: ./deploy/compose/test-init.ps1 -ScratchDirectory $env:RUNNER_TEMP
+        run: ./deploy/compose/test-init.ps1 -ScratchDirectory $env:RUNNER_TEMP -EnableCodeMode:('${{ matrix.mode }}' -eq 'source')
+      - name: Build the source Control Plane and evaluator
+        if: matrix.mode == 'source'
+        run: docker build --file deploy/control-plane/Dockerfile --build-arg PROFILE=dev --tag colossus-control-plane:compose-smoke-source .
       - name: Start, chat and restart on the temporary CI runner
         working-directory: deploy/compose
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # Test the adapter against a published release; this is not deployment.
-          ./init.ps1 -ReleaseTag v0.11.11-preview.5 -Name compose-smoke
+          $enableCodeMode = '${{ matrix.mode }}' -eq 'source'
+          if ($enableCodeMode) { $env:COLOSSUS_SERVER_IMAGE = 'colossus-control-plane:compose-smoke-source' }
+          ./init.ps1 -ReleaseTag v0.11.11-preview.5 -Name compose-smoke -EnableCodeMode:$enableCodeMode
           try {
             docker compose up -d --wait --wait-timeout 240
             if ($LASTEXITCODE -ne 0) { throw 'Compose startup failed' }

@@ -5,6 +5,7 @@ import {
   MessageCopyButton,
   sumConversationUsage,
 } from "@colossus/ui/conversation";
+import { toolInterfaceLabel } from "@colossus/ui/lib/tool-interface";
 import {
   IconAlertTriangle,
   IconArrowRight,
@@ -67,6 +68,7 @@ interface RunTimelineProps {
   onLoadViewedImage?: ImagePreviewLoader | undefined;
   onInspectSchedule?: InspectSchedule | undefined;
   view: RunView;
+  showToolInterface?: boolean;
   activityComparison?: boolean;
   planContinuationAvailable?: boolean;
   planWorkflowAvailable?: boolean;
@@ -100,6 +102,9 @@ type ToolActivityUpdate = RunUpdate & {
 interface ToolActivityGroup {
   key: string;
   updates: ToolActivityUpdate[];
+  parentCallId?: string;
+  childOrdinal?: number;
+  children: ToolActivityGroup[];
 }
 
 type TimelineItem =
@@ -290,19 +295,46 @@ function isLifecycleNotice(item: RunUpdate): boolean {
   );
 }
 
+function toolActivityKey(activity: ToolActivity, sequence: number): string {
+  return activity.callId.trim() === ""
+    ? "sequence-" + sequence
+    : activity.callId;
+}
+
 function compactTimelineItems(updates: readonly RunUpdate[]): TimelineItem[] {
   const toolGroups = new Map<string, ToolActivityGroup>();
   for (const item of updates) {
     if (item.update.type !== "tool_activity") {
       continue;
     }
-    const key =
-      item.update.activity.callId.trim() === ""
-        ? `sequence-${item.sequence}`
-        : item.update.activity.callId;
-    const group = toolGroups.get(key) ?? { key, updates: [] };
+    const activity = item.update.activity;
+    const key = toolActivityKey(activity, item.sequence);
+    const group: ToolActivityGroup = toolGroups.get(key) ?? {
+      key,
+      updates: [],
+      children: [],
+    };
+    if (activity.parentCallId) group.parentCallId ??= activity.parentCallId;
+    if (activity.childOrdinal !== undefined)
+      group.childOrdinal ??= activity.childOrdinal;
     group.updates.push(item as ToolActivityUpdate);
     toolGroups.set(key, group);
+  }
+
+  const groupedChildren = new Set<string>();
+  for (const group of toolGroups.values()) {
+    const parent = group.parentCallId && toolGroups.get(group.parentCallId);
+    // A partial history can contain a child without its evaluator.
+    if (!parent || parent === group || parent.parentCallId) continue;
+    parent.children.push(group);
+    groupedChildren.add(group.key);
+  }
+  for (const group of toolGroups.values()) {
+    group.children.sort(
+      (left, right) =>
+        (left.childOrdinal ?? Number.MAX_SAFE_INTEGER) -
+        (right.childOrdinal ?? Number.MAX_SAFE_INTEGER),
+    );
   }
 
   const emittedTools = new Set<string>();
@@ -325,11 +357,8 @@ function compactTimelineItems(updates: readonly RunUpdate[]): TimelineItem[] {
       items.push({ type: "update", update: item });
       continue;
     }
-    const key =
-      item.update.activity.callId.trim() === ""
-        ? `sequence-${item.sequence}`
-        : item.update.activity.callId;
-    if (emittedTools.has(key)) {
+    const key = toolActivityKey(item.update.activity, item.sequence);
+    if (emittedTools.has(key) || groupedChildren.has(key)) {
       continue;
     }
     emittedTools.add(key);
@@ -618,11 +647,29 @@ function ActivityItem({
 }) {
   if (item.type === "tool_activity") {
     return (
-      <ToolActivityItem
-        group={item.group}
-        onInspectSchedule={onInspectSchedule}
-        onLoadViewedImage={onLoadViewedImage}
-      />
+      <>
+        <ToolActivityItem
+          group={item.group}
+          onInspectSchedule={onInspectSchedule}
+          onLoadViewedImage={onLoadViewedImage}
+        />
+        {item.group.children.length > 0 ? (
+          <ol
+            className="tool-activity-children"
+            aria-label="Child tool actions"
+          >
+            {item.group.children.map((child) => (
+              <li key={child.key}>
+                <ToolActivityItem
+                  group={child}
+                  onInspectSchedule={onInspectSchedule}
+                  onLoadViewedImage={onLoadViewedImage}
+                />
+              </li>
+            ))}
+          </ol>
+        ) : null}
+      </>
     );
   }
   if (item.update.update.type === "reasoning_summary") {
@@ -644,26 +691,24 @@ function RunActivity({
   onInspectSchedule?: InspectSchedule | undefined;
   onLoadViewedImage?: ImagePreviewLoader | undefined;
 }) {
-  const toolActionCount = items.filter(
-    (item) => item.type === "tool_activity",
-  ).length;
+  const toolActions = items.flatMap((item) =>
+    item.type === "tool_activity" ? [item.group, ...item.group.children] : [],
+  );
   const researchStepCount = items.filter(
     (item) =>
       item.type === "update" &&
       item.update.update.type === "notice" &&
       item.update.update.reason.startsWith("research."),
   ).length;
-  const actionCount = toolActionCount + researchStepCount;
+  const actionCount = toolActions.length + researchStepCount;
   const noteCount = items.filter(
     (item) =>
       item.type === "update" && item.update.update.type === "reasoning_summary",
   ).length;
-  const failedActionCount = items.filter(
-    (item) =>
-      item.type === "tool_activity" &&
-      ["failed", "outcome_unknown"].includes(
-        item.group.updates.at(-1)?.update.activity.state ?? "",
-      ),
+  const failedActionCount = toolActions.filter((group) =>
+    ["failed", "outcome_unknown"].includes(
+      group.updates.at(-1)?.update.activity.state ?? "",
+    ),
   ).length;
   const duration = activityDuration(view);
   const status = activityStatus(view);
@@ -1120,6 +1165,7 @@ function PlanResultCard({
 
 export function RunTimeline({
   view,
+  showToolInterface = false,
   onInspectSchedule,
   onLoadViewedImage,
   activityComparison = false,
@@ -1185,6 +1231,12 @@ export function RunTimeline({
           <FeedItem item={item.update} key={item.update.sequence} />
         ) : null,
       )}
+      {showToolInterface && view.run.toolInterface !== undefined ? (
+        <p className="run-tool-interface">
+          Tool interface{" "}
+          <strong>{toolInterfaceLabel(view.run.toolInterface)}</strong>
+        </p>
+      ) : null}
       {activityItems.length > 0 ? (
         <RunActivity
           view={view}

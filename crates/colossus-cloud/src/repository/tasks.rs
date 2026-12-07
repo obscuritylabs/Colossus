@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use crate::storage::Admission;
 
 mod plans;
+mod tool_interface;
 
 pub(super) fn stream(project: &str, task: &str) -> String {
     format!("cloud.task:{project}:{task}")
@@ -242,7 +243,18 @@ impl CloudRepository {
                     &thread,
                 )?);
             }
-            match self.commit(events).await {
+            // Existing idempotent results above remain readable across a peer outage.
+            // Fence all new Fleet writes to the connection that released the profile.
+            let placement = self
+                .fleet_tool_placement(caller, &node, &task.request)
+                .await?;
+            let admission_owner = placement.map(|lease| self.with_lease(lease));
+            match admission_owner
+                .as_ref()
+                .unwrap_or(self)
+                .commit(events)
+                .await
+            {
                 Ok(_) => return Ok(task),
                 Err(colossus_ports::StoreError::Conflict { .. }) => {
                     continue;

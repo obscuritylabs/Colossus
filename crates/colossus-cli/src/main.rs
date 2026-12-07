@@ -157,6 +157,13 @@ fn sandbox_protection_probe_requested(
 
 #[cfg(not(windows))]
 fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(code) = colossus_code_mode::worker_entry() {
+        return if code == std::process::ExitCode::SUCCESS {
+            Ok(())
+        } else {
+            Err("restricted code worker failed".into())
+        };
+    }
     #[cfg(target_os = "linux")]
     if browser_bundle::packaging_command()? {
         return Ok(());
@@ -178,6 +185,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
+    if let Some(code) = colossus_code_mode::worker_entry() {
+        return code;
+    }
     if let Some(code) = colossus_native_computer::run_if_requested() {
         return code;
     }

@@ -1,5 +1,99 @@
 use super::*;
 
+/// Available operations requested by an untrusted code cell. Identity and lineage
+/// are attached by the trusted run, never supplied by the evaluator.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CodeModeOperation {
+    /// Search the current run's eligible tool catalog.
+    Search {
+        /// Bounded catalog search text.
+        query: String,
+    },
+    /// Inspect the current canonical tool schema.
+    Describe {
+        /// Exact canonical tool name.
+        name: String,
+    },
+    /// Invoke one ordinary tool under the caller's live authority.
+    Call {
+        /// Exact canonical tool name.
+        name: String,
+        /// Object matching the registered input schema.
+        arguments: Value,
+    },
+    /// Read a small run-local scratch value.
+    Load {
+        /// Run-local scratch key.
+        key: String,
+    },
+    /// Stage a scratch value for a successfully completed cell.
+    Store {
+        /// Run-local scratch key.
+        key: String,
+        /// Bounded, owned JSON data.
+        value: Value,
+    },
+}
+
+/// Host boundary for a single cell. The owner serializes child calls.
+#[async_trait]
+pub trait CodeModeBroker: Send {
+    /// Resolve or execute one bounded guest operation.
+    async fn request(&mut self, operation: CodeModeOperation) -> Result<Value, ToolError>;
+}
+
+/// Trusted identities used to bind a worker channel to one execution.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CodeModeExecution {
+    /// Owning canonical run.
+    pub run_id: String,
+    /// Host-assigned cell identity within the owning run.
+    pub cell_id: String,
+}
+
+/// Host attribution for a cell result delivered by an immediate call or a later wait.
+#[derive(Clone, Copy, Debug)]
+pub struct CodeModeReleaseIdentity<'a> {
+    /// Host-assigned cell identifier.
+    pub cell_id: &'a str,
+    /// Provider call that created the cell.
+    pub outer_call_id: &'a str,
+    /// Provider call receiving the result.
+    pub delivery_call_id: &'a str,
+}
+
+/// Trusted disclosure decision for the complete, unmodified output of a cell.
+#[async_trait]
+pub trait CodeModeOutputRelease: Send + Sync {
+    /// Authorize release before the caller publishes output or promotes scratch.
+    async fn release(
+        &self,
+        output: &str,
+        context: &ExecutionContext,
+        identity: CodeModeReleaseIdentity<'_>,
+    ) -> Result<(), ToolError>;
+}
+
+/// Trusted placement-supplied isolated evaluator. No ambient effects are granted.
+#[async_trait]
+pub trait CodeModeEvaluator: std::fmt::Debug + Send + Sync {
+    /// Recheck the owner's current placement at the point of dispatch or release.
+    /// A local evaluator has no distributed lease to validate.
+    async fn verify_placement(&self) -> Result<(), ToolError> {
+        Ok(())
+    }
+
+    /// Execute one fresh bounded JavaScript cell and return its explicit output.
+    async fn evaluate(
+        &self,
+        execution: &CodeModeExecution,
+        source: &str,
+        broker: &mut dyn CodeModeBroker,
+        control: &RunControl,
+    ) -> Result<String, ToolError>;
+}
+
 /// Active model-visible tool catalog with strict schema validation.
 pub trait ToolRegistry: Send + Sync {
     /// Stable sorted active specifications.

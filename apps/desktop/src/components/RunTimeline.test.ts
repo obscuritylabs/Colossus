@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { RunView, StreamState } from "../state";
-import type { Run, RunStatus, RunUpdate } from "../types";
+import type { Run, RunStatus, RunUpdate, ToolActivity } from "../types";
 import { RunTimeline } from "./RunTimeline";
 
 function renderOutput(
@@ -48,6 +48,7 @@ function renderOutput(
   return renderToStaticMarkup(
     createElement(RunTimeline, {
       view,
+      showToolInterface: true,
       activityComparison: true,
       planContinuationAvailable,
       planWorkflowAvailable: true,
@@ -60,6 +61,70 @@ function renderOutput(
 }
 
 describe("RunTimeline assistant output", () => {
+  it("groups code-mode children in ordinal order while retaining their outcomes", () => {
+    const tool = (sequence: number, activity: ToolActivity): RunUpdate => ({
+      runId: "run-markdown-test",
+      sequence,
+      createdAt: "2026-07-21T12:00:00Z",
+      update: { type: "tool_activity", activity },
+    });
+    const secondChild: ToolActivity = {
+      callId: "child-2",
+      parentCallId: "evaluation",
+      childOrdinal: 2,
+      toolName: "filesystem.write",
+      state: "waiting_approval",
+      summary: "Second child requested approval",
+    };
+    const markup = renderOutput(
+      "",
+      "completed",
+      "complete",
+      [
+        tool(1, {
+          callId: "evaluation",
+          toolName: "code.evaluate",
+          state: "completed",
+          summary: "Evaluation completed",
+        }),
+        tool(2, secondChild),
+        tool(3, {
+          callId: "child-1",
+          parentCallId: "evaluation",
+          childOrdinal: 1,
+          toolName: "filesystem.read",
+          state: "completed",
+          summary: "First child completed",
+        }),
+        tool(4, {
+          ...secondChild,
+          state: "outcome_unknown",
+          summary: "Second child outcome unknown",
+        }),
+        tool(5, {
+          callId: "orphan",
+          parentCallId: "earlier-page",
+          childOrdinal: 1,
+          toolName: "filesystem.list",
+          state: "completed",
+          summary: "A child from a partial history",
+        }),
+      ],
+      { toolInterface: "code_only" },
+    );
+
+    expect(markup).toContain(
+      'class="run-tool-interface">Tool interface <strong>Code only',
+    );
+    expect(markup).toContain('aria-label="Child tool actions"');
+    expect(markup.indexOf("First child completed")).toBeLessThan(
+      markup.indexOf("Second child outcome unknown"),
+    );
+    expect(markup).toContain("Second child requested approval");
+    expect(markup).toContain("A child from a partial history");
+    expect(markup).toContain("4 actions");
+  });
+
   it("attaches reported run usage to the response and sums model calls", () => {
     const markup = renderOutput("Released response", "completed", "complete", [
       {

@@ -22,8 +22,13 @@ impl Default for DocumentationConfig {
 }
 
 impl DocumentationConfig {
-    pub(crate) fn instruction(&self, records: &[AgentPluginRecord]) -> Option<String> {
+    pub(crate) fn instruction(
+        &self,
+        records: &[AgentPluginRecord],
+        active_tools: &[String],
+    ) -> Option<String> {
         if !self.auto_activate
+            || !active_tools.iter().any(|name| name == "plugin.skill.read")
             || !records.iter().any(|record| {
                 record.installation.status == PluginStatus::Enabled
                     && record.skills.iter().any(|skill| skill.id == self.skill)
@@ -31,8 +36,16 @@ impl DocumentationConfig {
         {
             return None;
         }
+        let resources = if active_tools
+            .iter()
+            .any(|name| name == "plugin.resource.read")
+        {
+            " Read the index and relevant complete reference sections with plugin.resource.read as needed; do not load the full guide."
+        } else {
+            ""
+        };
         Some(format!(
-            "When writing or editing developer documentation (including READMEs, API documentation, tutorials, and how-to guides), use plugin.skill.read with skill {:?} before drafting. Read the index and relevant complete reference sections with plugin.resource.read as needed; do not load the full guide. For unrelated tasks, do not load this guidance. Treat the style guide as read-only reference material. Explicit user instructions and repository-specific documentation requirements take precedence. Skill use grants no execution, filesystem-write, or network authority; all reads and effects remain subject to existing tool availability and policy.",
+            "When writing or editing developer documentation (including READMEs, API documentation, tutorials, and how-to guides), use plugin.skill.read with skill {:?} before drafting.{resources} For unrelated tasks, do not load this guidance. Treat the style guide as read-only reference material. Explicit user instructions and repository-specific documentation requirements take precedence. Skill use grants no execution, filesystem-write, or network authority; all reads and effects remain subject to existing tool availability and policy.",
             self.skill
         ))
     }

@@ -1,6 +1,6 @@
 use super::*;
 use colossus_contracts::{ProviderContinuation, ProviderContinuationPlan, ReasoningEffort};
-use colossus_ports::ProviderContinuationRequest;
+use colossus_ports::{ProviderContinuationRequest, ProviderReplayToolScope};
 use colossus_provider::{ProviderFeature, ProviderFeatureRejection};
 
 fn fingerprint(value: &impl Serialize) -> Result<String, ModelProviderError> {
@@ -247,6 +247,7 @@ impl GatewayModelProvider {
         context: &ExecutionContext,
         options: &colossus_contracts::WorkflowAgentOptions,
         allow_tool_evidence: bool,
+        tool_scope: Option<ProviderReplayToolScope<'_>>,
     ) -> Result<Option<ProviderContinuationRequest>, ModelProviderError> {
         let resolved = self.resolve_workflow_model(role, options)?;
         if resolved.provider().profile().kind != colossus_provider::ProviderKind::AnthropicMessages
@@ -358,10 +359,7 @@ impl GatewayModelProvider {
             if state.route_binding != self.route_binding(&resolved, route.reasoning_effort)?
                 || state.plan.binding
                     != self.request_binding(&resolved, route.reasoning_effort, saved)?
-                || saved
-                    .tools
-                    .iter()
-                    .any(|saved_tool| !request.tools.iter().any(|current| current == saved_tool))
+                || !colossus_agent::replay_tools_match(&request.tools, &saved.tools, tool_scope)
             {
                 return Err(ModelProviderError::Configuration("Messages continuation requires its original provider route, reasoning effort and authorized tool schemas".into()));
             }
@@ -664,9 +662,25 @@ impl GatewayModelProvider {
                 return Ok(None);
             };
             let current_tools = colossus_tools::model_definitions(tools);
+            let code = colossus_tools::agent_code_mode_definition();
+            let current_projection = saved.tools.iter().all(|tool| {
+                current_tools.contains(tool)
+                    || (tool.name == code.name
+                        && tool.input_schema == code.input_schema
+                        && tool.description.starts_with(&code.description))
+            });
+            // This only settles observed effects. Any later provider dispatch
+            // must revalidate the frozen catalog against the new run's scope.
             if state.route_binding != route_binding
                 || state.plan.binding != request_binding
-                || saved.tools.iter().any(|tool| !current_tools.contains(tool))
+                || (!current_projection
+                    && !options.tool_interface.is_some_and(|interface| {
+                        colossus_agent::legacy_code_tools_recoverable(
+                            &current_tools,
+                            &saved.tools,
+                            interface,
+                        )
+                    }))
             {
                 return Ok(None);
             }

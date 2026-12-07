@@ -1,4 +1,8 @@
 use super::*;
+use colossus_contracts::ToolInterface;
+
+#[cfg(test)]
+mod tests;
 
 /// Caller authority and conversation ownership captured for one Research execution.
 #[derive(Clone, Debug)]
@@ -9,6 +13,8 @@ pub struct ResearchRunContext {
     pub allowed_tools: Vec<String>,
     /// Optional public run that owns the synthesized assistant message.
     pub message_run_id: Option<String>,
+    /// Effective model-facing tool interface admitted for the owning run, if supplied.
+    pub tool_interface: Option<ToolInterface>,
 }
 
 fn research_source_tool(kind: ResearchSourceKind) -> &'static str {
@@ -127,6 +133,7 @@ impl Runtime {
             depth,
             source_kinds,
             ResearchRunContext {
+                tool_interface: colossus_agent::current_tool_interface(),
                 actor: terminal_actor(),
                 allowed_tools,
                 message_run_id: None,
@@ -144,6 +151,25 @@ impl Runtime {
         source_kinds: Vec<ResearchSourceKind>,
         context: ResearchRunContext,
     ) -> Result<ResearchRun, RuntimeError> {
+        let interface = self.resolve_tool_interface("research_worker", context.tool_interface);
+        if !self.allowed_tool_interfaces().contains(&interface) {
+            return Err(RuntimeError::Config(
+                "the operator has disabled the requested research tool interface".into(),
+            ));
+        }
+        if interface != ToolInterface::Direct {
+            if !self.code_mode_available() {
+                return Err(RuntimeError::Config(
+                    "code mode is unavailable on this research runtime".into(),
+                ));
+            }
+            let route = self.model_route_with_options("research_worker", &Default::default())?;
+            if !route.capabilities.tool_calls {
+                return Err(RuntimeError::Config(
+                    "the selected research worker model cannot call the code tool".into(),
+                ));
+            }
+        }
         self.native_session_lifecycle
             .during(
                 session_id,
@@ -167,12 +193,19 @@ impl Runtime {
                     request.context.run_id = context.message_run_id;
                     request.context.offered_tools = context.allowed_tools;
                     let catalog = self.plugin_catalog.capture()?;
-                    let result = scope_plugin_catalog(
-                        catalog,
-                        self.gateway
-                            .execute(request, self.research_executor.as_ref()),
-                    )
-                    .await?;
+                    let result = crate::research_gateway::RESEARCH_TOOLS
+                        .scope(
+                            crate::research_gateway::ResearchToolScope {
+                                interface,
+                                ..Default::default()
+                            },
+                            scope_plugin_catalog(
+                                catalog,
+                                self.gateway
+                                    .execute(request, self.research_executor.as_ref()),
+                            ),
+                        )
+                        .await?;
                     serde_json::from_slice(&result.bytes)
                         .map_err(|error| RuntimeError::Config(error.to_string()))
                 }),

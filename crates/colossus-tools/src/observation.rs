@@ -172,13 +172,16 @@ fn released_tool_image_message(result: &ToolResult) -> Option<ModelMessage> {
     let (source, content, max_bytes) = match result.name.as_str() {
         "browser.screenshot" | "browser.screenshot.annotated" => ("browser", "Page", 4 * 1_048_576),
         "computer.screenshot" => ("computer", "Window", 16 * 1_048_576),
+        crate::CODE_EXEC => ("code cell", "Image", 32 * 1_048_576),
         _ => return None,
     };
     if result.exit_code != 0 || result.images.len() != 1 {
         return None;
     }
     let image = result.images.first()?;
-    if image.media_type != "image/png" || image.size_bytes > max_bytes {
+    if (result.name != crate::CODE_EXEC && image.media_type != "image/png")
+        || image.size_bytes > max_bytes
+    {
         return None;
     }
     let message = ModelMessage {

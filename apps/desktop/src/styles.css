@@ -3822,6 +3822,25 @@ p {
   transform: rotate(180deg);
 }
 
+.tool-activity-children {
+  display: grid;
+  min-width: 0;
+  padding-inline-start: 20px;
+  margin: 0;
+  border-inline-start: 1px solid var(--border);
+  list-style: none;
+}
+
+.run-tool-interface {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+
+.run-tool-interface strong {
+  color: var(--text);
+}
+
 .tool-activity-history {
   display: grid;
   gap: 0;

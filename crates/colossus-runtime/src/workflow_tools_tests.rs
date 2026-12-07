@@ -1,29 +1,6 @@
 use super::*;
+use crate::test_support::gateway_tool_executor as executor;
 use colossus_ports::AgentRunLifecycle;
-
-fn executor(runtime: &Runtime, workspace: &std::path::Path) -> GatewayToolExecutor {
-    let binding = Arc::new(std::sync::OnceLock::new());
-    binding.set(Arc::downgrade(&runtime.workflows)).unwrap();
-    GatewayToolExecutor {
-        gateway: runtime.gateway.clone(),
-        filesystem: runtime.filesystem_executor.clone(),
-        process: None,
-        process_sessions: Some(runtime.process_sessions.clone()),
-        workflows: Some(binding),
-        http: runtime.http_executor.clone(),
-        work: Some(runtime.work_executor.clone()),
-        memory: None,
-        plugins: None,
-        integrations: None,
-        mcp: None,
-        bound_effects: None,
-        search: None,
-        workspace: workspace.into(),
-        repository_id: "workflow-test".into(),
-        executables: Vec::new(),
-        plugin_skill_roots: BTreeMap::new(),
-    }
-}
 
 #[tokio::test]
 async fn schedule_tools_require_live_trusted_ownership_and_exact_public_scopes() {

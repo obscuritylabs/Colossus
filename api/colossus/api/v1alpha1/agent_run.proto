@@ -29,6 +29,10 @@ service AgentRunService {
   // CreateRun durably allocates a run before execution begins.
   rpc CreateRun(CreateRunRequest) returns (CreateRunResponse);
 
+  // CreateRunWithToolInterface requires an explicit profile. Older services reject
+  // this method before creating a run, even after a transport reconnect.
+  rpc CreateRunWithToolInterface(CreateRunWithToolInterfaceRequest) returns (CreateRunWithToolInterfaceResponse);
+
   // GetRun reconstructs one run and its terminal outcome, when present.
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
 
@@ -335,6 +339,9 @@ message Run {
   // title_revision orders title changes within session_id independently of last_sequence.
   // Zero denotes the opening title or a legacy server without title revisions.
   uint64 title_revision = 20;
+
+  // Effective tool interface; omission on older workers means direct.
+  optional string tool_interface = 21;
 }
 
 // CreateRunRequest allocates and starts one durable agent run.
@@ -392,6 +399,9 @@ message CreateRunRequest {
   // reasoning_effort is none, minimal, low, medium, high, xhigh, max, or ultra.
   // Omission uses the configured model's default. Research uses its own model roles.
   optional string reasoning_effort = 16;
+
+  // Requested tool surface: direct, hybrid, or code_only.
+  optional string tool_interface = 17;
 }
 
 // RunBranch identifies a canonical prefix without accepting transcript text.
@@ -451,6 +461,18 @@ message ExecutePlanAction {
 
   // max_goal_iterations is required for Goal and ignored for direct execution.
   uint32 max_goal_iterations = 2;
+}
+
+// CreateRunWithToolInterfaceRequest carries the same idempotent create operation.
+message CreateRunWithToolInterfaceRequest {
+  // request must include an explicit tool_interface.
+  CreateRunRequest request = 1;
+}
+
+// CreateRunWithToolInterfaceResponse returns the canonical admitted run.
+message CreateRunWithToolInterfaceResponse {
+  // run includes the effective interface resolved at admission.
+  Run run = 1;
 }
 
 // CreateRunResponse returns the durably allocated run; execution is independent of response delivery.
@@ -966,6 +988,11 @@ message ToolActivity {
 
   // input is bounded validated tool input released once execution starts.
   optional string input = 6;
+
+  // Nested operation lineage assigned by the host.
+  optional string parent_call_id = 7;
+  // child_ordinal is the one-based operation number within the parent cell.
+  optional uint32 child_ordinal = 8;
 }
 
 // TokenUsage is normalized provider token accounting.

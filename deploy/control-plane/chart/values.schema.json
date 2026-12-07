@@ -653,6 +653,15 @@
         "enabled": {
           "type": "boolean"
         },
+        "codeEvaluator": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
         "existingSecret": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$|^$",

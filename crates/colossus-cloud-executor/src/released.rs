@@ -59,6 +59,7 @@ mod tests {
     fn oversized_terminal_output_keeps_identity_lifecycle_and_cursor() {
         let mut snapshot = GetRunResponse {
             run: Run {
+                tool_interface: Default::default(),
                 plugin_skill_ids: vec![],
                 run_id: "run-1".into(),
                 session_id: "session-1".into(),

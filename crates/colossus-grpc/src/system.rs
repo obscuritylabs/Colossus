@@ -94,6 +94,7 @@ pub struct SystemServiceAdapter {
     plugin_discovery: bool,
     workflows: bool,
     policy_posture: bool,
+    tool_interfaces: Option<Arc<dyn colossus_api::AgentRunApi>>,
     prompt_prediction: bool,
     session_transcript: bool,
     thread_summaries: bool,
@@ -112,6 +113,7 @@ impl SystemServiceAdapter {
             plugin_discovery: false,
             workflows: false,
             policy_posture: false,
+            tool_interfaces: None,
             prompt_prediction: false,
             session_transcript: false,
             thread_summaries: false,
@@ -151,6 +153,10 @@ impl SystemServiceAdapter {
         self.policy_posture = true;
         self
     }
+    pub(crate) fn with_tool_interfaces(mut self, runs: Arc<dyn colossus_api::AgentRunApi>) -> Self {
+        self.tool_interfaces = Some(runs);
+        self
+    }
     pub(crate) fn with_prompt_prediction(mut self) -> Self {
         self.prompt_prediction = true;
         self
@@ -182,6 +188,7 @@ impl SystemService for SystemServiceAdapter {
                 colossus_api::HUMAN_TERMINAL_SCOPE,
             ),
             ("agent_runs.create", scopes::RUNS_EXECUTE),
+            ("tools.code_mode.v1", scopes::RUNS_EXECUTE),
             ("agent_runs.model_selection", scopes::RUNS_EXECUTE),
             ("agent_runs.read", scopes::RUNS_READ),
             (colossus_api::THREAD_SUMMARIES_CAPABILITY, scopes::RUNS_READ),
@@ -212,6 +219,12 @@ impl SystemService for SystemServiceAdapter {
             name: name.into(),
             enabled: caller.principal().has_scope(scope)
                 && (name != colossus_api::HUMAN_TERMINAL_CAPABILITY || self.human_terminals)
+                && (name != "tools.code_mode.v1"
+                    || (self
+                        .tool_interfaces
+                        .as_ref()
+                        .is_some_and(|runs| runs.supports_code_mode())
+                        && caller.require_tool("code.exec").is_ok()))
                 && (name != "runtime.policy_posture.v1" || self.policy_posture)
                 && (name != colossus_api::SESSION_TRANSCRIPT_CAPABILITY || self.session_transcript)
                 && (name != colossus_api::THREAD_SUMMARIES_CAPABILITY || self.thread_summaries)
@@ -386,6 +399,23 @@ impl SystemService for SystemServiceAdapter {
             limits,
             deprecations: Vec::new(),
             server_time: Some(now_timestamp()?),
+            tool_interface_profiles: self.tool_interfaces.as_ref().map_or_else(Vec::new, |runs| {
+                runs.tool_interface_profiles(caller)
+                    .into_iter()
+                    .map(
+                        |profile| colossus_api_proto::v1alpha1::ToolInterfaceProfile {
+                            role: profile.role,
+                            default_interface: profile.default_interface.as_str().into(),
+                            allowed_interfaces: profile
+                                .allowed_interfaces
+                                .into_iter()
+                                .map(|value| value.as_str().into())
+                                .collect(),
+                            unavailable_reason: profile.unavailable_reason,
+                        },
+                    )
+                    .collect()
+            }),
             model_profiles: if caller.principal().has_scope(scopes::RUNS_EXECUTE) {
                 self.model_catalog
                     .as_ref()

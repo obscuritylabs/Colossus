@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn signed_request(
     key: &[u8; 32],
     operation: WorkerOperation,
+    tool_interface: Option<colossus_contracts::ToolInterface>,
     connection_nonce: &str,
 ) -> Result<WorkerRequest, WorkerError> {
     let request_id = Uuid::now_v7().to_string();
@@ -18,6 +19,7 @@ pub(super) fn signed_request(
             timestamp_ms,
             nonce: &nonce,
             connection_nonce,
+            tool_interface,
             operation: &operation,
         },
     )?;
@@ -27,6 +29,7 @@ pub(super) fn signed_request(
         timestamp_ms,
         nonce,
         connection_nonce: connection_nonce.into(),
+        tool_interface,
         operation,
         authentication_tag: tag,
     })
@@ -56,6 +59,7 @@ pub(super) fn validate_request(
             timestamp_ms: request.timestamp_ms,
             nonce: &request.nonce,
             connection_nonce: &request.connection_nonce,
+            tool_interface: request.tool_interface,
             operation: &request.operation,
         },
         &request.authentication_tag,

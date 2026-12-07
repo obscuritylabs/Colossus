@@ -32,9 +32,14 @@ use types::{INVALID_TOOL_ARGUMENTS_CODE, RunScope, TOOL_ARGUMENT_RECOVERY_LIMIT}
 mod events;
 use events::*;
 
+mod code_mode;
 mod engine;
+pub use code_mode::{
+    CodeCellState, describe_code_tool, legacy_code_tools_recoverable, project_tool_interface,
+    replay_tools_match, search_code_tools,
+};
 mod model_selection;
-pub use model_selection::scope_model_selection;
+pub use model_selection::{current_tool_interface, scope_model_selection};
 mod plan_recovery;
 
 mod service;

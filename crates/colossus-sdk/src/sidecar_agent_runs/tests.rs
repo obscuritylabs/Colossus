@@ -102,6 +102,7 @@ impl AgentRunClient for Client {
         *self.reads.lock().unwrap() += 1;
         Ok(GetRunResponse {
             run: Run {
+                tool_interface: Default::default(),
                 plugin_skill_ids: vec![],
                 run_id: request.run_id,
                 session_id: "session".into(),

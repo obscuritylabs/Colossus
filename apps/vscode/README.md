@@ -4,7 +4,7 @@ Colossus opens in the sidebar and manages a bundled local runtime by default.
 No separate Colossus installation, worker terminal, or application enrollment is needed.
 Choose **Start Colossus**, configure a provider and model once, and start a conversation.
 Configured workspaces start when the sidebar opens again. The extension uses the
-public TypeScript SDK for Plan/Execute/Research chat, streamed responses, tool activity,
+public TypeScript SDK for Plan, Execute, Goal and Research chat, streamed responses, tool activity,
 native approval and question dialogs, cancellation, recent conversations, and recovery
 after disconnect or an extension reload. Explicit selection/file context captures the
 current editor buffer, including unsaved text. **Review changes** opens VS Code's Source
@@ -16,9 +16,15 @@ it in chat; inspecting a run or plan opens saved state in an editor tab. Setting
 Desktop's Global/Workspace layout. Desktop and the webviews now consume the private `apps/ui` source package for design
 tokens, branding, the settings frame, accessible dropdowns, and composer controls.
 VS Code defaults to neutral Dark+ surfaces with Colossus accents. Light/dark theme
-selection follows VS Code, with a native high contrast bridge. The composer grows automatically, uses Desktop's segmented Plan/Execute/Research
-controls, and retains a draft while a run is active. Replies support bounded Markdown
+selection follows VS Code, with a native high contrast bridge. The composer grows automatically,
+provides controls for the run mode, and retains a draft while a run is active. Replies support bounded Markdown
 including scrollable tables; model HTML, links, and images remain inert. Drafts are sent only by the user.
+
+For workers with Code Mode enabled, **Tool interface** shows the current role
+default and permitted overrides. Choose **Code only** to give the model one
+evaluator tool, or **Direct tools and code** to offer both. Expand a cell in
+run activity to inspect its child operations. Approvals still identify the
+individual operation. In Goal mode, set the iteration limit before sending.
 
 The composer has a model picker for workers advertising
 `agent_runs.model_selection`. Open it to search configured models and providers,
@@ -234,7 +240,7 @@ also reveals it from the Command Palette, including when disconnected.
   **Refresh state** explicitly reads the worker again. The **Session activity** tab uses
   the authenticated `sessions.activity` capability and shows the latest 25 released
   activities plus projection freshness. Unsupported workers show availability clearly.
-- **Runtime** lists capabilities available to this enrollment. Full goals, memory,
+- **Runtime** lists capabilities available to this enrollment. Goal management beyond creation and cancellation, memory,
   workflows, process supervision, plugins, session topology, and plan continuation
   controls are not implemented in the extension yet. Some require additional public
   worker API coverage. Settings do not configure Desktop's private sidecar.

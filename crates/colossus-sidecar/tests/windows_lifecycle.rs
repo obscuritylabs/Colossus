@@ -95,30 +95,32 @@ fn workspace_identity(path: &Path) -> WorkspaceIdentity {
 }
 
 async fn wait_for_terminal_run(client: &Colossus, run_id: &str) -> RunStatus {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let run = client
-                .get_run(GetRunRequest {
-                    run_id: run_id.to_owned(),
-                })
-                .await
-                .expect("get run")
-                .run;
-            if matches!(
-                run.status,
-                RunStatus::Completed
-                    | RunStatus::Failed
-                    | RunStatus::Cancelled
-                    | RunStatus::Interrupted
-                    | RunStatus::OutcomeUnknown
-            ) {
-                return run.status;
+    // This checks public durable publication. Multiple clients may be committing on
+    // the same Windows volume, so subscribe to replay and live updates once.
+    let mut last_state = None;
+    let result = tokio::time::timeout(Duration::from_secs(60), async {
+        let mut updates = client
+            .watch_run(colossus_sdk::WatchRunRequest {
+                run_id: run_id.to_owned(),
+                after_sequence: 0,
+            })
+            .await
+            .expect("watch accepted run");
+        while let Some(update) = updates.next_update().await {
+            match update.expect("read public run update").update {
+                colossus_sdk::RunUpdateKind::State(status) => last_state = Some(status),
+                colossus_sdk::RunUpdateKind::Result(_) => return RunStatus::Completed,
+                colossus_sdk::RunUpdateKind::Failure { status, .. } => return status,
+                colossus_sdk::RunUpdateKind::Cancellation(_) => return RunStatus::Cancelled,
+                _ => {}
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        panic!("public stream for {run_id} ended before a result, last state {last_state:?}");
     })
-    .await
-    .expect("run terminal timeout")
+    .await;
+    result.unwrap_or_else(|_| {
+        panic!("public terminal deadline for {run_id}, last state {last_state:?}")
+    })
 }
 
 /// Live acceptance requires Windows Credential Manager and loopback sockets.
@@ -250,6 +252,7 @@ async fn verified_sidecar_bootstraps_pinned_grpc_runs_echo_and_closes() {
     );
     let created = client
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: Vec::new(),
@@ -286,6 +289,7 @@ async fn verified_sidecar_bootstraps_pinned_grpc_runs_echo_and_closes() {
     );
     let cloud_run = connector
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: vec![],

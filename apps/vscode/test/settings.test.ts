@@ -72,6 +72,7 @@ test("every editable preference is registered in the extension manifest with mat
   assert.deepEqual(properties["colossus.composer.defaultMode"].enum, [
     "plan",
     "execute",
+    "goal",
     "research",
   ]);
   assert.equal(

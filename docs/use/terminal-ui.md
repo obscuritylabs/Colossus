@@ -79,6 +79,7 @@ Enter a slash command in the composer. These are useful starting points:
 | `/session show` | The current session |
 | `/resume` | Searchable past sessions |
 | `/model` | Browse and select configured, saved, and discovered models |
+| `/tool-interface` | Show the effective profile and allowed choices for this conversation. Use `/tool-interface hybrid`, `/tool-interface code-only`, or `/tool-interface direct` to select one. Use `/tool-interface default` to restore the configured default. |
 | `/effort` | Choose the next turn's reasoning effort |
 | `/context status` | Current context budget and snapshot |
 | `/tools` | Tools available to the agent |

@@ -204,6 +204,7 @@ fn permitted_actions() -> BTreeSet<String> {
             "provider.models",
             "provider.call",
             "agent.run",
+            "code.output.release",
             "research.run",
             "plan.execute",
             "plan.discard",

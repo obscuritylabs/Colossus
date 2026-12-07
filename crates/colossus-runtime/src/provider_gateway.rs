@@ -1,5 +1,5 @@
 use super::*;
-use colossus_ports::ProviderContinuationRequest;
+use colossus_ports::{ProviderContinuationRequest, ProviderReplayToolScope};
 #[cfg(test)]
 #[path = "provider_gateway_tests.rs"]
 mod tests;
@@ -580,7 +580,25 @@ impl ModelProvider for GatewayModelProvider {
         options: &colossus_contracts::WorkflowAgentOptions,
         allow_tool_evidence: bool,
     ) -> Result<Option<ProviderContinuationRequest>, ModelProviderError> {
-        self.continuation_request(role, request, context, options, allow_tool_evidence)
+        self.continuation_request(role, request, context, options, allow_tool_evidence, None)
+    }
+    fn continuation_request_with_tool_scope(
+        &self,
+        role: &str,
+        request: &ModelRequest,
+        context: &ExecutionContext,
+        options: &colossus_contracts::WorkflowAgentOptions,
+        allow_tool_evidence: bool,
+        tool_scope: ProviderReplayToolScope<'_>,
+    ) -> Result<Option<ProviderContinuationRequest>, ModelProviderError> {
+        self.continuation_request(
+            role,
+            request,
+            context,
+            options,
+            allow_tool_evidence,
+            Some(tool_scope),
+        )
     }
     fn continuation_request_overhead(
         &self,

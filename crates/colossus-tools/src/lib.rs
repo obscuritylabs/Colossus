@@ -19,6 +19,8 @@ pub use process_limits::with_process_limits;
 
 mod registry;
 pub use registry::*;
+mod code_mode;
+pub use code_mode::*;
 
 mod observation;
 pub use observation::*;

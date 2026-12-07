@@ -217,6 +217,7 @@ async fn workspace_delta(
 ) -> Result<(), String> {
     events
         .send(HostEvent::Run(RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: format!("run-{session_id}"),
             session_id: session_id.into(),

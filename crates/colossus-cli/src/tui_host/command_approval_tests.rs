@@ -51,6 +51,12 @@ async fn both_hosts_preserve_full_command_and_explicit_decisions() {
                 "/bin/sh",
                 json!({"args": ["-c", "echo fixture"], "cwd": "/work/project"}),
             );
+            request.context.code_cell = Some(colossus_contracts::CodeCellLineage {
+                cell_id: "host-cell".into(),
+                ordinal: 2,
+                outer_call_id: "provider-call".into(),
+                child_tool: "shell.run".into(),
+            });
             request.risk.level = Some("high".into());
             request.risk.reason = Some("Command writes files".into());
             let decision = PolicyDecision {
@@ -70,6 +76,12 @@ async fn both_hosts_preserve_full_command_and_explicit_decisions() {
         let HostEvent::Prompt(prompt) = events.recv().await.unwrap() else {
             panic!("prompt")
         };
+        assert!(
+            prompt.title.contains("shell.run")
+                && prompt.title.contains("child 2")
+                && prompt.title.contains("host-cell")
+                && prompt.title.contains("provider-call")
+        );
         inspect(&prompt.document);
         assert!(!task.is_finished());
         prompt
@@ -83,20 +95,25 @@ async fn both_hosts_preserve_full_command_and_explicit_decisions() {
 
         let (sender, mut events) = mpsc::channel(1);
         let handler = worker::TuiWorkerPromptHandler { sender };
-        let task =
-            tokio::spawn(async move {
-                handler.prompt(WorkerPrompt {
+        let task = tokio::spawn(async move {
+            handler.prompt(WorkerPrompt {
                 prompt_id: "worker-command".into(), kind: WorkerPromptKind::Approval,
-                title: "Approval required".into(), question: "Explicit approval required".into(),
+                title: "Approve shell.run · child 2 of code cell host-cell (parent call provider-call)".into(), question: "Explicit approval required".into(),
                 choices: vec!["Allow once".into(), "Deny".into()], allow_free_form: false,
                 details: json!({"action": "shell.run", "reason": "Explicit approval required",
                     "risk": {"level": "high", "reason": "Command writes files"}}),
                 command_context: Some(context()),
             }).await
-            });
+        });
         let HostEvent::Prompt(prompt) = events.recv().await.unwrap() else {
             panic!("prompt")
         };
+        assert!(
+            prompt.title.contains("shell.run")
+                && prompt.title.contains("child 2")
+                && prompt.title.contains("host-cell")
+                && prompt.title.contains("provider-call")
+        );
         inspect(&prompt.document);
         assert!(!task.is_finished());
         prompt

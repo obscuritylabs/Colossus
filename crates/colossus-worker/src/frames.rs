@@ -2,6 +2,8 @@ use super::*;
 
 #[derive(Serialize)]
 pub(super) struct UnsignedRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) tool_interface: Option<colossus_contracts::ToolInterface>,
     pub(super) version: u16,
     pub(super) request_id: &'a str,
     pub(super) timestamp_ms: i128,
@@ -13,6 +15,8 @@ pub(super) struct UnsignedRequest<'a> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WorkerRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tool_interface: Option<colossus_contracts::ToolInterface>,
     pub(super) version: u16,
     pub(super) request_id: String,
     pub(super) timestamp_ms: i128,

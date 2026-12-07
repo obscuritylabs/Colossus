@@ -58,6 +58,9 @@ message RuntimeHello {
   string project_id = 5;
   // Strict RuntimeInventory JSON. Informational grouping never grants authority.
   bytes inventory_json = 6;
+  // Caller-bound tool interfaces from this exact connector's local SDK client.
+  // Absent on older connectors, which cannot receive explicit profile requests.
+  bytes tool_interface_profiles_json = 7;
 }
 // Cloud requests only caller-visible runs beneath the dedicated native grant.
 message DiscoverRuns {
@@ -114,6 +117,8 @@ message ControlFrame {
 message ConnectionWelcome {
   uint32 protocol_major = 1;
   string connection_id = 2;
+  // Older controllers cannot decode non-direct snapshots or nested tool activity.
+  bool tool_interface_readback = 3;
 }
 message CloudCommand {
   string command_id = 1;

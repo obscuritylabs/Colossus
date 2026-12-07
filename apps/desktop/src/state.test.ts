@@ -411,6 +411,30 @@ describe("chatReducer", () => {
     expect(view?.run.pendingInteractionCount).toBe(0);
   });
 
+  it("retains a fetched tool interface when a newer thread summary omits it", () => {
+    const summary: Run = {
+      ...baseRun,
+      lastSequence: 1,
+      updatedAt: "2026-07-20T12:00:01Z",
+    };
+    const loaded = chatReducer(initialChatState, {
+      type: "upsert_run",
+      run: { ...baseRun, toolInterface: "code_only" },
+    });
+    const refreshed = chatReducer(loaded, { type: "upsert_run", run: summary });
+    expect(refreshed.views.get(baseRun.runId)?.run.toolInterface).toBe(
+      "code_only",
+    );
+
+    const discovered = chatReducer(initialChatState, {
+      type: "upsert_run",
+      run: summary,
+    });
+    expect(
+      discovered.views.get(baseRun.runId)?.run.toolInterface,
+    ).toBeUndefined();
+  });
+
   it("does not let a stale snapshot regress feed state or pending interactions", () => {
     let state = chatReducer(withRun(), {
       type: "ingest_update",

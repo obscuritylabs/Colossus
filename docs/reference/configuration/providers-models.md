@@ -443,6 +443,22 @@ budget**, with hard token and request-byte ceilings always enforced. Previously 
 explicit local thresholds remain unchanged. Percentages cannot guarantee the server
 compacts first; local fallback remains necessary.
 
+## Agent tool interfaces
+
+The `agent` group controls how an agent can call its eligible tools. All three
+profiles are permitted in the default configuration. Direct is the default
+for a run. Runtime placement, model tool support and caller authority can
+further restrict the available choices.
+
+| Field | Meaning |
+| --- | --- |
+| `agent.toolInterface` | Default for roles without an override. Accepts `direct`, `hybrid` or `code_only`. |
+| `agent.allowedToolInterfaces` | Distinct permitted choices. Must include the agent default and each configured role default. |
+| `agent.roleToolInterfaces` | Map from role to default profile. For example, set `primary: hybrid`. Research reads its `research_worker` default. |
+
+A caller can select a permitted override when creating a run. Successful
+admission freezes the effective choice. See [agent runs](../../use/agent-runs.md#choose-the-tool-interface-for-a-run).
+
 ## Role routing
 
 `models.roles` maps a fixed logical role to a model profile. `primary` is required. An

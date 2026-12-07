@@ -4,7 +4,10 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ConversationEntry } from "@colossus/ui/conversation";
-import { toolActivityLabel } from "@colossus/ui/lib/tool-activity";
+import {
+  groupCellCalls,
+  toolActivityLabel,
+} from "@colossus/ui/lib/tool-activity";
 
 function runId(message: MessageView) {
   return (
@@ -66,6 +69,7 @@ class ToolRow {
   private name = node("span", "", "tool-progress-name");
   private state = node("span", "", "tool-progress-state");
   private body = node("div", "", "tool-progress-body");
+  readonly children = node("div", "", "tool-thread-list");
   private signature = "";
   constructor() {
     this.heading.append(
@@ -74,7 +78,7 @@ class ToolRow {
       this.state,
       node("span", "", "tool-chevron"),
     );
-    this.element.append(this.heading, this.body);
+    this.element.append(this.heading, this.body, this.children);
   }
   update(tool: ToolView) {
     const signature = JSON.stringify(tool);
@@ -82,6 +86,10 @@ class ToolRow {
     this.signature = signature;
     this.element.dataset.state = tool.state;
     this.name.textContent = toolActivityLabel(tool.summary, tool.name);
+    if (tool.parentCallId) {
+      this.name.prepend(`Cell call ${tool.childOrdinal ?? ""} · `);
+      this.name.title = `Parent code cell ${tool.parentCallId}`;
+    }
     this.symbol.className = `icon icon-${toolIcon(tool.name)}`;
     this.state.textContent = stateLabel(tool.state);
     const history = node("ol", "", "tool-lifecycle");
@@ -188,15 +196,27 @@ class ToolThread {
     const retained = new Set(tools.map((t) => t.id));
     for (const id of this.rows.keys())
       if (!retained.has(id)) this.rows.delete(id);
+    const updateRow = (tool: ToolView) => {
+      let row = this.rows.get(tool.id);
+      if (!row) {
+        row = new ToolRow();
+        this.rows.set(tool.id, row);
+      }
+      row.update(tool);
+      return row;
+    };
     reconcile(
       this.list,
-      tools.map((tool) => {
-        let row = this.rows.get(tool.id);
-        if (!row) {
-          row = new ToolRow();
-          this.rows.set(tool.id, row);
-        }
-        row.update(tool);
+      groupCellCalls(
+        tools,
+        (tool) => tool.id,
+        (tool) => tool.parentCallId,
+      ).map(({ row: tool, children }) => {
+        const row = updateRow(tool);
+        reconcile(
+          row.children,
+          children.map((child) => updateRow(child).element),
+        );
         return row.element;
       }),
     );

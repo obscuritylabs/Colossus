@@ -251,13 +251,13 @@ function Settings() {
           <div className="settings-card">
             <div
               className="setting-row"
-              data-search="default run mode plan execute research composer"
+              data-search="default run mode plan execute goal research composer"
             >
               <div>
                 <label htmlFor="defaultMode">Default run mode</label>
                 <p>
-                  Start new conversations in Plan, Execute, or Research mode.
-                  Research requires a supporting worker.
+                  Choose how new conversations start. Goal and Research require
+                  a supporting worker.
                 </p>
               </div>
               <DropdownSelect
@@ -273,6 +273,7 @@ function Settings() {
               >
                 <option value="plan">Plan</option>
                 <option value="execute">Execute</option>
+                <option value="goal">Goal</option>
                 <option value="research">Research</option>
               </DropdownSelect>
             </div>

@@ -23,6 +23,7 @@ base64.workspace = true
 colossus-access.workspace = true
 colossus-audit.workspace = true
 colossus-agent.workspace = true
+colossus-code-mode.workspace = true
 colossus-browser.workspace = true
 colossus-browser-bridge.workspace = true
 colossus-browser-presentation.workspace = true

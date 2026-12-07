@@ -306,6 +306,7 @@ async fn global_updates_refresh_inheritance_and_refuse_cold_accepted_work() {
     let mut config = auth.config.clone();
     tls_files(root.path(), &mut config);
     config.chat = Some(crate::config::ChatConfig {
+        code_evaluator: None,
         home: root.path().join("hosted"),
         wrapping_key_variable: WRAPPING.into(),
         shared: None,

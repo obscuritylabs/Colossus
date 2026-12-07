@@ -15,6 +15,7 @@ use colossus_api::{self as core, ApiError, ApiErrorReason, ApiResult, CallerCont
 
 pub(super) fn create_request(value: CreateRunRequest) -> core::CreateRunRequest {
     core::CreateRunRequest {
+        tool_interface: value.tool_interface,
         model_profile: value.model_profile,
         reasoning_effort: value.reasoning_effort,
         input: value
@@ -323,6 +324,8 @@ pub(super) fn run_update(
         }
         core::RunUpdateKind::ToolActivity { activity } => {
             RunUpdateKind::ToolActivity(ToolActivity {
+                parent_call_id: activity.parent_call_id,
+                child_ordinal: activity.child_ordinal,
                 call_id: activity.call_id,
                 tool_name: activity.tool_name,
                 state: match activity.state {
@@ -443,6 +446,7 @@ fn run(value: core::Run) -> ApiResult<Run> {
         _ => return Err(projection_error()),
     };
     Ok(Run {
+        tool_interface: value.tool_interface,
         plugin_skill_ids: value.skill_ids,
         run_id: value.id,
         session_id: value.session_id,

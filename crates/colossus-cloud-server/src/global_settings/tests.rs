@@ -420,6 +420,7 @@ async fn instance_credentials_require_exact_grants_and_preserve_disconnect_and_r
     let mut restricted = configuration();
     restricted.connection_network_policy = serde_json::from_value(json!({"mode":"allow_list","allowed_origins":["https://models.example","https://search.example"]})).unwrap();
     let deployment = crate::config::ChatConfig {
+        code_evaluator: None,
         shared: None,
         home: directory.path().join("hosted"),
         wrapping_key_variable: WRAPPING_KEY.into(),

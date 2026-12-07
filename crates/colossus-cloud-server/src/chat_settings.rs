@@ -403,6 +403,36 @@ pub(crate) fn retained_configuration(
     };
     let configuration: ChatProjectConfig =
         serde_json::from_slice(record.expose()).map_err(|_| CloudError::Storage)?;
+    effective_retained_configuration(configuration, seed)
+}
+
+/// Resolve deployment-owned Code Mode settings without rewriting the tenant record or its CAS revision.
+pub(crate) fn effective_retained_configuration(
+    mut configuration: ChatProjectConfig,
+    seed: &ChatProjectConfig,
+) -> std::result::Result<ChatProjectConfig, CloudError> {
+    // The project seed may grant or revoke this exact output action. All other
+    // entries must match, including their order, before adopting the seed list.
+    let retained = &mut configuration.runtime.access.actions.allow;
+    let deployed = &seed.runtime.access.actions.allow;
+    let other_action = |name: &&String| name.as_str() != "code.output.release";
+    if retained
+        .iter()
+        .filter(other_action)
+        .ne(deployed.iter().filter(other_action))
+    {
+        return Err(CloudError::Storage);
+    }
+    retained.clone_from(deployed);
+    let agent = &mut configuration.runtime.agent;
+    let deployed_agent = &seed.runtime.agent;
+    agent.tool_interface = deployed_agent.tool_interface;
+    agent
+        .role_tool_interfaces
+        .clone_from(&deployed_agent.role_tool_interfaces);
+    agent
+        .allowed_tool_interfaces
+        .clone_from(&deployed_agent.allowed_tool_interfaces);
     validate_retained(&configuration, seed)?;
     Ok(configuration)
 }

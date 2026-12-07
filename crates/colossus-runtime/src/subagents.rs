@@ -307,6 +307,7 @@ impl Runtime {
                 .events
                 .send(BufferedRunEvent {
                     envelope: RunEventEnvelope {
+                        code_cell: None,
                         schema_version: 1,
                         run_id: job.parent_run_id.clone(),
                         session_id: job.session_id.clone(),

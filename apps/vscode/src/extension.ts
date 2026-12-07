@@ -930,7 +930,7 @@ export function activate(context: vscode.ExtensionContext) {
         "Finish configuring the credential location before sending a task.",
       );
     await guard();
-    if (mode === "execute" && folder) {
+    if ((mode === "execute" || mode === "goal") && folder) {
       const dirty = vscode.workspace.textDocuments.filter(
         (d) =>
           d.isDirty &&
@@ -962,6 +962,10 @@ export function activate(context: vscode.ExtensionContext) {
       mode,
       action.mode === "research" ? action : undefined,
       action.mode === "research" ? undefined : action.modelSelection,
+      action.toolInterface,
+      mode === "goal" && action.mode === "goal"
+        ? action.goalMaxIterations
+        : undefined,
     );
   }
 

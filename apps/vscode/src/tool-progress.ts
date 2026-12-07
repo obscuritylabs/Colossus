@@ -23,6 +23,10 @@ export function toolProgress(tools: ToolView[], item: RunUpdate): ToolView[] {
   const summary = tool.summary.slice(0, 2048);
   const next: ToolView = {
     id,
+    ...(tool.parentCallId ? { parentCallId: tool.parentCallId } : {}),
+    ...(tool.childOrdinal !== undefined
+      ? { childOrdinal: tool.childOrdinal }
+      : {}),
     runId: item.runId,
     name: tool.toolName.slice(0, 256),
     state,

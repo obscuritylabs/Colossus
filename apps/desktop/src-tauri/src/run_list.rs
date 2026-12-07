@@ -55,6 +55,7 @@ fn history_run(thread: ThreadSummary) -> Run {
         etag: thread.etag,
         archived: thread.archived,
         // Opening the row fetches its complete GetRun snapshot.
+        tool_interface: colossus_sdk::ToolInterface::Direct,
         started_at: None,
         finished_at: None,
         terminal: None,

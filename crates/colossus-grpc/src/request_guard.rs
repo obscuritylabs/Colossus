@@ -57,6 +57,9 @@ where
     fn call(&mut self, request: Request<TonicBody>) -> Self::Future {
         let policy = match request.uri().path() {
             CREATE_RUN_PATH => RequestPolicy::CreateRun,
+            "/colossus.api.v1alpha1.AgentRunService/CreateRunWithToolInterface" => {
+                RequestPolicy::ProfiledCreate
+            }
             LIST_RUNS_PATH => RequestPolicy::ListRuns,
             _ => return self.inner.call(request),
         };
@@ -112,6 +115,7 @@ impl HttpBody for RequestGuardedBody {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RequestPolicy {
+    ProfiledCreate,
     CreateRun,
     ListRuns,
 }
@@ -168,6 +172,10 @@ enum ProtobufState {
         kind: LengthDelimitedKind,
     },
     Bytes(usize),
+    NestedCreate {
+        remaining: usize,
+        inner: Box<ProtobufState>,
+    },
     PackedStatuses {
         remaining: usize,
         varint: Varint,
@@ -176,6 +184,7 @@ enum ProtobufState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LengthDelimitedKind {
+    NestedCreate,
     Bytes,
     PackedStatuses,
 }
@@ -334,7 +343,9 @@ fn consume_protobuf(
                                 ));
                             }
                         }
-                        let kind = if policy == RequestPolicy::ListRuns
+                        let kind = if policy == RequestPolicy::ProfiledCreate && field_number == 1 {
+                            LengthDelimitedKind::NestedCreate
+                        } else if policy == RequestPolicy::ListRuns
                             && field_number == LIST_STATUSES_FIELD_NUMBER
                         {
                             LengthDelimitedKind::PackedStatuses
@@ -375,6 +386,10 @@ fn consume_protobuf(
                 }
                 *state = match (*kind, length) {
                     (_, 0) => ProtobufState::Key(Varint::default()),
+                    (LengthDelimitedKind::NestedCreate, remaining) => ProtobufState::NestedCreate {
+                        remaining,
+                        inner: Box::default(),
+                    },
                     (LengthDelimitedKind::Bytes, length) => ProtobufState::Bytes(length),
                     (LengthDelimitedKind::PackedStatuses, remaining) => {
                         ProtobufState::PackedStatuses {
@@ -383,6 +398,29 @@ fn consume_protobuf(
                         }
                     }
                 };
+            }
+            ProtobufState::NestedCreate { remaining, inner } => {
+                let end = offset + (*remaining).min(bytes.len() - offset);
+                let consumed = consume_protobuf(
+                    inner,
+                    &bytes[offset..end],
+                    remaining,
+                    RequestPolicy::CreateRun,
+                    inputs,
+                    plugin_skills,
+                    statuses,
+                )?;
+                if consumed == 0 {
+                    return Err(malformed_request());
+                }
+                *remaining -= consumed;
+                offset += consumed;
+                if *remaining == 0 {
+                    if !matches!(inner.as_ref(), ProtobufState::Key(varint) if varint.is_empty()) {
+                        return Err(malformed_request());
+                    }
+                    *state = ProtobufState::Key(Varint::default());
+                }
             }
             ProtobufState::PackedStatuses { remaining, varint } => {
                 let start = offset;
@@ -462,6 +500,28 @@ mod tests {
 
     fn create_guard() -> RequestWireGuard {
         RequestWireGuard::new(RequestPolicy::CreateRun)
+    }
+
+    #[test]
+    fn profiled_create_enforces_the_same_wire_bounds_before_decoding() {
+        for (payload, code) in [
+            (
+                [0x0a, 0x00].repeat(MAX_CREATE_INPUT_PARTS + 1),
+                tonic::Code::ResourceExhausted,
+            ),
+            (vec![0x2a, 0x00], tonic::Code::InvalidArgument),
+            ([0x6a, 0x00].repeat(65), tonic::Code::ResourceExhausted),
+        ] {
+            let mut wrapper = vec![0x0a];
+            wrapper.extend(encode_varint(payload.len()));
+            wrapper.extend(payload);
+            let mut guard = RequestWireGuard::new(RequestPolicy::ProfiledCreate);
+            let error = grpc_frame(&wrapper)
+                .chunks(1)
+                .try_for_each(|fragment| guard.consume(fragment))
+                .expect_err("nested create fields must be validated before decoding");
+            assert_eq!(error.code(), code);
+        }
     }
 
     fn list_guard() -> RequestWireGuard {

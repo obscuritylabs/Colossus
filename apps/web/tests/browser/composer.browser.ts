@@ -1,6 +1,95 @@
 import { expect, test, type Page } from "@playwright/test";
 import { browserFixture } from "./fixture";
 
+for (const hosted of [false, true]) {
+  test(`code-only approval, stop and reload in ${hosted ? "Hosted Chat" : "connected Fleet"}`, async ({
+    page,
+  }) => {
+    const fixture = await browserFixture(page, {
+      managedChat: hosted,
+      hostedChat: hosted,
+      codeMode: true,
+      permissions: ["read", "execute", "control", "approve"],
+    });
+    await page.goto(
+      hosted
+        ? "/chat?project=browser-project"
+        : "/projects/browser-project/agents/browser-node/threads?compose=1",
+    );
+    const selector = page.getByRole("combobox", { name: "Tool interface" });
+    await expect(selector).toContainText(
+      "Agent default · Direct tools and code",
+    );
+    await selector.click();
+    await page.getByRole("option", { name: "Code only", exact: true }).click();
+    const draft = page.locator("textarea:visible").first();
+    await draft.fill("Summarize the release notes");
+    await draft.press("Enter");
+    await expect.poll(() => fixture.submissions.length).toBe(1);
+    expect(fixture.submissions[0]!.request.tool_interface).toBe("code_only");
+    expect(fixture.submissions[0]!.path).toContain(
+      hosted ? "/chat/threads" : "/threads",
+    );
+    const tool = hosted ? "mcp.call" : "filesystem.write";
+    const turn = page.locator("section[data-run-id='browser-code-run']");
+    const activity = turn.locator("details.shared-conversation-activity");
+    const cell = activity.locator(
+      "details.shared-activity-tool:not([data-child])",
+    );
+    const child = cell.locator("details[data-child]");
+    await expect(activity.locator(":scope > summary")).toContainText(
+      "Code only",
+    );
+    await cell.locator(":scope > summary").click();
+    await expect(child.locator(":scope > summary")).toContainText(
+      "Cell call 1 · Write the release notes",
+    );
+    await child.locator(":scope > summary").click();
+    await expect(
+      child.getByText("Parent code cell outer-code", { exact: true }),
+    ).toBeVisible();
+    const approval = turn.getByRole("region", { name: "Approval required" });
+    await expect(approval).toContainText(
+      `${tool} · child 1 of code cell cell-42 (parent call outer-code)`,
+    );
+    await expect(approval).toContainText(
+      hosted ? "https://notes.example" : "workspace resource",
+    );
+    await approval.getByRole("button", { name: "Approve this action" }).click();
+    await expect.poll(() => fixture.approvalResponses.length).toBe(1);
+    expect(fixture.approvalResponses[0]!.request).toMatchObject({
+      run_id: "browser-code-run",
+      interaction_id: "review-child-write",
+      etag: "approval-revision-1",
+      response: { approval: { approved: true, request_hash: "a".repeat(64) } },
+    });
+    await expect(approval).toBeHidden();
+    await expect(child).toHaveAttribute("data-state", "completed");
+    const stop = page.getByRole("button", {
+      name: "Stop response",
+      exact: true,
+    });
+    await stop.click();
+    await expect.poll(() => fixture.cancellationIds.length).toBe(1);
+    await expect(stop).toBeHidden();
+    await page.reload();
+    await expect(activity.locator(":scope > summary")).toContainText("Stopped");
+    await activity.locator(":scope > summary").click();
+    await cell.locator(":scope > summary").click();
+    await expect(child).toHaveCount(1);
+    await expect(child.locator(":scope > summary")).toContainText(
+      "Cell call 1 · Saved the release notes",
+    );
+    await expect(child).toHaveAttribute("data-state", "completed");
+    await expect(approval).toHaveCount(0);
+    await expect(stop).toHaveCount(0);
+    expect(fixture.submissions).toHaveLength(1);
+    expect(fixture.approvalResponses).toHaveLength(1);
+    expect(fixture.cancellationIds).toHaveLength(1);
+    fixture.verify();
+  });
+}
+
 async function noHorizontalOverflow(page: Page) {
   expect(
     await page.evaluate(

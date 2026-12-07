@@ -285,6 +285,7 @@ impl BoundPublicGrpcServer {
         if !local_addr.ip().is_loopback() || local_addr.port() == 0 {
             return Err(PublicGrpcServerError::NonLoopbackBind);
         }
+        let system = system.with_tool_interfaces(Arc::clone(&agent_runs));
         let system = if agent_runs.supports_next_prompt_prediction() {
             system.with_prompt_prediction()
         } else {

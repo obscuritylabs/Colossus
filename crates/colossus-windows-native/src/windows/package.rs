@@ -93,9 +93,32 @@ impl ExclusiveAppContainerProfile {
         {
             return Err(WindowsNativeError::InvalidInput);
         }
+        Self::create_named(
+            name,
+            "Colossus browser",
+            "Dedicated supervised browser host",
+        )
+    }
+
+    /// Allocate an exclusive, capability-free code worker package in its own
+    /// namespace. A colliding name is rejected by Windows and is never adopted.
+    pub fn create_code_worker(nonce: [u8; 16]) -> Result<Self, WindowsNativeError> {
+        let name = format!("colossus.code.{:032x}", u128::from_be_bytes(nonce));
+        Self::create_named(
+            &name,
+            "Colossus code worker",
+            "Restricted JavaScript worker",
+        )
+    }
+
+    fn create_named(
+        name: &str,
+        display: &str,
+        description: &str,
+    ) -> Result<Self, WindowsNativeError> {
         let name = wide(name);
-        let display = wide("Colossus browser");
-        let description = wide("Dedicated supervised browser host");
+        let display = wide(display);
+        let description = wide(description);
         let mut package = null_mut();
         // SAFETY: fixed bounded terminated strings and output live for the call;
         // no capabilities are granted. Successful allocation is retained directly.
@@ -110,7 +133,10 @@ impl ExclusiveAppContainerProfile {
             )
         };
         if status < 0 {
-            return Err(hresult_error("create exclusive browser package", status));
+            return Err(hresult_error(
+                "create exclusive AppContainer package",
+                status,
+            ));
         }
         Ok(Self {
             name,

@@ -295,8 +295,7 @@ impl SharedChat {
         if configuration.revision != record.revision {
             return Err(CloudError::Storage);
         }
-        crate::chat_settings::validate_retained(&configuration, seed)?;
-        Ok(configuration)
+        crate::chat_settings::effective_retained_configuration(configuration, seed)
     }
 
     pub(crate) fn save_configuration(

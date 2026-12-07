@@ -165,29 +165,39 @@ impl WorkerPromptHandler for TuiWorkerPromptHandler {
                 let content =
                     bounded_approval_content(prompt.details.get("content").unwrap_or(&Value::Null))
                         .map_err(|error| WorkerError::Protocol(error.to_string()))?;
+                let child = prompt
+                    .details
+                    .get("code_cell")
+                    .filter(|value| !value.is_null())
+                    .map(|value| {
+                        serde_json::from_value::<colossus_contracts::CodeCellLineage>(value.clone())
+                    })
+                    .transpose()
+                    .map_err(|_| WorkerError::Protocol("invalid code-cell lineage".into()))?;
+                let document = if let Some(context) = &prompt.command_context {
+                    colossus_presentation::command_approval_document(
+                        context,
+                        Some(reason),
+                        risk_summary.as_deref(),
+                        true,
+                    )
+                    .map_err(|error| WorkerError::Protocol(error.to_string()))?
+                } else {
+                    PresentationDocument::from_block(PresentationBlock::Card {
+                        title: prompt.title.clone(),
+                        tone: PresentationTone::Warning,
+                        body: vec![
+                            PresentationBlock::KeyValue(details),
+                            PresentationBlock::Code {
+                                language: Some("exact prepared request".into()),
+                                content,
+                            },
+                        ],
+                    })
+                };
                 (
                     InteractivePromptKind::Approval,
-                    if let Some(context) = &prompt.command_context {
-                        colossus_presentation::command_approval_document(
-                            context,
-                            Some(reason),
-                            risk_summary.as_deref(),
-                            true,
-                        )
-                        .map_err(|error| WorkerError::Protocol(error.to_string()))?
-                    } else {
-                        PresentationDocument::from_block(PresentationBlock::Card {
-                            title: prompt.title.clone(),
-                            tone: PresentationTone::Warning,
-                            body: vec![
-                                PresentationBlock::KeyValue(details),
-                                PresentationBlock::Code {
-                                    language: Some("exact prepared request".into()),
-                                    content,
-                                },
-                            ],
-                        })
-                    },
+                    with_code_cell_approval(document, child.as_ref()),
                 )
             }
             WorkerPromptKind::SandboxBoundaryAcknowledgement => {
@@ -436,7 +446,30 @@ impl WorkerInteractiveHost {
     }
 
     async fn value(&self, operation: WorkerOperation) -> Result<Value, String> {
-        let outcome = self.client.call(operation).await;
+        let selected = match &operation {
+            WorkerOperation::GoalRun { session_id, .. }
+            | WorkerOperation::ResearchRun {
+                session_id: Some(session_id),
+                ..
+            } => {
+                self.model_selections
+                    .get(session_id)?
+                    .options
+                    .tool_interface
+            }
+            _ => None,
+        };
+        let outcome = match selected {
+            Some(interface) => {
+                self.client
+                    .as_ref()
+                    .clone()
+                    .with_tool_interface(Some(interface))
+                    .call(operation)
+                    .await
+            }
+            None => self.client.call(operation).await,
+        };
         self.record_worker_observation(&outcome);
         outcome.map_err(|error| error.to_string())
     }
@@ -1016,6 +1049,38 @@ impl WorkerInteractiveHost {
             .await?
         {
             return Ok(result);
+        }
+        if name == "tool-interface" {
+            let (mut profile, mut research_default) = {
+                let ping = self.value(WorkerOperation::Ping).await?;
+                let profiles: Vec<colossus_contracts::ToolInterfaceProfile> =
+                    serde_json::from_value(
+                        ping.get("tool_interface_profiles")
+                            .cloned()
+                            .ok_or("Update the worker to select a tool interface.")?,
+                    )
+                    .map_err(|_| "The worker returned an invalid tool interface catalog.")?;
+                let research_default = profiles
+                    .iter()
+                    .find(|profile| profile.role == "research_worker")
+                    .ok_or("The worker has no Research tool interface profile.")?
+                    .default_interface;
+                let primary = profiles
+                    .into_iter()
+                    .find(|profile| profile.role == "primary")
+                    .ok_or("The worker has no primary tool interface profile.")?;
+                (primary, research_default)
+            };
+            if let Some(launch_default) = self.client.default_tool_interface() {
+                profile.default_interface = launch_default;
+                research_default = launch_default;
+            }
+            return self.model_selections.tool_interface_command(
+                session_id,
+                arguments,
+                &profile,
+                research_default,
+            );
         }
         if name == "model" || name == "effort" {
             let models = self.configured_models().await?;

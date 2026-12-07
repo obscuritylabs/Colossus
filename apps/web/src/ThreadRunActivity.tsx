@@ -15,6 +15,7 @@ export function ThreadRunActivity({
       status={taskStatus(task)}
       updates={updates}
       label={label}
+      toolInterface={task.snapshot?.run.tool_interface}
       terminal={task.snapshot?.run.terminal}
       updatedAt={task.snapshot?.run.updated_at}
     />

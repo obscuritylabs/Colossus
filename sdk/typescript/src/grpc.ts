@@ -3,6 +3,7 @@ import { checkServerIdentity, createSecureContext } from "node:tls";
 
 import * as grpc from "@grpc/grpc-js";
 
+import { AgentRunServiceService, type CreateRunRequest } from "./gen/colossus/api/v1alpha1/agent_run.js";
 import { StaticBearerCredential } from "./credential.js";
 import {
   type EndpointDescriptor,
@@ -114,7 +115,35 @@ export async function createSecureGrpcClient<Client extends grpc.Client>(
     transportCredentials,
     callCredentials,
   );
+  let codeModeSupported = false;
   const options: grpc.ClientOptions = {
+    callInvocationTransformer(call) {
+      if (call.methodDefinition.path === AgentRunServiceService.createRun.path) {
+        const selected: unknown = call.argument?.toolInterface;
+        if (selected !== undefined && selected !== "direct") {
+          if (selected !== "hybrid" && selected !== "code_only") {
+            throw new TypeError("unknown tool interface");
+          }
+          if (!codeModeSupported) {
+            throw new Error("the connected target does not support code mode");
+          }
+        }
+        if (selected !== undefined) {
+          const explicit = AgentRunServiceService.createRunWithToolInterface;
+          return {
+            ...call,
+            // grpc-js sends the original unary argument after it applies the
+            // invocation transformer. Wrap it at the serialization boundary.
+            methodDefinition: {
+              ...explicit,
+              requestSerialize: (request: CreateRunRequest) =>
+                explicit.requestSerialize({ request }),
+            },
+          };
+        }
+      }
+      return call;
+    },
     "grpc.enable_http_proxy": 0,
     "grpc.enable_retries": 0,
     // Full command context plus the bounded response envelope; sends stay unchanged.
@@ -162,6 +191,9 @@ export async function createSecureGrpcClient<Client extends grpc.Client>(
       expectedInstanceId,
       expectedDeploymentMode,
     );
+    codeModeSupported = serverInfo?.capabilities.some(
+      (capability) => capability.enabled && capability.name === "tools.code_mode.v1",
+    ) === true;
   } catch (error) {
     client.close();
     throw error;

@@ -35,6 +35,7 @@ pub(super) fn value(kind: EntityKind, id: &str, overrides: serde_json::Value) ->
         }),
         EntityKind::Task => {
             let request = CreateRunRequest {
+                tool_interface: None,
                 model_profile: None,
                 reasoning_effort: None,
                 plugin_skill_ids: Vec::new(),

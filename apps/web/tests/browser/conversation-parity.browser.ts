@@ -876,6 +876,7 @@ test("history row Fork opens an independent draft and creates a chat only on its
     managedChat: true,
     plan: true,
     branches: true,
+    codeMode: true,
   });
   await page.setViewportSize({ width: 1510, height: 1000 });
   await page.goto(parentUrl);
@@ -903,6 +904,9 @@ test("history row Fork opens an independent draft and creates a chat only on its
     exact: true,
   });
   await expect(forkComposer).toBeFocused();
+  await expect(
+    draft.getByRole("combobox", { name: "Tool interface" }),
+  ).toContainText("Code only");
   await forkComposer.fill("Take a different direction");
   await expect(composer).toHaveValue("Keep this original draft");
   await page.screenshot({
@@ -915,6 +919,7 @@ test("history row Fork opens an independent draft and creates a chat only on its
     source_task_id: "browser-plan-task",
     expected_revision: 1,
     request: {
+      tool_interface: "code_only",
       session_id: null,
       plan_action: null,
       input: [{ text: "Take a different direction" }],

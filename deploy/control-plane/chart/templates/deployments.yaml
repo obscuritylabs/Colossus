@@ -1,5 +1,6 @@
 {{- range $component := list "server" "documentation" }}
 {{- $server := eq $component "server" }}
+{{- $codeEvaluator := and $server $.Values.chat.enabled $.Values.chat.codeEvaluator.enabled }}
 {{- if or $server $.Values.documentation.enabled }}
 {{- $name := include "cp.fullname" $ }}
 {{- if not $server }}{{ $name = printf "%s-docs" $name }}{{ end }}
@@ -79,6 +80,35 @@ spec:
             limits: {cpu: 100m, memory: 64Mi}
           volumeMounts:
             - {name: chat-cache, mountPath: /var/lib/colossus-chat}
+        {{- if $codeEvaluator }}
+        - name: prepare-code-evaluator
+          image: {{ include "cp.image" (dict "root" $ "image" $.Values.image) | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              umask 077
+              directory=/run/colossus-code-evaluator/private
+              if [ -L "$directory" ]; then exit 1; fi
+              mkdir -p "$directory"
+              chmod 0700 "$directory"
+              if [ -L "$directory/key" ]; then exit 1; fi
+              if [ ! -e "$directory/key" ]; then
+                  temporary=$(mktemp "$directory/key.XXXXXXXX")
+                  head -c 32 /dev/urandom > "$temporary"
+                  chmod 0400 "$temporary"
+                  mv "$temporary" "$directory/key"
+              fi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - {name: evaluator-ipc, mountPath: /run/colossus-code-evaluator}
+        {{- end }}
       {{- end }}
       containers:
         - name: {{ $component }}
@@ -138,12 +168,18 @@ spec:
             httpGet: {path: /health/ready, port: http}
             periodSeconds: 2
             failureThreshold: 150
+            {{- if $codeEvaluator }}
+            timeoutSeconds: 4
+            {{- end }}
           {{- end }}
           readinessProbe:
             httpGet:
               path: {{ ternary "/health/ready" "/docs/" $server }}
               port: http
             periodSeconds: 5
+            {{- if $codeEvaluator }}
+            timeoutSeconds: 4
+            {{- end }}
           livenessProbe:
             httpGet: {path: /health/live, port: http}
             periodSeconds: 10
@@ -152,6 +188,9 @@ spec:
             {{- if $server }}
             - {name: config, mountPath: /etc/colossus/control-plane.json, subPath: control-plane.json, readOnly: true}
             - {name: tls, mountPath: /etc/colossus/tls, readOnly: true}
+            {{- if $codeEvaluator }}
+            - {name: evaluator-ipc, mountPath: /run/colossus-code-evaluator, readOnly: true}
+            {{- end }}
             {{- if $.Values.chat.enabled }}
             - {name: chat-cache, mountPath: /var/lib/colossus-chat/private, subPath: private}
             {{- if $.Values.chat.anchor.existingCaSecret }}
@@ -165,9 +204,31 @@ spec:
             - {name: database-ca, mountPath: /etc/colossus/database, readOnly: true}
             {{- end }}
             {{- end }}
+        {{- if $codeEvaluator }}
+        - name: code-evaluator
+          image: {{ include "cp.image" (dict "root" $ "image" $.Values.image) | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: [/usr/local/bin/colossus-code-evaluator]
+          args: [serve, /run/colossus-code-evaluator/private/evaluator.sock, /run/colossus-code-evaluator/private/key]
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 640Mi}
+          volumeMounts:
+            - {name: evaluator-ipc, mountPath: /run/colossus-code-evaluator}
+        {{- end }}
       volumes:
         - name: temporary
           emptyDir: {sizeLimit: 64Mi}
+        {{- if $codeEvaluator }}
+        - name: evaluator-ipc
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        {{- end }}
         {{- if $server }}
         {{- if $.Values.chat.enabled }}
         - name: chat-cache

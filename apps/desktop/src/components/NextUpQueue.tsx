@@ -11,6 +11,7 @@ import type { KeyboardEvent } from "react";
 import type { QueuedMessage } from "../message-queue";
 import { runModeLabel } from "../presenters";
 import { DEFAULT_GOAL_ITERATIONS } from "@colossus/ui/components/GoalControls";
+import { toolInterfaceLabel } from "@colossus/ui/lib/tool-interface";
 
 interface NextUpQueueProps {
   messages: readonly QueuedMessage[];
@@ -155,6 +156,9 @@ export function NextUpQueue({
                     <p>{message.prompt}</p>
                     <span>
                       {runModeLabel(message.mode)}
+                      {message.toolInterface === undefined
+                        ? ""
+                        : ` · ${toolInterfaceLabel(message.toolInterface)}`}
                       {message.mode === "goal"
                         ? ` · ${message.goalMaxIterations ?? DEFAULT_GOAL_ITERATIONS} iterations`
                         : ""}

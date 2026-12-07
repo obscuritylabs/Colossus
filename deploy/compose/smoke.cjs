@@ -59,9 +59,11 @@ async function smoke(directory = __dirname) {
     assert(intent.threadId && intent.taskId, 'previous POST outcome unresolved; not repeated');
   } else {
     intent = {marker: 'Compose smoke ' + crypto.randomUUID(), key: crypto.randomUUID()};
+    if (config.chat.code_evaluator) intent.toolInterface = 'code_only';
     fs.writeFileSync(receipt, JSON.stringify(intent), {flag: 'wx', mode: 0o600});
     const created = await api('POST', '/api/projects/local/chat/threads', {request: {
       input: [{text: intent.marker}], mode: 'execute', role: 'primary', model_profile: 'main',
+      ...(intent.toolInterface ? {tool_interface: intent.toolInterface} : {}),
       reasoning_effort: null, plugin_skill_ids: [], session_id: null, end_user_id: null,
       goal_max_iterations: 0, research_depth: null, research_sources: [], plan_action: null,
       branch: null, max_turns: 2, idempotency_key: intent.key,
@@ -77,13 +79,16 @@ async function smoke(directory = __dirname) {
     const task = (await api('GET', taskPath)).task;
     assert(!task.dispatch_error, 'Chat dispatch failed');
     status = task.snapshot?.run?.status;
-    if (status === 'completed') break;
+    if (status === 'completed') {
+      assert.equal(task.snapshot.run.tool_interface ?? 'direct', intent.toolInterface ?? 'direct', 'tool interface changed');
+      break;
+    }
     assert(!['failed', 'interrupted', 'outcome_unknown', 'cancelled'].includes(status), 'Chat failed');
     await new Promise(resolve => setTimeout(resolve, 250));
   } while (Date.now() < deadline);
   assert.equal(status, 'completed', 'Chat timeout');
   const detail = await api('GET', `/api/projects/local/threads/${encodeURIComponent(intent.threadId)}`);
   assert(detail.messages.some(message => message.role === 'assistant' && message.text.includes(intent.marker)), 'Echo assistant response missing');
-  process.stdout.write('Compose smoke passed: HTTPS, web/docs, authentication, Echo, SSE and retained conversation.\n');
+  process.stdout.write(`Compose smoke passed: HTTPS, web/docs, authentication, Echo, SSE and retained ${intent.toolInterface ?? 'direct'} conversation.\n`);
 }
 if (require.main === module) smoke(path.resolve(process.argv[2] ?? __dirname)).catch(error => {process.stderr.write(error.message + '\n'); process.exitCode = 1;});

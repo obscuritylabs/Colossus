@@ -78,6 +78,7 @@ chat:
             - agent.message.read
             - agent.message.send
             - agent.run
+            - code.output.release
             - context.compact
             - context.restore
             - context.show

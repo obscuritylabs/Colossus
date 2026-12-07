@@ -97,6 +97,7 @@ cp release/smoke-config.yaml "$installed_smoke/config.yaml"
     jq -e '.output == "installed-offline" and .profile == "echo" and .event_count >= 3' result.json >/dev/null
     "$prefix/bin/colossus" --config config.yaml audit verify >audit.json
     jq -e '.last_sequence >= 1 and .checkpoint.global_sequence == .last_sequence' audit.json >/dev/null
+    python3 "$GITHUB_WORKSPACE/scripts/ci/installed-code-mode.py" "$prefix/bin/colossus"
 )
 
 bundle_root="$RUNNER_TEMP/colossus-bundle-smoke-$target"

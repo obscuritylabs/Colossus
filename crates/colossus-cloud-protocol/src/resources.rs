@@ -10,6 +10,71 @@ use serde::{Deserialize, Serialize};
 pub const RESOURCE_CAPABILITY: &str = "runtime.resources.v1";
 /// Additive configured-model read; clients discover this before sending the new operation.
 pub const MODEL_CATALOG_CAPABILITY: &str = "runtime.model_catalog.v1";
+/// The authenticated worker supports explicit run tool interfaces.
+pub const CODE_MODE_CAPABILITY: &str = "tools.code_mode.v1";
+
+/// Verify the execution role's released interface on this exact Fleet connection.
+pub fn permits_tool_interface(
+    capabilities: &[String],
+    profiles: &[colossus_sdk::ToolInterfaceProfile],
+    request: &colossus_sdk::CreateRunRequest,
+) -> bool {
+    let Some(interface) = request.tool_interface else {
+        return true;
+    };
+    let role = tool_interface_role(request);
+    capabilities.iter().any(|cap| cap == CODE_MODE_CAPABILITY)
+        && profiles.len() <= 64
+        && profiles
+            .iter()
+            .filter(|profile| profile.role == role)
+            .count()
+            == 1
+        && profiles
+            .iter()
+            .any(|profile| profile.role == role && profile.allowed_interfaces.contains(&interface))
+}
+
+/// Logical role that executes tool calls for the supplied run mode.
+pub fn tool_interface_role(request: &colossus_sdk::CreateRunRequest) -> &str {
+    if request.mode == colossus_sdk::RunMode::Research {
+        "research_worker"
+    } else {
+        &request.role
+    }
+}
+/// Settle an incompatible Fleet request with certainty only when no previous
+/// handoff could have reached a runtime.
+pub fn unsupported_tool_interface(previous_dispatch: bool) -> crate::CloudReply {
+    use colossus_sdk::{ApiError, ApiErrorCode, ApiErrorReason, ApiOutcomeCertainty};
+    let (code, reason, outcome, message) = if previous_dispatch {
+        (
+            ApiErrorCode::OutcomeUnknown,
+            ApiErrorReason::OutcomeUnknown,
+            ApiOutcomeCertainty::Unknown,
+            "A previous connector may have accepted this run; the current connector cannot reconcile its tool interface.",
+        )
+    } else {
+        (
+            ApiErrorCode::FailedPrecondition,
+            ApiErrorReason::InvalidArgument,
+            ApiOutcomeCertainty::Known,
+            "This Fleet connection does not support the requested tool interface.",
+        )
+    };
+    crate::CloudReply::Failed {
+        error: ApiError {
+            code,
+            reason,
+            outcome,
+            message: message.into(),
+            correlation_id: None,
+            retryable: false,
+            violations: Vec::new(),
+        },
+    }
+}
+
 /// Additive canonical transcript reads; older connectors must reject before dispatch.
 pub const TRANSCRIPT_CAPABILITY: &str = "conversations.transcript.v1";
 /// Independent unary management admission, leaving run watches unaffected.

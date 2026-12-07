@@ -900,6 +900,7 @@ fn provider_events_respect_reasoning_events_and_theme_independently() {
     );
     let correlated = verbose
         .run_event_envelope(&RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: "run-1".into(),
             session_id: "session-1".into(),

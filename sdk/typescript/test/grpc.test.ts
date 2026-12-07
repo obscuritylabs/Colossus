@@ -13,6 +13,8 @@ import {
 import {
   AgentRunServiceClient,
   AgentRunServiceService,
+  CreateRunRequest,
+  CreateRunWithToolInterfaceResponse,
   GetRunResponse,
   type AgentRunServiceServer,
 } from "../src/gen/colossus/api/v1alpha1/agent_run.js";
@@ -35,6 +37,7 @@ function serverInfo(changed: Partial<ServerInfo> = {}): ServerInfo {
     limits: [],
     deprecations: [],
     modelProfiles: [],
+    toolInterfaceProfiles: [],
     serverTime: undefined,
     ...changed,
   };
@@ -91,6 +94,10 @@ test("connector verifies pinned TLS, bearer auth, and live server identity", asy
   );
   const server = new grpc.Server();
   let authenticatedCalls = 0;
+  let advertisesCodeMode = false;
+  let supportsExplicitCreate = true;
+  const explicitRequests: CreateRunRequest[] = [];
+  let legacyCreates = 0;
   let applicationClientConstructed = false;
   let applicationChannelRequests = 0;
   let clientExistedDuringCompatibilityCall = false;
@@ -117,7 +124,11 @@ test("connector verifies pinned TLS, bearer auth, and live server identity", asy
       authenticatedCalls += 1;
       clientExistedDuringCompatibilityCall = applicationClientConstructed;
       callback(null, {
-        serverInfo: serverInfo(),
+        serverInfo: serverInfo({
+          capabilities: advertisesCodeMode
+            ? [{ name: "tools.code_mode.v1", enabled: true, detail: "" }]
+            : [],
+        }),
       });
     },
     getReadiness(_call, callback) {
@@ -147,6 +158,24 @@ test("connector verifies pinned TLS, bearer auth, and live server identity", asy
     GetRunResponse.encode(largeApproval).finish().length > 4 * 1024 * 1024,
   );
   server.addService(AgentRunServiceService, {
+    createRun(_call, callback) {
+      legacyCreates += 1;
+      callback(null, { run: undefined });
+    },
+    createRunWithToolInterface(call, callback) {
+      if (!supportsExplicitCreate) {
+        callback({ code: grpc.status.UNIMPLEMENTED, message: "older worker" });
+        return;
+      }
+      if (!call.request.request?.toolInterface) {
+        callback({ code: grpc.status.INVALID_ARGUMENT, message: "explicit tool interface required" });
+        return;
+      }
+      explicitRequests.push(call.request.request);
+      callback(null, CreateRunWithToolInterfaceResponse.fromPartial({
+        run: { runId: "created-run", toolInterface: call.request.request.toolInterface },
+      }));
+    },
     getRun(call, callback) {
       assert.deepEqual(call.metadata.get("authorization"), [
         "Bearer connector-test-token",
@@ -191,6 +220,13 @@ test("connector verifies pinned TLS, bearer auth, and live server identity", asy
     assert.equal(authenticatedCalls, 1);
     assert.equal(clientExistedDuringCompatibilityCall, true);
     assert.equal(applicationChannelRequests, 1);
+    assert.throws(
+      () => client.createRun(
+        CreateRunRequest.fromPartial({ toolInterface: "hybrid" }),
+        () => {},
+      ),
+      /does not support code mode/u,
+    );
     const received = await new Promise<GetRunResponse>((resolve, reject) => {
       client.getRun({ runId: "run-1" }, (error, response) => {
         if (error !== null) reject(error);
@@ -199,6 +235,51 @@ test("connector verifies pinned TLS, bearer auth, and live server identity", asy
     });
     assert.deepEqual(received, largeApproval);
     client.close();
+    advertisesCodeMode = true;
+    const capable = await createSecureGrpcClient(
+      AgentRunServiceClient,
+      descriptor,
+      certificate,
+      expectedInstanceId,
+      pin,
+      DeploymentMode.DEPLOYMENT_MODE_SHARED_DAEMON,
+      new StaticBearerCredential("connector-test-token"),
+    );
+    try {
+      for (const selected of ["direct", "hybrid", "code_only"]) {
+        const request = CreateRunRequest.fromPartial({
+          role: "primary", toolInterface: selected, maxTurns: 4, idempotencyKey: "fixture-" + selected,
+          input: [{ content: { $case: "text", value: { text: "Create a test run" } } }],
+        });
+        const result = await new Promise<string | undefined>((resolve, reject) =>
+          capable.createRun(request, (error, response) =>
+            error ? reject(error) : resolve(response.run?.toolInterface),
+          ),
+        );
+        assert.equal(result, selected);
+        assert.deepEqual(explicitRequests.at(-1), request);
+      }
+      assert.equal(legacyCreates, 0);
+      supportsExplicitCreate = false;
+      const create = (toolInterface?: string) =>
+        new Promise<void>((resolve, reject) => {
+          capable.createRun(
+            CreateRunRequest.fromPartial({ toolInterface }),
+            (error) => error ? reject(error) : resolve(),
+          );
+        });
+      for (const selected of ["direct", "hybrid", "code_only"]) {
+        await assert.rejects(
+          create(selected),
+          (error: grpc.ServiceError) => error.code === grpc.status.UNIMPLEMENTED,
+        );
+      }
+      assert.equal(legacyCreates, 0);
+      await create();
+      assert.equal(legacyCreates, 1);
+    } finally {
+      capable.close();
+    }
 
     const wrongLeaf = readFileSync(
       new URL("../../../testdata/leaf.pem", import.meta.url),
@@ -223,7 +304,7 @@ test("connector verifies pinned TLS, bearer auth, and live server identity", asy
         new StaticBearerCredential("wrong-leaf-token"),
       ),
     );
-    assert.equal(authenticatedCalls, 1);
+    assert.equal(authenticatedCalls, 2);
   } finally {
     await new Promise<void>((resolve) => server.tryShutdown(() => resolve()));
   }

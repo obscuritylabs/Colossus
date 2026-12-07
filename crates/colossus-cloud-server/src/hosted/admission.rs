@@ -8,11 +8,7 @@ pub(super) fn review_request(
     request: &CreateRunRequest,
 ) -> std::result::Result<(), CloudError> {
     let availability = network::assess(configuration);
-    let role = if request.role.is_empty() {
-        "primary"
-    } else {
-        &request.role
-    };
+    let role = requested_role(request);
     if !availability
         .roles
         .get("primary")
@@ -62,6 +58,14 @@ pub(super) fn review_request(
     Ok(())
 }
 
+pub(super) fn requested_role(request: &CreateRunRequest) -> &str {
+    if request.role.is_empty() {
+        "primary"
+    } else {
+        &request.role
+    }
+}
+
 impl HostedExecution {
     /// Caller retains lifecycle admission so definitions and policy cannot change mid-review.
     pub(crate) async fn require_request(
@@ -73,7 +77,9 @@ impl HostedExecution {
             .project_config(caller.project_id())
             .await?
             .ok_or(CloudError::NotFound)?;
-        review_request(&configuration, request)
+        review_request(&configuration, request)?;
+        self.require_tool_interface(caller, &configuration, request)
+            .await
     }
 }
 
@@ -111,6 +117,7 @@ mod tests {
 
     fn request() -> CreateRunRequest {
         CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: vec![],
@@ -135,6 +142,45 @@ mod tests {
         input.research_depth = Some(ResearchDepth::Quick);
         input.research_sources = vec![ResearchSourceKind::Repo];
         input
+    }
+
+    #[test]
+    fn research_tool_preferences_use_the_worker_without_changing_outer_role() {
+        use colossus_sdk::ToolInterface;
+
+        let mut configuration = configuration(None);
+        let agent = &mut configuration.runtime.agent;
+        agent
+            .role_tool_interfaces
+            .insert("research_worker".into(), ToolInterface::CodeOnly);
+        let mut research = research_request();
+        let execution = request();
+        let interface = |request: &CreateRunRequest| {
+            agent.tool_interface_for(
+                crate::hosted::code_mode::tool_interface_role(request),
+                request.tool_interface,
+            )
+        };
+        assert_eq!(requested_role(&research), "primary");
+        assert_eq!(interface(&research), ToolInterface::CodeOnly);
+        assert_eq!(interface(&execution), ToolInterface::Direct);
+        research.tool_interface = Some(ToolInterface::Hybrid);
+        assert_eq!(interface(&research), ToolInterface::Hybrid);
+
+        agent
+            .role_tool_interfaces
+            .insert("primary".into(), ToolInterface::CodeOnly);
+        agent
+            .role_tool_interfaces
+            .insert("research_worker".into(), ToolInterface::Direct);
+        research.tool_interface = None;
+        assert_eq!(
+            agent.tool_interface_for(
+                crate::hosted::code_mode::tool_interface_role(&research),
+                None
+            ),
+            ToolInterface::Direct
+        );
     }
 
     #[test]

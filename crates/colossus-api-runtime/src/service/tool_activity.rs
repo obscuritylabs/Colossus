@@ -164,6 +164,7 @@ mod tests {
 
     fn project(contexts: &mut ToolActivityContexts, run: &str, event: RunEvent) -> ToolActivity {
         let envelope = RunEventEnvelope {
+            code_cell: None,
             schema_version: 1,
             run_id: run.into(),
             session_id: format!("session-{run}"),
@@ -177,6 +178,34 @@ mod tests {
         };
         activity
     }
+    #[test]
+    fn only_host_child_settlement_marks_an_uncertain_effect() {
+        let failed = || {
+            let mut event = complete("filesystem.read", "tool.outcome_unknown");
+            if let RunEvent::ToolCompleted { result, .. } = &mut event {
+                result.exit_code = 1;
+            }
+            event
+        };
+        let RunUpdateKind::ToolActivity { activity } = public_child_event(failed(), None) else {
+            panic!("tool update")
+        };
+        assert_eq!(activity.state, ToolActivityState::Failed);
+        let lineage = colossus_contracts::CodeCellLineage {
+            cell_id: "host-cell".into(),
+            outer_call_id: "outer".into(),
+            child_tool: "filesystem.read".into(),
+            ordinal: 2,
+        };
+        let RunUpdateKind::ToolActivity { activity } = public_child_event(failed(), Some(lineage))
+        else {
+            panic!("child update")
+        };
+        assert_eq!(activity.state, ToolActivityState::OutcomeUnknown);
+        assert_eq!(activity.parent_call_id.as_deref(), Some("outer"));
+        assert_eq!(activity.child_ordinal, Some(2));
+    }
+
     fn start(path: &str) -> RunEvent {
         RunEvent::ToolStarted {
             turn: 1,

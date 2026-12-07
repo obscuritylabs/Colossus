@@ -133,11 +133,18 @@ function boundedFeedText(
 
 function compactRun(run: Run, previous?: Run): Run {
   const retainedRun =
-    run.discoveryProof === undefined &&
-    previous?.runId === run.runId &&
-    previous.sessionId === run.sessionId &&
-    previous.discoveryProof !== undefined
-      ? { ...run, discoveryProof: previous.discoveryProof }
+    previous?.runId === run.runId && previous.sessionId === run.sessionId
+      ? {
+          ...run,
+          ...(run.discoveryProof === undefined &&
+          previous.discoveryProof !== undefined
+            ? { discoveryProof: previous.discoveryProof }
+            : {}),
+          ...(run.toolInterface === undefined &&
+          previous.toolInterface !== undefined
+            ? { toolInterface: previous.toolInterface }
+            : {}),
+        }
       : run;
   const normalizedRun = isTerminalStatus(retainedRun.status)
     ? { ...retainedRun, pendingInteractionCount: 0 }

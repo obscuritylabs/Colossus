@@ -203,6 +203,7 @@ async fn run_rust_prompt(
     let client = Colossus::connect_installed(connect).await?;
     let created = client
         .create_run(CreateRunRequest {
+            tool_interface: None,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: Vec::new(),

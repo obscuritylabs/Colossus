@@ -31,6 +31,9 @@ use std::{
 #[path = "command_approval/gateway_tests.rs"]
 mod command_gateway_tests;
 
+#[path = "gateway/code_child_receipt_tests.rs"]
+mod code_child_receipt_tests;
+
 #[path = "redaction_tests.rs"]
 mod redaction_tests;
 
@@ -2043,14 +2046,21 @@ async fn workflow_lineage_never_receives_risk_auto_approval() {
 }
 
 #[tokio::test]
-async fn workflow_and_system_mcp_calls_never_receive_risk_auto_approval() {
+async fn workflow_system_and_nested_mcp_calls_never_receive_risk_auto_approval() {
     let mut workflow = mcp_call_request("streamable_http", "http://127.0.0.1:3001/mcp", None);
     workflow.context.workflow_id = Some("workflow-1".into());
     workflow.context.workflow_hash = Some("sha256:workflow".into());
     let mut system = mcp_call_request("streamable_http", "http://127.0.0.1:3001/mcp", None);
     system.actor = system_actor("mcp-system");
 
-    for request in [workflow, system] {
+    let mut nested = mcp_call_request("streamable_http", "http://127.0.0.1:3001/mcp", None);
+    nested.context.code_cell = Some(colossus_contracts::CodeCellLineage {
+        cell_id: "cell-1".into(),
+        outer_call_id: "outer-1".into(),
+        ordinal: 1,
+        child_tool: "mcp.call".into(),
+    });
+    for request in [workflow, system, nested] {
         let approvals = Arc::new(RiskAutoApproval {
             prompts: AtomicUsize::new(0),
             notices: Mutex::new(Vec::new()),

@@ -8,6 +8,7 @@ file before extracting it.
 | --- | --- |
 | `bin/colossus-control-plane` | Control Plane server |
 | `bin/colossus-chat-anchor` | Independently administered Hosted checkpoint anchor |
+| `bin/colossus-code-evaluator` | Isolated Linux evaluator service for opt-in Hosted Code Mode |
 | `web/` | Matching browser application assets |
 | `deploy/chart/` | Helm chart, vendored dependency, and deployment examples |
 | `deploy/compose/` | Single-host Docker Compose configuration and one-time initializer; Chat enabled by default |

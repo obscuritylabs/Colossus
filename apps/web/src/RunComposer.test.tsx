@@ -8,19 +8,49 @@ import { NextPromptModeContext } from "./Appearance";
 
 it("keeps Model mode local until the connected runtime advertises prediction", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  Object.defineProperty(document, "fonts", {configurable:true,value:new EventTarget()});
-  vi.stubGlobal("fetch", vi.fn(async () => reply([])));
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: new EventTarget(),
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => reply([])),
+  );
   const container = document.createElement("div");
   const root = createRoot(container);
   const load = vi.fn(async () => null);
-  const render = async (target: FleetNode) => act(async () => root.render(
-    <NextPromptModeContext value="model"><RunComposer nodes={[target]} nodeId={target.node.node_id} busy={false} label="Message" action="Send" onSubmit={async () => true} nextPromptSource={{key:"source",output:"I can review the deployment."}} loadPromptPrediction={load} /></NextPromptModeContext>,
-  ));
+  const render = async (target: FleetNode) =>
+    act(async () =>
+      root.render(
+        <NextPromptModeContext value="model">
+          <RunComposer
+            nodes={[target]}
+            nodeId={target.node.node_id}
+            busy={false}
+            label="Message"
+            action="Send"
+            onSubmit={async () => true}
+            nextPromptSource={{
+              key: "source",
+              output: "I can review the deployment.",
+            }}
+            loadPromptPrediction={load}
+          />
+        </NextPromptModeContext>,
+      ),
+    );
   const unsupported = node("unsupported");
   await render(unsupported);
   expect(load).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Review the deployment");
-  await render({...unsupported,presence:{...unsupported.presence!,ready:true,capabilities:["composer.prediction.v1"]}});
+  await render({
+    ...unsupported,
+    presence: {
+      ...unsupported.presence!,
+      ready: true,
+      capabilities: ["composer.prediction.v1"],
+    },
+  });
   expect(load).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
@@ -113,6 +143,76 @@ async function fixture(target = node("one"), hostedProject?: string) {
     },
   };
 }
+it("keeps a strict override through capability loss and sends it only to a compatible target", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            connection_id: "connection-one",
+            kind: "result",
+            value: {
+              capabilities: ["tools.code_mode.v1"],
+              tool_interface_profiles: [
+                {
+                  role: "primary",
+                  default_interface: "direct",
+                  allowed_interfaces: ["direct", "code_only"],
+                },
+              ],
+            },
+          }),
+        ),
+    ),
+  );
+  const target = node("one");
+  const ready = {
+    ...target,
+    presence: { ...target.presence!, capabilities: ["tools.code_mode.v1"] },
+  };
+  const f = await fixture(target);
+  try {
+    const selector = () =>
+      f.container.querySelector<HTMLButtonElement>(
+        '[role="combobox"][aria-label="Tool interface"]',
+      );
+    expect(selector()?.disabled).toBe(true);
+    await f.render(ready);
+    await act(() => selector()!.click());
+    await act(() =>
+      Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find((option) => option.textContent?.includes("Code only"))!
+        .click(),
+    );
+    const input = f.container.querySelector("textarea")!;
+    await act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(input, "Summarize the changelog");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const send = () =>
+      act(async () => {
+        f.container
+          .querySelector("form")!
+          .dispatchEvent(
+            new Event("submit", { bubbles: true, cancelable: true }),
+          );
+      });
+    await f.render(target);
+    await send();
+    expect(f.onSubmit).not.toHaveBeenCalled();
+    await f.render(ready);
+    await send();
+    expect(f.onSubmit.mock.calls[0]![0].tool_interface).toBe("code_only");
+    expect(selector()?.textContent).toContain("Agent default");
+  } finally {
+    await f.close();
+  }
+});
+
 it("sends explicit bounded Research settings through the existing run contract", async () => {
   const fetch = vi.fn(async (_path: string, _options: RequestInit) =>
     reply(["research.create"]),

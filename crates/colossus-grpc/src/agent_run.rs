@@ -139,6 +139,32 @@ pub struct AgentRunServiceAdapter {
 }
 
 impl AgentRunServiceAdapter {
+    async fn admit_run(
+        &self,
+        request: Request<CreateRunRequest>,
+        method: &'static str,
+    ) -> Result<Response<CreateRunResponse>, Status> {
+        let caller = caller_context(&request)?.clone();
+        let span = public_rpc_span(&request, &caller, method);
+        let result = async {
+            let caller =
+                caller.with_remote_trace_context(colossus_observability::current_trace_context());
+            let request = create_request(&caller, request.into_inner())?;
+            let response = self
+                .api
+                .create_run(&caller, request)
+                .await
+                .map_err(api_status)?;
+            Ok(Response::new(CreateRunResponse {
+                run: Some(proto_run(response.run)?),
+            }))
+        }
+        .instrument(span.clone())
+        .await;
+        record_rpc_result(&span, &result);
+        result
+    }
+
     pub(crate) fn with_watch_slots(mut self, slots: Arc<Semaphore>) -> Self {
         self.watch_slots = slots;
         self
@@ -412,25 +438,33 @@ impl AgentRunService for AgentRunServiceAdapter {
         &self,
         request: Request<CreateRunRequest>,
     ) -> Result<Response<CreateRunResponse>, Status> {
-        let caller = caller_context(&request)?.clone();
-        let span = public_rpc_span(&request, &caller, "CreateRun");
-        let result = async {
-            let caller =
-                caller.with_remote_trace_context(colossus_observability::current_trace_context());
-            let request = create_request(&caller, request.into_inner())?;
-            let response = self
-                .api
-                .create_run(&caller, request)
-                .await
-                .map_err(api_status)?;
-            Ok(Response::new(CreateRunResponse {
-                run: Some(proto_run(response.run)?),
-            }))
+        if request.get_ref().tool_interface.is_some() {
+            return Err(Status::invalid_argument(
+                "use CreateRunWithToolInterface for an explicit tool interface",
+            ));
         }
-        .instrument(span.clone())
-        .await;
-        record_rpc_result(&span, &result);
-        result
+        self.admit_run(request, "CreateRun").await
+    }
+
+    async fn create_run_with_tool_interface(
+        &self,
+        request: Request<colossus_api_proto::v1alpha1::CreateRunWithToolInterfaceRequest>,
+    ) -> Result<Response<colossus_api_proto::v1alpha1::CreateRunWithToolInterfaceResponse>, Status>
+    {
+        let (metadata, extensions, wrapper) = request.into_parts();
+        let create = wrapper
+            .request
+            .filter(|create| create.tool_interface.is_some())
+            .ok_or_else(|| Status::invalid_argument("an explicit tool interface is required"))?;
+        let response = self
+            .admit_run(
+                Request::from_parts(metadata, extensions, create),
+                "CreateRunWithToolInterface",
+            )
+            .await?;
+        Ok(response.map(|response| {
+            colossus_api_proto::v1alpha1::CreateRunWithToolInterfaceResponse { run: response.run }
+        }))
     }
 
     async fn get_run(
@@ -1001,6 +1035,7 @@ fn create_request(
         })
         .transpose()?;
     let request = CoreCreateRunRequest {
+        tool_interface: request.tool_interface.map(|value| value.parse().map_err(|_| invalid(caller, "tool_interface", "unknown tool interface"))).transpose()?,
         model_profile: request.model_profile,
         reasoning_effort: request.reasoning_effort.map(|effort| {
             serde_json::from_value(serde_json::Value::String(effort))
@@ -1252,6 +1287,7 @@ fn proto_run(value: CoreRun) -> Result<Run, Status> {
         }
     };
     Ok(Run {
+        tool_interface: Some(value.tool_interface.as_str().into()),
         run_id: value.id,
         plugin_skill_ids: value.skill_ids,
         session_id: value.session_id,
@@ -1568,6 +1604,8 @@ async fn proto_update(
                 CoreToolActivityState::OutcomeUnknown => ToolActivityState::OutcomeUnknown,
             };
             run_update::Update::ToolActivity(ToolActivity {
+                parent_call_id: activity.parent_call_id,
+                child_ordinal: activity.child_ordinal,
                 call_id: activity.call_id,
                 tool_name: activity.tool_name,
                 state: state as i32,
@@ -1914,6 +1952,7 @@ mod tests {
             let error = create_request(
                 &caller,
                 CreateRunRequest {
+                    tool_interface: None,
                     model_profile: None,
                     reasoning_effort: None,
                     input: Vec::new(),
@@ -1941,6 +1980,7 @@ mod tests {
         let error = create_request(
             &caller(),
             CreateRunRequest {
+                tool_interface: None,
                 model_profile: None,
                 reasoning_effort: None,
                 input: (0..=MAX_CREATE_INPUT_PARTS)

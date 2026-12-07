@@ -127,10 +127,48 @@ pub struct Actor {
     pub id: String,
 }
 
+/// Host-issued identity of a nested tool call within a single code evaluation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeCellLineage {
+    /// Opaque, host-issued identity for this evaluator invocation.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cell_id: String,
+    /// Provider call that started the cell.
+    pub outer_call_id: String,
+    /// One-based host-assigned child ordinal.
+    pub ordinal: u32,
+    /// Canonical child tool name.
+    pub child_tool: String,
+}
+
+impl CodeCellLineage {
+    /// Bounded plain-text attribution for an approval of the concrete child action.
+    pub fn approval_label(&self) -> String {
+        fn identifier(value: &str) -> String {
+            value
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+                .take(128)
+                .collect()
+        }
+        format!(
+            "{} · child {} of code cell {} (parent call {})",
+            identifier(&self.child_tool),
+            self.ordinal,
+            identifier(&self.cell_id),
+            identifier(&self.outer_call_id)
+        )
+    }
+}
+
 /// Correlation identifiers copied through journal, policy, and workflow events.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionContext {
+    /// Parent evaluator identity when this operation runs inside a code cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_cell: Option<CodeCellLineage>,
     /// Remaining verified-image capacity for this pending tool turn. This
     /// trusted dispatch hint is recomputed from canonical messages, never journaled.
     #[serde(skip)]

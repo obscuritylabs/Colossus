@@ -11,6 +11,16 @@ pub struct ProviderTurnOptions {
     pub agent_options: colossus_contracts::WorkflowAgentOptions,
 }
 
+/// Current host-authorized tool catalog before model-facing projection. This is
+/// transient proof for protected replay across compatible presentation changes.
+#[derive(Clone, Copy, Debug)]
+pub struct ProviderReplayToolScope<'a> {
+    /// Effective interface resolved by the agent for this turn.
+    pub interface: colossus_contracts::ToolInterface,
+    /// Complete already-qualified catalog, including tools hidden by Code-only.
+    pub eligible: &'a [colossus_contracts::ModelToolDefinition],
+}
+
 /// Exact transient image bytes resolved only inside a permit-bearing provider adapter.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedRunInputImage {
@@ -139,6 +149,19 @@ pub trait ModelProvider: Send + Sync {
         _allow_tool_evidence: bool,
     ) -> Result<Option<ProviderContinuationRequest>, ModelProviderError> {
         Ok(None)
+    }
+    /// Select a continuation with the agent's current, complete tool ceiling.
+    /// Providers without their own scope-aware replay retain their existing behavior.
+    fn continuation_request_with_tool_scope(
+        &self,
+        role: &str,
+        request: &ModelRequest,
+        context: &ExecutionContext,
+        options: &colossus_contracts::WorkflowAgentOptions,
+        allow_tool_evidence: bool,
+        _tool_scope: ProviderReplayToolScope<'_>,
+    ) -> Result<Option<ProviderContinuationRequest>, ModelProviderError> {
+        self.continuation_request_with_options(role, request, context, options, allow_tool_evidence)
     }
     /// Conservatively budget private continuation bytes absent from this exact request.
     /// Implementations may exclude duplicated canonical metadata only after verifying

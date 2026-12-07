@@ -12,11 +12,17 @@ impl HostedExecution {
         let home = colossus_home::ColossusHome::ensure_at(&deployment.home)
             .map_err(|_| "hosted chat state unavailable")?;
         let shared = shared::SharedChat::open(&deployment, database)?;
+        let evaluator = deployment
+            .code_evaluator
+            .clone()
+            .map(EvaluatorClient::load)
+            .transpose()?;
         let mut host = Self {
             root: home.confined_root().clone(),
             repo,
             projects: RwLock::new(BTreeMap::new()),
             deployment,
+            evaluator,
             live: Mutex::new(BTreeMap::new()),
             lifecycle: Mutex::new(()),
             shared,
@@ -352,11 +358,34 @@ impl HostedExecution {
             codex_auth,
             shared: shared_runtime,
         };
+        let execution_fence = self
+            .shared
+            .as_ref()
+            .zip(lease.as_ref())
+            .map(|(shared, lease)| {
+                Arc::new(shared::SqlFence {
+                    sql: shared.sql.clone(),
+                    lease: lease.clone(),
+                }) as Arc<dyn colossus_ports::RuntimeExecutionFence>
+            });
+        let evaluator = self.evaluator.as_ref().map(|client| {
+            client.bind(
+                caller.project_id().into(),
+                caller.subject().into(),
+                lease.as_ref().map_or(0, |lease| lease.generation),
+                execution_fence.clone(),
+            )
+        });
+        let runtime_evaluator = evaluator
+            .as_ref()
+            .map(|evaluator| evaluator.clone() as Arc<dyn colossus_ports::CodeModeEvaluator>);
         let runtime = Arc::new(
-            tokio::task::spawn_blocking(move || ChatRuntime::open(options))
-                .await
-                .map_err(|_| CloudError::Storage)?
-                .map_err(|_| CloudError::Storage)?,
+            tokio::task::spawn_blocking(move || {
+                ChatRuntime::open_with_evaluator(options, runtime_evaluator)
+            })
+            .await
+            .map_err(|_| CloudError::Storage)?
+            .map_err(|_| CloudError::Storage)?,
         );
         let node = self
             .register_target_roles(
@@ -404,6 +433,8 @@ impl HostedExecution {
             project_id: caller.project_id().into(),
             user_id: caller.subject().into(),
             runtime,
+            evaluator,
+            execution_fence,
             node_id,
             shutdown,
             worker: Mutex::new(None),
@@ -412,7 +443,10 @@ impl HostedExecution {
             last_used: std::sync::Mutex::new(std::time::Instant::now()),
             operations: std::sync::atomic::AtomicUsize::new(0),
         });
-        let capabilities = super::pool::capabilities();
+        let code_mode = live.code_mode_ready().await.unwrap_or(false);
+        let tool_interface_profiles = live.tool_interface_profiles(&node, code_mode);
+        let capabilities =
+            super::pool::capabilities(super::code_mode::advertises_code(&tool_interface_profiles));
         self.start_worker(
             state,
             live.clone(),
@@ -422,6 +456,7 @@ impl HostedExecution {
                 plugins: None,
                 capabilities,
                 model_profiles,
+                tool_interface_profiles,
             },
         )
         .await?;
