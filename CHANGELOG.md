@@ -8,6 +8,66 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-07
+
+### Highlights
+
+- Code Mode lets an agent call tools from JavaScript, process their results in a
+  cell, and return a short answer. Choose `hybrid` to offer both direct tools
+  and the evaluator, or `code-only` to expose just the evaluator. Existing
+  configurations use direct tools by default.
+- An agent can write a helper, run it, and reuse its files in later cells of
+  the same run. Isolated execution uses a scratch directory. To run a helper
+  against the host project, the session must acknowledge `danger_full_access`,
+  the agent must have a shell grant, and the call must select the host target.
+- On Ubuntu, run `colossus sandbox doctor` if the agent has a shell grant but
+  cannot see the isolated workspace. It checks whether the installed executable
+  can protect restricted paths. [Ubuntu workspace sandbox setup](https://github.com/obscuritylabs/Colossus/blob/v0.16.0/docs/get-started/install-options.md#ubuntu-workspace-sandbox)
+- On a fresh Control Plane installation, an administrator can create the first
+  project from the web app. When configured for two zones, the Helm chart
+  preserves zone spread during rolling upgrades.
+
+<!-- colossus:release-notes base=v0.15.1 -->
+
+### Merged changes
+
+#### Added
+
+- add opt-in code mode for agent runs ([0badd62](https://github.com/obscuritylabs/Colossus/commit/0badd62827300fcb0f79e6e101668c32c1aaf06a))
+- **agent:** run Code Mode helpers in persistent workspaces ([f84accf](https://github.com/obscuritylabs/Colossus/commit/f84accffe1609c128f093406ddf3f6af1043dedb))
+
+#### Fixed
+
+- **web:** allow administrators to create the first project ([05998f0](https://github.com/obscuritylabs/Colossus/commit/05998f030f1674dc2e29a7eb234aabd4d7f59c8a))
+- **helm:** preserve zone spread across rolling upgrades ([ee30f90](https://github.com/obscuritylabs/Colossus/commit/ee30f909f4b9d1ef8498a2d4570f906961050d93))
+- **runtime:** archive idle sessions with unknown shell outcomes ([6b8869e](https://github.com/obscuritylabs/Colossus/commit/6b8869e871243cbb55398478ff8b1c833acec8a4))
+- **provider:** allow ten automatic HTTP retries ([ddee888](https://github.com/obscuritylabs/Colossus/commit/ddee888e874538b7ebd729a5e152c49e410b9837))
+- **tui:** keep session history available during catalog rebuilds ([66ca3f9](https://github.com/obscuritylabs/Colossus/commit/66ca3f91653ce71746fca7e4a3688df8e5a9cf78))
+- **auth:** prepare private Codex sign-in homes ([99aa959](https://github.com/obscuritylabs/Colossus/commit/99aa9595feeda84c8bea7c334425ae29b960b67a))
+- **agent:** improve Code Mode discovery and compute recovery ([0f2494b](https://github.com/obscuritylabs/Colossus/commit/0f2494b4a4bfc76a06ec17644a6af10cd30458f9))
+- **code-mode:** complete workspace execution and client admission ([19a79d5](https://github.com/obscuritylabs/Colossus/commit/19a79d509361d253b00078a44e73b575dd4b27f7))
+- **sandbox:** launch helpers from the running Linux image ([9071896](https://github.com/obscuritylabs/Colossus/commit/9071896858b2eb53fee7eed01bdb2d2399b30c12))
+- **code-mode:** verify native workspace isolation before offering execution ([723afb8](https://github.com/obscuritylabs/Colossus/commit/723afb89c5319415edb22ba31bc5d0efc3a547e7))
+
+#### Security
+
+- **deps:** require patched serde\_json across Rust builds ([8cfe4ea](https://github.com/obscuritylabs/Colossus/commit/8cfe4ea49644f541df0e9beca5194d0560c0fb14))
+
+#### Changed
+
+- **desktop:** extract run preparation and connected capabilities ([f81c734](https://github.com/obscuritylabs/Colossus/commit/f81c73493bac2dff1d4ca97a16fc17ebbd4d1231))
+
+#### Maintenance
+
+- **policy:** bind reviewed Helm rollout test source ([db7d376](https://github.com/obscuritylabs/Colossus/commit/db7d3765123454058798ff9b59d051911fc0c0ed))
+- **sidecar:** watch durable Windows run completion ([933dc72](https://github.com/obscuritylabs/Colossus/commit/933dc72b91a14fdbe16bfeb9697c4c657a65d04a))
+
+**Source:** [723afb8](https://github.com/obscuritylabs/Colossus/commit/723afb89c5319415edb22ba31bc5d0efc3a547e7)
+
+**Full changelog:** [v0.15.1...v0.16.0](https://github.com/obscuritylabs/Colossus/compare/v0.15.1...v0.16.0)
+
+<!-- /colossus:release-notes -->
+
 ## [0.15.1] - 2026-12-04
 
 ### Highlights
