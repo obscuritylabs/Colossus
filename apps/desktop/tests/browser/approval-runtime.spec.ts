@@ -76,6 +76,13 @@ for (const invocation of ["foreground", "managed", "code"] as const) {
           // seven-second cleanup reserve; don't spend that headroom on test sleep.
           outcome === "allow" && !codeMode && process.platform !== "win32",
         );
+        if (codeMode) {
+          const helper =
+            process.platform === "win32"
+              ? "[System.IO.File]::WriteAllText('cell-helper.ps1', '[System.IO.File]::AppendAllText(''helper-proof.txt'', ''reused'' + [char]10)'); $helper = [scriptblock]::Create([System.IO.File]::ReadAllText('cell-helper.ps1')); & $helper; & $helper; "
+              : "printf '%s\\n' 'echo reused >> helper-proof.txt' > cell-helper.sh; sh ./cell-helper.sh; sh ./cell-helper.sh; ";
+          script = helper + script;
+        }
         if (outcome === "always") {
           // Keep this case literal: the other cases intentionally exercise
           // credential/dynamic-expression redaction, which cannot be remembered.
@@ -374,6 +381,11 @@ for (const invocation of ["foreground", "managed", "code"] as const) {
             outcome: "Known",
           });
           if (codeMode) {
+            expect(
+              (await readFile(join(workspace, "helper-proof.txt"), "utf8"))
+                .trim()
+                .split(/\r?\n/u),
+            ).toEqual(["reused", "reused"]);
             // Nested completion exposes the outcome and lineage. The worker
             // keeps the child's raw result out of the public run feed.
             expect(completed!.preview).toBeNull();

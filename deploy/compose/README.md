@@ -59,4 +59,6 @@ Agents receive no Docker socket or native host execution.
 Developers can run `node smoke.cjs` with Node 22+ against a fresh Echo demo to
 verify HTTPS, authentication and streaming. With Code Mode enabled it requests
 a Code-only run. Run the command again after a restart to verify the same task
-and assistant response.
+and assistant response. The source Compose acceptance workflow starts a loopback
+model fixture that issues a Code-only cell. The check requires the result of a
+nested Echo call in the assistant response and reads that result after restart.

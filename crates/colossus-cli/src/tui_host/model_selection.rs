@@ -26,6 +26,30 @@ pub(super) struct ModelSelection {
 }
 
 impl ModelSelection {
+    pub(super) fn apply_interface_model(
+        &self,
+        profile: &mut colossus_contracts::ToolInterfaceProfile,
+        models: &[ProviderRoute],
+    ) {
+        let selected = self.terminal.as_ref().map(|(_, route)| route).or_else(|| {
+            self.configured_profile()
+                .and_then(|name| models.iter().find(|route| route.model_profile == name))
+        });
+        if selected.is_some_and(|route| route.capabilities.tool_calls) {
+            if !profile.model_override_interfaces.is_empty() {
+                profile
+                    .allowed_interfaces
+                    .clone_from(&profile.model_override_interfaces);
+                profile.unavailable_reason = None;
+            }
+        } else if selected.is_some() || self.configured_profile().is_some() {
+            profile
+                .allowed_interfaces
+                .retain(|value| *value == colossus_contracts::ToolInterface::Direct);
+            profile.unavailable_reason = Some("The selected model cannot call tools.".into());
+        }
+    }
+
     pub(super) fn for_linked_send(self) -> Result<RecoverySendModel, String> {
         if self.transient_model().is_some() {
             return Err("This model selection is specific to the original conversation. Run /session recover open and select the model there before sending.".into());
@@ -515,6 +539,7 @@ mod tests {
         use colossus_contracts::{ToolInterface, ToolInterfaceProfile};
         let selections = ModelSelections::default();
         let profile = ToolInterfaceProfile {
+            model_override_interfaces: Vec::new(),
             role: "primary".into(),
             default_interface: ToolInterface::Direct,
             allowed_interfaces: vec![ToolInterface::Direct, ToolInterface::CodeOnly],
@@ -603,6 +628,33 @@ mod tests {
             model_profile: Some(profile.into()),
             reasoning_effort: None,
         }
+    }
+
+    #[test]
+    fn selected_model_uses_only_interfaces_granted_by_the_server() {
+        use colossus_contracts::{ToolInterface as I, ToolInterfaceProfile};
+        let baseline = ToolInterfaceProfile {
+            role: "primary".into(),
+            default_interface: I::CodeOnly,
+            allowed_interfaces: vec![I::Direct],
+            model_override_interfaces: vec![I::Direct, I::CodeOnly],
+            unavailable_reason: Some("Default model cannot call tools.".into()),
+        };
+        let selected = ModelSelection {
+            options: options("alternate"),
+            ..Default::default()
+        };
+        let mut model = route("alternate");
+        let mut choices = baseline.clone();
+        selected.apply_interface_model(&mut choices, &[model.clone()]);
+        assert_eq!(choices.allowed_interfaces, [I::Direct]);
+        model.capabilities.tool_calls = true;
+        selected.apply_interface_model(&mut choices, &[model.clone()]);
+        assert_eq!(choices.allowed_interfaces, [I::Direct, I::CodeOnly]);
+        let mut restricted = baseline;
+        restricted.model_override_interfaces.clear();
+        selected.apply_interface_model(&mut restricted, &[model]);
+        assert_eq!(restricted.allowed_interfaces, [I::Direct]);
     }
 
     #[test]

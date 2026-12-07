@@ -472,7 +472,7 @@ impl AgentService {
             tools: if recovery_tools_held {
                 Vec::new()
             } else {
-                project_tool_interface(&definitions, interface)
+                self.project_run_tools(&definitions, interface, &context)
             },
             max_output_tokens: None,
         };
@@ -608,7 +608,7 @@ impl AgentService {
             let mut turn_definitions = if recovery_tools_held || recovering_tool_evidence {
                 Vec::new()
             } else {
-                project_tool_interface(&turn_eligible, interface)
+                self.project_run_tools(&turn_eligible, interface, &context)
             };
             let mut turn_offered_tools = turn_definitions
                 .iter()
@@ -1572,9 +1572,12 @@ impl AgentService {
                             .sum::<u64>(),
                     ),
                 });
+                let workspace = crate::code_mode::offered_workspace(&turn_definitions, || {
+                    self.workspace_target(&context)
+                });
                 let validation = if turn_offered_tools.contains(call.name.as_str()) {
                     if call.name == colossus_tools::CODE_EXEC {
-                        colossus_tools::code_cell_request(&call).map(|_| ())
+                        crate::code_mode::validate_offered_cell(&call, workspace)
                     } else {
                         self.tools.validate(&call).and_then(|_| {
                             validate_plan_write_once(
@@ -1730,6 +1733,7 @@ impl AgentService {
                                     &turn_eligible,
                                     control.expect("run owns a control"),
                                     crate::code_mode::CodeCellRun {
+                                        workspace,
                                         dispatch_call_id: &call.call_id,
                                         budget: &mut call_budget,
                                         stream_id: &stream_id,

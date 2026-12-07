@@ -49,7 +49,11 @@ pub(super) fn check(repository: &Repository, base: &str) -> Result<(), String> {
         .run()?;
     check_typescript(repository)?;
     check_python(repository)?;
-    check_go(repository)
+    check_go(repository)?;
+    repository
+        .task("sh")
+        .arg("sdk/scripts/check-explicit-interface")
+        .run()
 }
 
 fn install_toolchains(repository: &Repository) -> Result<(), String> {

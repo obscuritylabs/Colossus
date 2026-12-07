@@ -103,6 +103,25 @@ pub trait ToolRegistry: Send + Sync {
     fn validate(&self, call: &ToolCall) -> Result<ToolSpec, ToolError>;
 }
 
+/// The owning runtime selects OS placement and mediates byte-preserving file transfers.
+#[async_trait]
+pub trait CodeWorkspaceOwner: Send + Sync {
+    /// Supported OS target for this session. Host authority still requires an explicit request.
+    fn target(&self, context: &ExecutionContext)
+    -> Option<colossus_contracts::CodeWorkspaceTarget>;
+
+    /// Read authorized bytes after the ordinary filesystem release decision.
+    async fn read(&self, call: &ToolCall, context: ExecutionContext) -> Result<Vec<u8>, ToolError>;
+
+    /// Atomically publish exactly the previously released bytes under a separate write permit.
+    async fn write(
+        &self,
+        call: &ToolCall,
+        context: ExecutionContext,
+        bytes: Vec<u8>,
+    ) -> Result<(), ToolError>;
+}
+
 /// Execute a previously validated tool call.
 #[async_trait]
 pub trait ToolExecutor: Send + Sync {

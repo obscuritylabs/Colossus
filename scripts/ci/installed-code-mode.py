@@ -9,7 +9,7 @@ import tempfile
 from threading import Thread
 
 
-def run_profile(binary, directory, mode):
+def run_profile(binary, directory, mode, target=None):
     calls = []
     errors = []
     helper = """
@@ -24,6 +24,26 @@ def run_profile(binary, directory, mode):
         return await upperEcho(detail.name);
     """
     source = helper + ('return await upperEcho("echo");' if mode == "code-only" else discover)
+    cells = [({"code": source}, "VERIFIED CELL")]
+    tools = ["echo"]
+    if target:
+        if os.name == "nt":
+            shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+            filename, argv, program = "helper.cmd", [str(shell), "/d", "/c", "helper.cmd"], "@echo off\r\necho "
+        else:
+            shell = Path("/bin/sh")
+            filename, argv, program = "helper.sh", [str(shell), "helper.sh"], "echo "
+        tools = ["filesystem.read", "filesystem.write", "shell.run"]
+        options = {"op": "workspace", "target": target}
+        execute = "return (await workspace.exec(" + json.dumps({
+            "argv": argv, "justification": "Run the installed package acceptance helper."
+        }) + ")).stdout.trim();"
+        cells = []
+        for revision, write_mode in [("one", "create"), ("two", "overwrite")]:
+            content = program + "revision-" + revision + "\n"
+            write = f"await workspace.writeText({json.dumps(filename)}, {json.dumps(content)}, {json.dumps(write_mode)});"
+            cells.append(({**options, "code": write + execute}, "revision-" + revision))
+        cells.append(({**options, "code": execute}, "revision-two"))
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -38,16 +58,20 @@ def run_profile(binary, directory, mode):
                 expected = ["code_exec"] if mode == "code-only" else ["code_exec", "echo"]
                 if names != expected:
                     raise ValueError(f"provider-visible catalog {names} differs from {expected}")
-                if not calls:
+                turn = len(calls)
+                if target is None and turn == 0:
                     if mode == "code-only" and "echo({text:string})" not in request["tools"][0]["function"]["description"]:
                         raise ValueError("the initial evaluator declaration omitted the eligible echo signature")
-                    delta = {"tool_calls": [{"index": 0, "id": "installed-cell", "type": "function",
-                                              "function": {"name": "code_exec", "arguments": json.dumps({"code": source})}}]}
+                if turn:
+                    previous = [m for m in request["messages"] if m.get("role") == "tool"
+                                and m.get("tool_call_id") == f"installed-cell-{turn - 1}"]
+                    if len(previous) != 1 or cells[turn - 1][1] not in json.dumps(previous[0]["content"]):
+                        raise ValueError(f"missing computed result from cell {turn - 1}")
+                if turn < len(cells):
+                    delta = {"tool_calls": [{"index": 0, "id": f"installed-cell-{turn}", "type": "function",
+                                              "function": {"name": "code_exec", "arguments": json.dumps(cells[turn][0])}}]}
                     reason = "tool_calls"
                 else:
-                    messages = [m for m in request["messages"] if m.get("role") == "tool"]
-                    if len(calls) != 1 or not any("VERIFIED CELL" in json.dumps(m["content"]) for m in messages):
-                        raise ValueError("provider did not receive the computed nested-tool result")
                     delta, reason = {"content": "worker verified"}, "stop"
                 calls.append(reason)
                 event = {"id": "fixture", "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
@@ -68,10 +92,10 @@ def run_profile(binary, directory, mode):
         empty_path.mkdir()
         cli_env = {**os.environ, "PATH": str(empty_path), "COLOSSUS_HOME": str(directory / "home")}
         config = directory / "config.json"
-        config.write_text(json.dumps({
+        settings = {
             "schemaVersion": 3,
             "storage": {"path": str(directory / "state.redb"), "keys": {"kind": "none"}},
-            "access": {"profile": "pinned", "tools": {"include": ["echo"]},
+            "access": {"profile": "pinned", "tools": {"include": tools},
                        "actions": {"allow": ["provider.openai.chat", "code.output.release"]}},
             "policy": {"kind": "built_in", "require_post_effect": True},
             "providers": {"profiles": {"fixture": {"kind": "open_ai_compatible", "baseUrl": origin + "/v1", "timeoutMs": 10000}}},
@@ -80,27 +104,40 @@ def run_profile(binary, directory, mode):
             "sandbox": {"backend": "native", "profile": "installed-code-worker", "allowBrokerFallback": False,
                         "networkDestinations": [origin], "timeoutMs": 10000, "maxOutputBytes": 1048576,
                         "maxProcesses": 1, "maxMemoryBytes": 67108864, "maxConcurrency": 1},
-        }), encoding="utf-8")
+        }
+        if target:
+            settings["access"]["actions"]["allow"].extend(tools)
+            backend = "danger_full_access" if target == "host" else "windows_job" if os.name == "nt" else "native"
+            settings["sandbox"].update({
+                "backend": backend, "profile": "installed-host" if target == "host" else "workspace-development",
+                "acknowledgeDangerFullAccess": target == "host",
+                "executables": [str(shell.resolve(strict=True))], "timeoutMs": 30000,
+                "maxProcesses": 8, "maxMemoryBytes": 268435456,
+            })
+            cli_env["SHELL"] = str(shell)
+        config.write_text(json.dumps(settings), encoding="utf-8")
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             result = subprocess.run([binary, "--config", config, "--tool-interface", mode, "run",
-                                     "Verify the installed worker", "--stream", "--max-turns", "4"],
-                                    cwd=directory, capture_output=True, text=True, timeout=90,
+                                     "Verify the installed worker", "--stream", "--max-turns", "5"],
+                                    cwd=directory, capture_output=True, encoding="utf-8", timeout=180,
                                     env=cli_env)
         finally:
             server.shutdown()
             thread.join()
-        if errors or result.returncode != 0 or calls != ["tool_calls", "stop"]:
-            raise RuntimeError(f"{mode} failed ({calls}, {errors}): {result.stderr[-1500:]}")
+        if errors or result.returncode != 0 or calls != ["tool_calls"] * len(cells) + ["stop"]:
+            raise RuntimeError(f"{target or mode} failed ({calls}, {errors}): {result.stderr[-1500:]}")
+        if target and (directory / filename).exists() != (target == "host"):
+            raise RuntimeError(f"helper was written to the wrong execution target for {target}")
         if json.loads(result.stdout)["output"] != "worker verified":
             raise RuntimeError(f"{mode} final output differs")
         audit = subprocess.run([binary, "--config", config, "audit", "verify"], cwd=directory, check=True,
-                               capture_output=True, text=True, timeout=30,
+                               capture_output=True, encoding="utf-8", timeout=30,
                                env=cli_env)
         if json.loads(audit.stdout)["last_sequence"] < 1:
             raise RuntimeError("installed code-mode journal is empty")
-        print(f"{mode}: installed worker, expected catalog, nested echo, returned result and audit verified")
+        print(f"{target or mode}: installed worker, expected catalog, computed result and audit verified")
 
 
 if __name__ == "__main__":
@@ -114,3 +151,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cm-", dir=temp_root) as tmp:
         for profile in ("code-only", "hybrid"):
             run_profile(executable, root / Path(tmp).name / profile, profile)
+        for target in ("isolated", "host"):
+            run_profile(executable, root / Path(tmp).name / target, "code-only", target)

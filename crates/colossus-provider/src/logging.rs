@@ -106,6 +106,7 @@ pub(super) fn safe_identifier(value: &str) -> &str {
 
 fn failure_metadata(error: &ExecutionError) -> (&'static str, Option<u16>, bool) {
     match error {
+        ExecutionError::AuthorityRevoked => ("authority_revoked", None, false),
         ExecutionError::ProviderRejected(failure) => {
             (failure.reason.code(), failure.http_status, false)
         }

@@ -1,0 +1,17 @@
+# Test fixture started only by source acceptance, in the controller's loopback namespace.
+services:
+  test-model:
+    image: node:22.18.0-bookworm-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e
+    network_mode: service:control-plane
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes: [./test-model.cjs:/test-model.cjs:ro]
+    command: [node, /test-model.cjs]
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, node, -e, "require('net').connect(18972,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 20

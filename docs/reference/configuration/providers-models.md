@@ -459,6 +459,13 @@ further restrict the available choices.
 A caller can select a permitted override when creating a run. Successful
 admission freezes the effective choice. See [agent runs](../../use/agent-runs.md#choose-the-tool-interface-for-a-run).
 
+An `access.tools.exclude` selector matching `code.exec` disables the evaluator
+for all callers. Managed Desktop and new CLI Fleet applications receive Code
+Mode with Development or Allow all access. With Pinned access, include
+`code.exec` explicitly or with a matching selector. The CLI operator and
+manually enrolled applications with an explicit evaluator grant can continue to
+use Code Mode with legacy Pinned configurations that omit its selector.
+
 ## Role routing
 
 `models.roles` maps a fixed logical role to a model profile. `primary` is required. An

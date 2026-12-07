@@ -10,8 +10,12 @@ import {
 
 /** Release bounded authenticated metadata; never read worker configuration in the renderer. */
 export function modelProfiles(
-  profiles: readonly (Omit<ModelProfileView, "reasoningEffort"> & {
+  profiles: readonly (Omit<
+    ModelProfileView,
+    "reasoningEffort" | "toolCalls"
+  > & {
     reasoningEffort?: string | undefined;
+    toolCalls?: boolean | undefined;
   })[],
 ): ModelProfileView[] {
   const seen = new Set<string>();
@@ -28,6 +32,9 @@ export function modelProfiles(
     })
     .map((profile) => ({
       profile: profile.profile,
+      ...(typeof profile.toolCalls === "boolean"
+        ? { toolCalls: profile.toolCalls }
+        : {}),
       model: profile.model.slice(0, 256),
       provider: profile.provider.slice(0, 128),
       providerProfile: profile.providerProfile.slice(0, 128),

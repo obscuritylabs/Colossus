@@ -31,6 +31,7 @@ mod user_inventory;
 pub struct CloudRepository {
     pub(super) store: Arc<dyn CloudStore>,
     lease: Option<ConnectionLease>,
+    reconcile_only: bool,
     ingest: Arc<tokio::sync::Semaphore>,
 }
 pub(super) enum Write {
@@ -44,15 +45,15 @@ impl CloudRepository {
         Ok(Self {
             store,
             lease: None,
+            reconcile_only: false,
             ingest: Arc::new(tokio::sync::Semaphore::new(12)),
         })
     }
     /// Bind every mutation to the exact active connection generation.
     pub fn with_lease(&self, lease: ConnectionLease) -> Self {
         Self {
-            store: self.store.clone(),
             lease: Some(lease),
-            ingest: self.ingest.clone(),
+            ..self.clone()
         }
     }
     /// Probe cloud database readiness without releasing project payloads.

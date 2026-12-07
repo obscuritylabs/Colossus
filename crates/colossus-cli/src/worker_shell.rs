@@ -1,4 +1,28 @@
 use super::*;
+use colossus_contracts::{ToolInterface, ToolInterfaceProfile};
+
+pub(super) fn worker_interface_profiles(
+    ping: &Value,
+    launch: Option<ToolInterface>,
+) -> Result<(ToolInterfaceProfile, ToolInterface), String> {
+    let value = ping
+        .get("tool_interface_profiles_v2")
+        .or_else(|| ping.get("tool_interface_profiles"))
+        .ok_or("Update the worker to select a tool interface.")?;
+    let profiles: Vec<ToolInterfaceProfile> = serde_json::from_value(value.clone())
+        .map_err(|_| "The worker returned an invalid tool interface catalog.")?;
+    let research = profiles
+        .iter()
+        .find(|p| p.role == "research_worker")
+        .ok_or("The worker has no Research tool interface profile.")?
+        .default_interface;
+    let mut primary = profiles
+        .into_iter()
+        .find(|p| p.role == "primary")
+        .ok_or("The worker has no primary tool interface profile.")?;
+    primary.default_interface = launch.unwrap_or(primary.default_interface);
+    Ok((primary, launch.unwrap_or(research)))
+}
 
 pub(super) fn worker_probe_allows_embedded_fallback(
     error: &colossus_worker::WorkerError,
@@ -74,6 +98,7 @@ pub(super) async fn worker_line_runner(
     let mut sticky_skills = Vec::<String>::new();
     let mut pending_line = None::<String>;
     let mut plan_state = LinePlanState::default();
+    let mut interfaces = BTreeMap::new();
     println!(
         "Colossus Rust line runner via authenticated worker. mode=execute; Type /help for commands."
     );
@@ -159,6 +184,31 @@ pub(super) async fn worker_line_runner(
                 continue;
             }
         }
+        if let Some(argument) = line_interface_argument(line) {
+            let ping = client.ping().await?;
+            let status = worker_interface_profiles(&ping, client.default_tool_interface())
+                .and_then(|(primary, research)| {
+                    line_interface_command(
+                        &mut interfaces,
+                        &active_session_id,
+                        argument,
+                        &primary,
+                        research,
+                    )
+                });
+            match status {
+                Ok(status) => print_json(&status)?,
+                Err(error) => eprintln!("{error}"),
+            }
+            continue;
+        }
+        let selected_client;
+        let client = if let Some(interface) = interfaces.get(&active_session_id) {
+            selected_client = client.clone().with_tool_interface(Some(*interface));
+            &selected_client
+        } else {
+            client
+        };
         if handle_worker_line_plan(
             client,
             line,

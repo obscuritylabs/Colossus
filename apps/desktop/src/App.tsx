@@ -107,7 +107,11 @@ import { useDictation } from "./use-dictation";
 import { invoke } from "@tauri-apps/api/core";
 import { useNextPrompt } from "@colossus/ui/conversation";
 import type { NextPromptPrediction } from "@colossus/ui/conversation";
-import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
+import {
+  effectiveToolInterfaceProfile,
+  canUseToolInterface,
+  type ToolInterface,
+} from "@colossus/ui/lib/tool-interface";
 import "@colossus/ui/styles/next-prompt.css";
 import { useDesktopPreferences } from "./DesktopPreferencesProvider";
 import { useAppshots } from "./useAppshots";
@@ -1245,8 +1249,14 @@ export default function App() {
     mode === "research" && planRevision === null
       ? "research_worker"
       : role.trim();
-  const toolInterfaceProfile = desktop.toolInterfaceProfiles?.find(
-    (profile) => profile.role === toolInterfaceRole,
+  const toolInterfaceProfile = effectiveToolInterfaceProfile(
+    desktop.toolInterfaceProfiles?.find(
+      (profile) => profile.role === toolInterfaceRole,
+    ),
+    mode !== "research" && modelSelection.modelProfile
+      ? desktop.modelToolCalls?.[modelSelection.modelProfile]
+      : undefined,
+    desktop.capabilities.codeMode === true,
   );
   const toolInterface =
     toolInterfaceChoice?.key === selectionKey &&
@@ -3129,6 +3139,7 @@ export default function App() {
     if (
       cleanPrompt.length === 0 ||
       cleanRole.length === 0 ||
+      !canUseToolInterface(toolInterfaceProfile, toolInterface) ||
       !isPromptWithinByteLimit(expandedPrompt) ||
       (mode === "research" && researchSources.length === 0) ||
       (mode === "goal" &&
@@ -3387,6 +3398,15 @@ export default function App() {
       return;
     }
     const cleanRole = role.trim();
+    if (!canUseToolInterface(toolInterfaceProfile, toolInterface)) {
+      setComposerError({
+        ...FALLBACK_ACTION_ERROR,
+        message:
+          toolInterfaceProfile?.unavailableReason ||
+          "Choose an available tool interface for the selected model.",
+      });
+      return;
+    }
     if (
       cleanPrompt.length === 0 ||
       cleanRole.length === 0 ||
@@ -3720,6 +3740,7 @@ export default function App() {
   }
 
   async function redirectCurrentResponse() {
+    if (!canUseToolInterface(toolInterfaceProfile, toolInterface)) return;
     if (submitInFlight.current || connectingRef.current) {
       return;
     }
@@ -6367,7 +6388,8 @@ export default function App() {
       toolInterface={toolInterface}
       toolInterfaceProfile={toolInterfaceProfile}
       onToolInterfaceChange={
-        desktop.capabilities.codeMode === true
+        desktop.capabilities.codeMode === true ||
+        toolInterfaceProfile !== undefined
           ? (value) =>
               setToolInterfaceChoice(
                 value === ""

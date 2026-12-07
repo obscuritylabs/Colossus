@@ -193,6 +193,7 @@ impl WorkspaceIdentityToken {
 /// Process-held ownership of one canonical workspace across all runtime state backends.
 pub(super) struct WorkspaceOwnershipLease {
     file: File,
+    object_digest: String,
     // Retaining the identity also retains the opened directory descriptor. This
     // prevents inode reuse and lets every effect revalidate the pathname immediately
     // before it reaches a path-based adapter.
@@ -233,7 +234,8 @@ impl WorkspaceOwnershipLease {
 
         let mut digest = Sha256::new();
         update_workspace_identity(&mut digest, &workspace_identity)?;
-        let lock_name = format!("{}.lock", hex::encode(digest.finalize()));
+        let object_digest = hex::encode(digest.finalize());
+        let lock_name = format!("{object_digest}.lock");
         let path = root.join(lock_name);
         let file = open_private_lock_file(&path)?;
         if !file.try_lock_exclusive().map_err(|_| lease_unavailable())? {
@@ -241,12 +243,17 @@ impl WorkspaceOwnershipLease {
         }
         Ok(Self {
             file,
+            object_digest,
             identity: workspace_identity,
         })
     }
 
     pub(super) fn identity(&self) -> WorkspaceIdentity {
         self.identity.clone()
+    }
+
+    pub(super) fn object_digest(&self) -> &str {
+        &self.object_digest
     }
 }
 

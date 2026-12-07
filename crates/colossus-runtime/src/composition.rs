@@ -315,19 +315,23 @@ impl Runtime {
         let automatic_agent_instructions =
             options.automatic_agent_instructions && !options.controlled_chat;
         let model_network_tools = options.model_network_tools && !options.controlled_chat;
-        let code_evaluator = options.code_evaluator.clone().or_else(|| {
-            if options.controlled_chat
-                || !config
-                    .agent
-                    .allowed_tool_interfaces
-                    .iter()
-                    .any(|interface| *interface != colossus_contracts::ToolInterface::Direct)
-            {
-                return None;
-            }
-            colossus_code_mode::RestrictedCodeEvaluator::current_host()
-                .map(|worker| Arc::new(worker) as Arc<dyn colossus_ports::CodeModeEvaluator>)
-        });
+        let code_evaluator = if config.access.code_mode_selection() == Some(false) {
+            None
+        } else {
+            options.code_evaluator.clone().or_else(|| {
+                if options.controlled_chat
+                    || !config
+                        .agent
+                        .allowed_tool_interfaces
+                        .iter()
+                        .any(|interface| *interface != colossus_contracts::ToolInterface::Direct)
+                {
+                    return None;
+                }
+                colossus_code_mode::RestrictedCodeEvaluator::current_host()
+                    .map(|worker| Arc::new(worker) as Arc<dyn colossus_ports::CodeModeEvaluator>)
+            })
+        };
         let browser_host = options.browser_host.clone();
         let computer_host = options.computer_host.clone();
         let computer_artifacts = options.computer_artifacts.clone();
@@ -704,13 +708,9 @@ impl Runtime {
             RuntimeError::Config("operating-system randomness is unavailable".into())
         })?;
         let sandbox_executor_config = SandboxExecutorConfig {
-            helper_executable: config
-                .sandbox
-                .helper_path
-                .as_ref()
-                .map(fs::canonicalize)
-                .transpose()?
-                .unwrap_or(std::env::current_exe()?),
+            helper_executable: SandboxExecutorConfig::resolve_helper_executable(
+                config.sandbox.helper_path.as_deref(),
+            )?,
             oci_runtime: config
                 .sandbox
                 .oci_runtime
@@ -1115,6 +1115,21 @@ impl Runtime {
                 .flatten()
                 .collect(),
         });
+        let isolating = config.sandbox.backend
+            == crate::config::default_isolating_sandbox_backend()
+            && matches!(config.sandbox.backend.as_str(), "native" | "windows_job");
+        #[cfg(target_os = "linux")]
+        let isolated_workspace = {
+            let process = Arc::clone(&raw_process_executor);
+            let requires_masks = !development_sandbox.protected_filesystem.is_empty();
+            move || isolating && process.native_workspace_supported(requires_masks)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let isolated_workspace = move || isolating;
+        let code_workspace = Arc::new(crate::gateway_tool_dispatch::WorkspaceFiles::new(
+            Arc::clone(&shell_tools),
+            isolated_workspace,
+        ));
         let user_shell = crate::user_shell::UserShellExecutor {
             tools: Arc::clone(&shell_tools),
             process: raw_process_executor,
@@ -1217,6 +1232,7 @@ impl Runtime {
             )
             .with_context_preparer(Arc::clone(&context) as Arc<dyn ContextPreparer>)
             .with_code_output_release(gateway.clone())
+            .with_code_workspace(code_workspace)
             .with_inbox(Arc::clone(&communication) as Arc<dyn colossus_ports::AgentInbox>)
             .with_run_provenance(Arc::new(CatalogRunProvenance))
             .with_run_lifecycle(run_lifecycle),

@@ -1,5 +1,6 @@
 # Shared controlled Hosted template for deployment adapters. Runtime owns its ceiling.
 function New-ColossusControlledProject {
+    param([switch] $EnableCodeMode)
     # Matches RuntimeConfig::controlled_chat_template and the supported Hosted
     # example. Echo is a usable offline default; the ceiling still supports later
     # explicitly configured providers, MCP and search without redeployment.
@@ -9,6 +10,7 @@ function New-ColossusControlledProject {
         'agent.await_message', 'agent.result', 'agent.list', 'goal.update', 'plan.show', 'plan.approve_request', 'memory.create', 'memory.update',
         'memory.list', 'memory.search', 'memory.archive', 'memory.supersede', 'mcp.servers*', 'mcp.search*', 'mcp.tools*', 'mcp.call*', 'web.search*',
         'workflow.definition.list', 'workflow.definition.get', 'workflow.schedule.list', 'workflow.schedule.get')
+    if ($EnableCodeMode) { $tools += 'code.exec' }
     $actions = @('agent.message.read', 'agent.message.send', 'agent.run', 'code.output.release', 'context.compact', 'context.restore', 'context.show', 'context.snapshots',
         'decision.archive', 'decision.create', 'decision.list', 'decision.supersede', 'decision.update', 'goal.create', 'goal.iteration.record',
         'goal.show', 'goal.update', 'mcp.invoke', 'mcp.tools', 'memory.archive', 'memory.create', 'memory.index.rebuild', 'memory.index.status',

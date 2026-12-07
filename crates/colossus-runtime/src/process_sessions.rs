@@ -12,6 +12,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+pub(super) mod code_workspace;
 mod concurrency;
 mod output;
 mod persistence;
@@ -33,6 +34,7 @@ pub(super) struct ProcessSessions {
     gateway: Arc<EffectGateway>,
     executor: Arc<SandboxProcessExecutor>,
     identity: workspace_lease::WorkspaceIdentity,
+    scratch: Arc<code_workspace::ScratchCatalog>,
     lease: Arc<workspace_lease::WorkspaceOwnershipLease>,
     scoped_active: Arc<ConcurrencyScopes>,
     active: Arc<AtomicUsize>,
@@ -56,6 +58,21 @@ struct RunOwner {
     actor: Actor,
     control: RunControl,
     context: ExecutionContext,
+    code_directory: Option<Arc<code_workspace::RunDirectory>>,
+}
+
+impl RunOwner {
+    fn require_active(&self, context: &ExecutionContext) -> Result<(), ToolError> {
+        if self.control.is_cancelled()
+            || self.context.session_id != context.session_id
+            || self.context.subagent_id != context.subagent_id
+        {
+            return Err(ToolError::Denied(
+                "active run lineage does not match".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 struct ManagedSession {
     journal: Arc<dyn EventJournal>,
@@ -149,14 +166,7 @@ impl ProcessSessions {
             .as_ref()
             .and_then(|id| registry.runs.get(id))
             .ok_or_else(|| ToolError::Denied("active run ownership is required".into()))?;
-        if owner.control.is_cancelled()
-            || owner.context.session_id != context.session_id
-            || owner.context.subagent_id != context.subagent_id
-        {
-            return Err(ToolError::Denied(
-                "active run lineage does not match".into(),
-            ));
-        }
+        owner.require_active(context)?;
         Ok(owner.actor.clone())
     }
     pub(super) fn open(
@@ -166,11 +176,14 @@ impl ProcessSessions {
         lease: Arc<workspace_lease::WorkspaceOwnershipLease>,
     ) -> Result<Self, StoreError> {
         let registry = persistence::recover(&journal)?;
+        let scratch =
+            code_workspace::ScratchCatalog::open(Arc::clone(&journal), Arc::clone(&lease))?;
         Ok(Self {
             journal,
             gateway,
             executor,
             identity: lease.identity(),
+            scratch,
             lease,
             scoped_active: Arc::new(ConcurrencyScopes::default()),
             active: Arc::new(AtomicUsize::new(0)),
@@ -466,13 +479,14 @@ impl AgentRunLifecycle for ProcessSessions {
                 actor: initiator.clone(),
                 control,
                 context: context.clone(),
+                code_directory: None,
             },
         );
         Ok(())
     }
     fn cancel_run(&self, run_id: &str) {
         let mut registry = self.registry();
-        registry.runs.remove(run_id);
+        let owner = registry.runs.remove(run_id);
         for session in registry.sessions.values() {
             let mut current = state(session);
             if current.summary.run_id == run_id
@@ -482,6 +496,9 @@ impl AgentRunLifecycle for ProcessSessions {
                 session.stop_locked(&mut current);
             }
         }
+        drop(registry);
+        // Filesystem teardown can take time for a run with many generated files.
+        drop(owner);
     }
     async fn finish_run(&self, run_id: &str) {
         self.cancel_run(run_id);

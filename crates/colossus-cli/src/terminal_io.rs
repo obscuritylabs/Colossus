@@ -168,8 +168,8 @@ impl ApprovalProvider for TerminalApproval {
             .lock
             .lock()
             .map_err(|_| PolicyError::Unavailable("approval terminal lock is poisoned".into()))?;
-        if let Some(child) = &request.context.code_cell {
-            eprintln!("Approval requested for {}", child.approval_label());
+        if let Some(label) = request.context.code_child_approval_label() {
+            eprintln!("Approval requested for {label}");
         }
         if let Some(context) = command_context {
             let risk = colossus_presentation::approval_risk_summary(

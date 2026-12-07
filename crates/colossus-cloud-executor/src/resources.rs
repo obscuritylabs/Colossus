@@ -20,6 +20,34 @@ pub struct ExecutionResources {
     pub tool_interface_profiles: Vec<colossus_sdk::ToolInterfaceProfile>,
 }
 impl ExecutionResources {
+    /// Authenticated model capability evidence for this connector generation.
+    pub fn model_interface_support(&self) -> colossus_cloud_protocol::ModelInterfaceSupport {
+        if !self
+            .capabilities
+            .iter()
+            .any(|capability| capability == "agent_runs.model_selection")
+        {
+            return Default::default();
+        }
+        colossus_cloud_protocol::ModelInterfaceSupport {
+            model_tool_calls: self
+                .model_profiles
+                .iter()
+                .filter_map(|model| model.tool_calls.map(|tools| (model.profile.clone(), tools)))
+                .collect(),
+            role_interfaces: self
+                .tool_interface_profiles
+                .iter()
+                .filter(|profile| !profile.model_override_interfaces.is_empty())
+                .map(|profile| {
+                    (
+                        profile.role.clone(),
+                        profile.model_override_interfaces.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
     /// Read a transcript with the same dedicated caller-bound run client as Cloud work.
     /// Other management operations keep their existing independently injected resources.
     pub async fn execute_with_runs(
@@ -69,17 +97,26 @@ impl ExecutionResources {
         if matches!(operation, ResourceOperation::Context) {
             return Ok(serde_json::json!({
                 "capabilities": self.context_capabilities(),
-                "tool_interface_profiles": self.tool_interface_profiles,
+                "tool_interface_profiles": colossus_cloud_protocol::legacy_role_interfaces(&self.tool_interface_profiles),
+                "model_override_interfaces": self.model_interface_support().role_interfaces,
             }));
         }
         if matches!(operation, ResourceOperation::ModelCatalog {}) {
+            let mut legacy_models = Vec::new();
+            if self
+                .capabilities
+                .iter()
+                .any(|capability| capability == "agent_runs.model_selection")
+            {
+                legacy_models.clone_from(&self.model_profiles);
+                for profile in &mut legacy_models {
+                    profile.tool_calls = None;
+                }
+            }
             return Ok(serde_json::json!({
                 "capabilities": self.context_capabilities(),
-                "model_profiles": if self.capabilities.iter().any(|capability| capability == "agent_runs.model_selection") {
-                    self.model_profiles.as_slice()
-                } else {
-                    &[]
-                },
+                "model_profiles": legacy_models,
+                "model_tool_calls": self.model_interface_support().model_tool_calls,
             }));
         }
         if matches!(operation, ResourceOperation::ListPlugins) {
@@ -139,7 +176,17 @@ impl ExecutionResources {
         self.capabilities
             .iter()
             .map(String::as_str)
-            .filter(|capability| *capability != colossus_cloud_protocol::MODEL_CATALOG_CAPABILITY)
+            .filter(|capability| {
+                !matches!(
+                    *capability,
+                    colossus_cloud_protocol::MODEL_CATALOG_CAPABILITY
+                        | colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY
+                )
+            })
+            .chain(
+                colossus_cloud_protocol::advertises_direct(&self.tool_interface_profiles)
+                    .then_some(colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY),
+            )
             .chain(std::iter::once(
                 colossus_cloud_protocol::MODEL_CATALOG_CAPABILITY,
             ))

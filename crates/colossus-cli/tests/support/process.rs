@@ -5,6 +5,14 @@ use std::{
     process::Command,
 };
 
+/// Use the executable with the host's exact-path sandbox grant when one is staged.
+#[allow(dead_code)]
+pub fn native_test_binary() -> PathBuf {
+    std::env::var_os("COLOSSUS_NATIVE_TEST_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_colossus")))
+}
+
 #[must_use = "keep the isolated home alive until the spawned process exits"]
 pub struct IsolatedUserHome {
     path: PathBuf,

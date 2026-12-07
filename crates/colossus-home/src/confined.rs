@@ -53,6 +53,21 @@ impl ConfinedRoot {
         &self.path
     }
 
+    /// Recoverable identity of the bound directory object, captured from its retained handle.
+    pub fn workspace_identity(&self) -> Result<crate::WorkspaceIdentity, HomeError> {
+        self.revalidate()?;
+        #[cfg(unix)]
+        {
+            crate::identity::bound_unix_identity(&self.directory, self.path.clone())
+        }
+        #[cfg(windows)]
+        {
+            crate::identity::bound_windows_identity(&self.binding)
+        }
+        #[cfg(not(any(unix, windows)))]
+        Err(HomeError::InvalidWorkspace(self.path.clone()))
+    }
+
     /// Clone the retained Unix directory authority without reopening its pathname.
     /// Native descriptor-relative metadata walkers must still revalidate this root
     /// before and after an operation; the clone does not grant model/tool access.
@@ -65,6 +80,16 @@ impl ConfinedRoot {
             .map_err(|error| HomeError::io(&self.path, error))?;
         self.revalidate()?;
         Ok(handle)
+    }
+
+    /// Open an existing private descendant directory relative to the retained root.
+    #[cfg(unix)]
+    pub fn descendant_directory_handle(&self, relative: &Path) -> Result<File, HomeError> {
+        let parts = relative_components(relative)?;
+        self.revalidate()?;
+        let directory = open_directory_components(self, &parts, false)?;
+        self.revalidate()?;
+        Ok(directory)
     }
 
     /// Resolve a confined relative file path, creating only missing private parents.

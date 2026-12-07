@@ -9,6 +9,43 @@ use colossus_ports::{
 #[derive(Debug)]
 struct ReadAndAsk;
 
+#[tokio::test]
+async fn explicit_code_exclusion_masks_even_a_granted_injected_evaluator() {
+    for (exclude, expected) in [
+        (None, true),
+        (Some("code.exec"), false),
+        (Some("code.*"), false),
+    ] {
+        let workspace = crate::test_support::private_tempdir();
+        let mut config = RuntimeConfig::offline_template(workspace.path().join("state.redb"));
+        config.use_ephemeral_storage();
+        config.access.profile = colossus_access::AccessProfile::Pinned;
+        config.access.tools.include = vec!["echo".into()];
+        config.access.tools.exclude = exclude.into_iter().map(str::to_owned).collect();
+        let options = RuntimeOpenOptions::for_workspace(workspace.path())
+            .unwrap()
+            .with_code_evaluator(Arc::new(ReadAndAsk));
+        let runtime =
+            Runtime::open_with_options(&config, Arc::new(DenyApproval), None, options).unwrap();
+        assert_eq!(runtime.code_mode_available(), expected);
+        assert!(
+            !runtime
+                .access_resolution()
+                .active_tool_names()
+                .iter()
+                .any(|name| name == "code.exec")
+        );
+        if !expected {
+            assert!(
+                !runtime
+                    .tool_interface_profile("primary", true)
+                    .allowed_interfaces
+                    .contains(&ToolInterface::CodeOnly)
+            );
+        }
+    }
+}
+
 async fn call<T: serde::de::DeserializeOwned>(
     broker: &mut dyn CodeModeBroker,
     name: &str,

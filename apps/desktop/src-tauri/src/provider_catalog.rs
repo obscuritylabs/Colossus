@@ -375,13 +375,26 @@ pub(crate) fn validate_provider_credential(
     }
 }
 
+pub(crate) fn setup_base_url<'a>(
+    settings: &'a DesktopSettings,
+    request: &'a ConfigureManagedRuntimeInput,
+) -> &'a str {
+    request.base_url.as_deref().unwrap_or_else(|| {
+        settings
+            .primary_provider()
+            .filter(|provider| provider.kind == request.provider_kind)
+            .map_or_else(
+                || crate::desktop_settings::provider_base_url(request.provider_kind),
+                |provider| provider.base_url.as_str(),
+            )
+    })
+}
+
 pub(crate) fn setup_configuration(
     request: ConfigureManagedRuntimeInput,
     settings: &DesktopSettings,
 ) -> Result<ApplyManagedModelConfigurationInput, CommandErrorDto> {
-    let base_url = request.base_url.unwrap_or_else(|| {
-        crate::desktop_settings::provider_base_url(request.provider_kind).into()
-    });
+    let base_url = setup_base_url(settings, &request).to_owned();
     let credential_action =
         if request.provider_kind == ProviderKindSetting::Codex || request.no_credential {
             CredentialActionInput::None
@@ -663,9 +676,15 @@ mod tests {
         };
         settings.providers[0].profile = "custom-profile".into();
         settings.models[0].provider_profile = "custom-profile".into();
+        settings.providers[0].base_url = "https://configured.example.test/v1".into();
         let mut request = setup_request();
         request.no_credential = false;
+        request.base_url = None;
         let configuration = setup_configuration(request, &settings).expect("updated configuration");
+        assert_eq!(
+            configuration.providers[0].base_url,
+            settings.providers[0].base_url
+        );
         assert_eq!(
             configuration.providers[0].credential_action,
             CredentialActionInput::Reuse
@@ -674,6 +693,27 @@ mod tests {
             configuration.providers[0].credential_id.as_deref(),
             Some("stored-key")
         );
+
+        let mut changed = setup_request();
+        changed.no_credential = false;
+        changed.base_url = Some("https://new.example.test/v1".into());
+        let replaced = setup_configuration(changed, &settings).unwrap();
+        assert_eq!(
+            replaced.providers[0].credential_action,
+            CredentialActionInput::Replace
+        );
+        assert!(replaced.providers[0].credential_id.is_none());
+
+        let mut explicit = setup_request();
+        explicit.no_credential = false;
+        explicit.base_url = Some("https://new.example.test/v1".into());
+        explicit.credential_id = Some("stored-key".into());
+        let proposed = setup_configuration(explicit, &settings).unwrap();
+        assert!(provider_requires_origin_confirmation(
+            &AppState::default(),
+            &settings,
+            &proposed.providers[0]
+        ));
     }
 
     #[test]

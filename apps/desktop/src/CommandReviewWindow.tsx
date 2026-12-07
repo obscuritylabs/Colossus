@@ -57,6 +57,7 @@ export default function CommandReviewWindow() {
       ) : review ? (
         <>
           <p className="command-review-target">{review.target}</p>
+          <p>{review.reason}</p>
           {review.commandContext ? (
             <CommandApprovalDetails
               context={review.commandContext}
@@ -71,10 +72,6 @@ export default function CommandReviewWindow() {
               <div>
                 <dt>Resource</dt>
                 <dd>{review.resource}</dd>
-              </div>
-              <div>
-                <dt>Reason</dt>
-                <dd>{review.reason}</dd>
               </div>
             </dl>
           )}

@@ -30,7 +30,7 @@ async function smoke(directory = __dirname) {
       response.on('data', chunk => {
         text += chunk;
         if (Buffer.byteLength(text) > 2 * 1024 * 1024) {req.destroy(new Error('response exceeded bound')); return;}
-        if (streaming && text.includes('\n\n')) {
+        if (streaming && /^data:[^\n]*\r?\n\r?\n/m.test(text)) {
           assert.match(response.headers['content-type'], /^text\/event-stream/);
           resolve(text); req.destroy();
         }
@@ -38,6 +38,10 @@ async function smoke(directory = __dirname) {
       response.on('error', reject);
       response.on('end', () => resolve(text));
     });
+    if (streaming) {
+      const deadline = setTimeout(() => req.destroy(new Error('No run update received on the event stream')), 30000);
+      req.once('close', () => clearTimeout(deadline));
+    }
     req.setTimeout(30000, () => req.destroy(new Error('request timeout')));
     req.on('error', reject); req.end(payload);
   });
@@ -51,7 +55,9 @@ async function smoke(directory = __dirname) {
   assert(identity.is_admin);
   assert.equal((await api('GET', '/api/projects/local')).project.description, 'Colossus Compose default project');
   const settings = await api('GET', '/api/projects/local/chat/settings');
-  assert.equal(settings.providers.profiles.main.kind, 'echo', 'smoke only uses offline Echo');
+  const cell = process.env.COLOSSUS_SMOKE_REQUIRE_CELL === '1';
+  assert.equal(settings.providers.profiles.main.kind, cell ? 'open_ai_compatible' : 'echo');
+  if (cell) assert(config.chat.code_evaluator, 'cell smoke requires the evaluator service');
   const receipt = path.join(root, 'smoke.json');
   let intent;
   if (fs.existsSync(receipt)) {
@@ -72,7 +78,6 @@ async function smoke(directory = __dirname) {
     fs.writeFileSync(receipt, JSON.stringify(intent), {mode: 0o600});
   }
   const taskPath = `/api/projects/local/tasks/${encodeURIComponent(intent.taskId)}`;
-  assert.match(await request('GET', taskPath + '/events', undefined, [200], true), /data:/);
   const deadline = Date.now() + 60000;
   let status;
   do {
@@ -87,8 +92,10 @@ async function smoke(directory = __dirname) {
     await new Promise(resolve => setTimeout(resolve, 250));
   } while (Date.now() < deadline);
   assert.equal(status, 'completed', 'Chat timeout');
+  assert.match(await request('GET', taskPath + '/events', undefined, [200], true), /data:/);
   const detail = await api('GET', `/api/projects/local/threads/${encodeURIComponent(intent.threadId)}`);
-  assert(detail.messages.some(message => message.role === 'assistant' && message.text.includes(intent.marker)), 'Echo assistant response missing');
-  process.stdout.write(`Compose smoke passed: HTTPS, web/docs, authentication, Echo, SSE and retained ${intent.toolInterface ?? 'direct'} conversation.\n`);
+  const expected = cell ? require('./test-model.cjs').expected(intent.marker) : intent.marker;
+  assert(detail.messages.some(message => message.role === 'assistant' && message.text.includes(expected)), 'expected assistant output missing');
+  process.stdout.write(`Compose smoke passed: HTTPS, web/docs, authentication, ${cell ? 'model-issued code cell' : 'Echo'}, SSE and retained ${intent.toolInterface ?? 'direct'} conversation.\n`);
 }
 if (require.main === module) smoke(path.resolve(process.argv[2] ?? __dirname)).catch(error => {process.stderr.write(error.message + '\n'); process.exitCode = 1;});

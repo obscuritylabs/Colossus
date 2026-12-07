@@ -25,6 +25,7 @@ impl ModelCatalogProvider for RuntimeModelCatalog {
             .filter(|route| !route.model_profile.is_empty() && route.model_profile.len() <= 128)
             .take(256)
             .map(|route| ConfiguredModelProfile {
+                tool_calls: Some(route.capabilities.tool_calls),
                 default_roles: defaults
                     .iter()
                     .filter(|(_, profile)| *profile == route.model_profile)

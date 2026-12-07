@@ -2,6 +2,7 @@ use super::*;
 mod catalog;
 mod compute;
 mod placement;
+mod workspace;
 use colossus_contracts::ToolInterface;
 use colossus_ports::{CodeModeBroker, CodeModeEvaluator, CodeModeOperation};
 
@@ -512,10 +513,10 @@ async fn uncaught_catalog_errors_release_actionable_fixed_hints() {
 impl ToolExecutor for DeniedChild {
     async fn execute(
         &self,
-        _call: ToolCall,
+        call: ToolCall,
         context: ExecutionContext,
     ) -> Result<ToolResult, ToolError> {
-        assert_eq!(context.offered_tools, ["echo"]);
+        assert_eq!(context.offered_tools, [call.name.as_str()]);
         assert_eq!(context.code_cell.unwrap().ordinal, 1);
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.unknown {

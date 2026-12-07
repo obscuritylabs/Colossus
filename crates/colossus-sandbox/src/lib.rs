@@ -65,7 +65,9 @@ pub use common::{
     ProcessSpec, ProcessStdinCompletion, SandboxDoctorReport, SandboxExecutorConfig, sandbox_doctor,
 };
 
+mod code_workspace;
 mod filesystem;
+pub use colossus_policy::with_code_workspace;
 pub use filesystem::FilesystemExecutor;
 use filesystem::*;
 

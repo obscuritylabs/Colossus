@@ -100,6 +100,17 @@ sandbox:
 Colossus creates and protects the selected workspace's `.colossus` control directory
 before deriving development grants. Shell processes cannot read or modify that directory.
 
+Code Mode's isolated `workspace` operation uses `native` on Linux or macOS
+and `windows_job` on Windows. With built-in policy, a writable project grant
+and an eligible `shell.run` allow foreground commands in the runtime-created
+scratch directory. Networked commands use the backend's configured egress
+policy. For a custom OPA policy, `input.code_workspace.root` identifies the
+specific isolated directory to grant and `input.code_workspace.project`
+identifies its source of authority. Each decision still supplies the concrete
+process, filesystem and output obligations. An explicit `host` target requires
+the session's existing full-access acknowledgement. See
+[Write a helper and run it again](../../use/agent-runs.md#write-a-helper-and-run-it-again).
+
 ## Isolation backend
 
 ### `backend`

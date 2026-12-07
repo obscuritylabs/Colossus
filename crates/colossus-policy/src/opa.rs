@@ -120,7 +120,7 @@ impl PolicyDecisionPoint for OpaPolicy {
         let response = self
             .client
             .post(self.decision_url.clone())
-            .json(&json!({"input": request}))
+            .json(&json!({"input": code_workspace::opa_input(request)}))
             .send()
             .await
             .map_err(|error| PolicyError::Unavailable(error.to_string()))?;

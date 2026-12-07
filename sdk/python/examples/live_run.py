@@ -33,11 +33,12 @@ def read_pipe_credential() -> StaticBearerCredential:
 
 
 async def main() -> None:
-    if len(sys.argv) != 6:
+    if len(sys.argv) not in (6, 7):
         raise RuntimeError(
-            "usage: live_run.py DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 PROMPT"
+            "usage: live_run.py DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 "
+            "PROMPT [TOOL_INTERFACE]"
         )
-    descriptor_path, certificate_path, instance_id, certificate_sha256, prompt = sys.argv[1:]
+    descriptor_path, certificate_path, instance_id, certificate_sha256, prompt = sys.argv[1:6]
     descriptor = EndpointDescriptor.from_json(Path(descriptor_path).read_text(encoding="utf-8"))
     certificate = Path(certificate_path).read_bytes()
     credential = read_pipe_credential()
@@ -50,7 +51,12 @@ async def main() -> None:
         credential,
     )
     try:
-        result = await run_prompt(client, prompt)
+        interface = sys.argv[6] if len(sys.argv) == 7 else None
+        result = await run_prompt(client, prompt, tool_interface=interface)
+        if interface is not None:
+            read = await client.agent_runs.get_run(result.run_id)
+            if read.run.tool_interface != interface:
+                raise RuntimeError("stored tool interface differs from request")
         print(result.output)
     finally:
         await client.close()

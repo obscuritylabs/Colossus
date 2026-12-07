@@ -87,6 +87,9 @@ message ConfiguredModelProfile {
 
   // default_roles lists only caller-authorized roles resolving to this profile.
   repeated string default_roles = 6;
+
+  // tool_calls identifies an explicitly supported model capability when reported.
+  optional bool tool_calls = 7;
 }
 
 // ToolInterfaceProfile describes operator and placement support for one role.
@@ -99,6 +102,10 @@ message ToolInterfaceProfile {
   repeated string allowed_interfaces = 3;
   // unavailable_reason explains omitted choices without revealing private policy.
   optional string unavailable_reason = 4;
+
+  // model_override_interfaces are the permitted choices for a tool-capable model
+  // override when the default model cannot call tools. Otherwise use allowed_interfaces.
+  repeated string model_override_interfaces = 5;
 }
 
 // ServerInfo contains credential-free compatibility information.

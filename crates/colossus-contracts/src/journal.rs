@@ -143,6 +143,19 @@ pub struct CodeCellLineage {
 }
 
 impl CodeCellLineage {
+    /// Include the recorded operating-system target of a host-issued child call.
+    pub fn approval_label_for_call(&self, call_id: Option<&str>) -> String {
+        let child = self.approval_label();
+        let id = call_id.unwrap_or_default();
+        if id.starts_with(CodeWorkspaceTarget::Host.child_call_prefix()) {
+            format!("Host operating system · {child}")
+        } else if id.starts_with(CodeWorkspaceTarget::Isolated.child_call_prefix()) {
+            format!("Isolated run workspace · {child}")
+        } else {
+            child
+        }
+    }
+
     /// Bounded plain-text attribution for an approval of the concrete child action.
     pub fn approval_label(&self) -> String {
         fn identifier(value: &str) -> String {
@@ -162,10 +175,45 @@ impl CodeCellLineage {
     }
 }
 
+/// Operating-system target selected for a Code Mode workspace child.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeWorkspaceTarget {
+    /// Run-scoped files and a process with enforced filesystem grants.
+    Isolated,
+    /// The ordinary host executor under an acknowledged full-access session.
+    Host,
+}
+
+/// Largest byte-preserving transfer between a Code Mode workspace and its project.
+/// Individual filesystem permits and release policies can impose a lower limit.
+pub const WORKSPACE_TRANSFER_LIMIT: usize = 4 * 1024 * 1024;
+
+impl CodeWorkspaceTarget {
+    /// Prefix on the host-generated child call ID, retained with its existing
+    /// causation ID in signed effects, approvals and journals.
+    pub const fn child_call_prefix(self) -> &'static str {
+        match self {
+            Self::Isolated => "workspace-isolated.",
+            Self::Host => "workspace-host.",
+        }
+    }
+}
+
 /// Correlation identifiers copied through journal, policy, and workflow events.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionContext {
+    /// Transient executor hint supplied only by the admitted workspace dispatcher.
+    #[serde(skip)]
+    pub code_workspace: Option<CodeWorkspaceTarget>,
+    /// Bind an isolated command's explicit use of existing egress grants into
+    /// the approved request. Only an in-process workspace binding can use it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code_workspace_network: bool,
+    /// Transient proof that the owning runtime is brokering a bounded file transfer.
+    #[serde(skip)]
+    pub code_workspace_transfer: bool,
     /// Parent evaluator identity when this operation runs inside a code cell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_cell: Option<CodeCellLineage>,
@@ -218,6 +266,19 @@ pub struct ExecutionContext {
     pub step_id: Option<String>,
     /// One-based workflow attempt number.
     pub attempt: Option<u32>,
+}
+
+impl ExecutionContext {
+    /// Approval attribution for this concrete child, including its OS target when present.
+    /// Historical events and ordinary children retain the original label. A label
+    /// is for display only and never confers workspace execution authority.
+    pub fn code_child_approval_label(&self) -> Option<String> {
+        Some(
+            self.code_cell
+                .as_ref()?
+                .approval_label_for_call(self.causation_id.as_deref()),
+        )
+    }
 }
 
 /// An event before the journal assigns durable envelope fields.

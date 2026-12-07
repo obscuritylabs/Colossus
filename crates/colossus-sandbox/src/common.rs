@@ -109,6 +109,25 @@ pub struct SandboxExecutorConfig {
     pub oci_proxy_image: Option<String>,
 }
 
+impl SandboxExecutorConfig {
+    /// Resolve an explicit helper override or select the running helper-capable image.
+    pub fn resolve_helper_executable(configured: Option<&Path>) -> std::io::Result<PathBuf> {
+        if let Some(path) = configured {
+            return fs::canonicalize(path);
+        }
+        // A managed Linux sidecar runs from a sealed memfd. Its readlink name
+        // is descriptive only; exec through procfs keeps the running image pinned.
+        #[cfg(target_os = "linux")]
+        {
+            Ok(PathBuf::from("/proc/self/exe"))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            std::env::current_exe()
+        }
+    }
+}
+
 /// Runtime support and configured fallback report.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

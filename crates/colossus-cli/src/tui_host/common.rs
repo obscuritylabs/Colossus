@@ -440,12 +440,12 @@ pub(super) fn compact_text(value: &str, maximum_characters: usize) -> String {
 
 pub(super) fn with_code_cell_approval(
     mut document: PresentationDocument,
-    child: Option<&colossus_contracts::CodeCellLineage>,
+    label: Option<String>,
 ) -> PresentationDocument {
-    if let Some(child) = child {
+    if let Some(label) = label {
         document.blocks.insert(
             0,
-            PresentationBlock::KeyValue(vec![("Code operation".into(), child.approval_label())]),
+            PresentationBlock::KeyValue(vec![("Code operation".into(), label)]),
         );
     }
     document
@@ -749,11 +749,11 @@ impl ApprovalProvider for TuiApprovalProvider {
             .prompt(
                 format!("approval:{}", decision.decision_id),
                 InteractivePromptKind::Approval,
-                request.context.code_cell.as_ref().map_or_else(
+                request.context.code_child_approval_label().map_or_else(
                     || "Approval required".into(),
-                    |child| format!("Approve {}", child.approval_label()),
+                    |label| format!("Approve {label}"),
                 ),
-                with_code_cell_approval(document, request.context.code_cell.as_ref()),
+                with_code_cell_approval(document, request.context.code_child_approval_label()),
                 vec!["Allow once".into(), "Deny".into()],
                 false,
             )

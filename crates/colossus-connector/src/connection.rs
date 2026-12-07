@@ -277,10 +277,14 @@ impl RuntimeConnector {
                     terminal_available,
                 ),
                 project_id: self.config.project_id.clone(),
-                tool_interface_profiles_json: encode(&self.resources.tool_interface_profiles)
-                    .map_err(|_| {
-                        Status::invalid_argument("invalid local tool interface profiles")
-                    })?,
+                tool_interface_profiles_json: encode(
+                    &colossus_cloud_protocol::legacy_role_interfaces(
+                        &self.resources.tool_interface_profiles,
+                    ),
+                )
+                .map_err(|_| Status::invalid_argument("invalid local tool interface profiles"))?,
+                model_interface_support_json: encode(&self.resources.model_interface_support())
+                    .map_err(|_| Status::invalid_argument("invalid model tool support"))?,
                 inventory_json: self
                     .config
                     .inventory

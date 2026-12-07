@@ -125,6 +125,60 @@ test("a Goal captures its tool interface and iteration budget and fails closed o
     });
 });
 
+test("tool choices follow the selected model and keep explicit Direct on a restricted connection", async ({
+  page,
+}) => {
+  const view = fixture();
+  view.toolInterfaceProfile = {
+    role: "primary",
+    defaultInterface: "code_only",
+    allowedInterfaces: ["direct"],
+    modelOverrideInterfaces: ["direct", "code_only"],
+    unavailableReason: "The role's default model cannot call tools.",
+  };
+  view.modelProfiles = view.modelProfiles.map((entry) => ({
+    ...entry,
+    toolCalls: entry.profile === "deep",
+  }));
+  view.capabilities.push({
+    name: "tools.code_mode.v1",
+    enabled: true,
+    detail: "",
+  });
+  await open(page, view);
+  await page
+    .getByRole("textbox", { name: "Task for Colossus" })
+    .fill("Inspect this workspace");
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeDisabled();
+  const picker = page.getByRole("combobox", { name: "Tool interface" });
+  await picker.click();
+  await expect(
+    page.getByRole("option", { name: "Code only", exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await publish(page, {
+    ...view,
+    modelSelection: { modelProfile: "deep" },
+    modelSelectionRevision: 1,
+  });
+  await picker.click();
+  await page.getByRole("option", { name: "Code only", exact: true }).click();
+  await publish(page, { ...view, capabilities: [], modelSelectionRevision: 2 });
+  await picker.click();
+  await page.getByRole("option", { name: "Direct tools", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Task for Colossus" })
+    .fill("Inspect the selected workspace");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() => actions(page))
+    .toContainEqual(
+      expect.objectContaining({ type: "send", toolInterface: "direct" }),
+    );
+});
+
 test("one shared bubble searches providers, focuses reasoning, snapshots sends and resets model defaults", async ({
   page,
 }) => {

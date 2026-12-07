@@ -54,6 +54,7 @@ fn old_and_new_hellos_preserve_all_legacy_fields_and_strict_inventory() {
     };
     let mut new = RuntimeHello::decode(&*old.encode_to_vec()).unwrap();
     assert!(new.tool_interface_profiles_json.is_empty());
+    assert!(new.model_interface_support_json.is_empty());
     colossus_cloud_protocol::decode::<colossus_cloud_protocol::RuntimeInventory>(
         &new.inventory_json,
     )
@@ -61,5 +62,7 @@ fn old_and_new_hellos_preserve_all_legacy_fields_and_strict_inventory() {
     .validate()
     .unwrap();
     new.tool_interface_profiles_json = br#"[{"role":"primary"}]"#.to_vec();
+    new.model_interface_support_json =
+        br#"{"model_tool_calls":{"selected":true},"role_interfaces":{}}"#.to_vec();
     assert_eq!(LegacyHello::decode(&*new.encode_to_vec()).unwrap(), old);
 }

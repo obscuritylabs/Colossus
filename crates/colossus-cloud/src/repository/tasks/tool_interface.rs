@@ -1,7 +1,7 @@
 use super::*;
 use crate::storage::ConnectionLease;
 use colossus_cloud_protocol::{
-    CODE_MODE_CAPABILITY, RESOURCE_CAPABILITY, ResourceOperation, ResourceReply,
+    RESOURCE_CAPABILITY, ResourceOperation, ResourceReply, advertises_interface,
     permits_tool_interface,
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 struct FleetContext {
     capabilities: Vec<String>,
     tool_interface_profiles: Vec<colossus_sdk::ToolInterfaceProfile>,
+    #[serde(default)]
+    model_override_interfaces: std::collections::BTreeMap<String, Vec<colossus_sdk::ToolInterface>>,
 }
 
 fn now() -> CloudResult<u64> {
@@ -20,15 +22,36 @@ fn now() -> CloudResult<u64> {
 }
 
 impl CloudRepository {
+    async fn fleet_resource(
+        &self,
+        caller: &CloudCaller,
+        lease: &ConnectionLease,
+        operation: ResourceOperation,
+    ) -> CloudResult<serde_json::Value> {
+        let id = self
+            .store
+            .resource_submit(caller, lease, operation, now()?)
+            .await?;
+        loop {
+            if let Some(reply) = self.store.resource_read(caller, &id).await? {
+                return match reply {
+                    ResourceReply::Result { value } => Ok(value),
+                    ResourceReply::Failed { .. } => Err(CloudError::Conflict),
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     pub(super) async fn fleet_tool_placement(
         &self,
         caller: &CloudCaller,
         node: &CloudNode,
         request: &CreateRunRequest,
     ) -> CloudResult<Option<ConnectionLease>> {
-        if request.tool_interface.is_none()
-            || node.execution_kind != crate::ExecutionKind::Connected
-        {
+        let Some(interface) = request.tool_interface else {
+            return Ok(None);
+        };
+        if node.execution_kind != crate::ExecutionKind::Connected {
             return Ok(None);
         }
         let verified = async {
@@ -40,36 +63,47 @@ impl CloudRepository {
                     CloudError::NotFound => CloudError::Conflict,
                     other => other,
                 })?;
-            if ![RESOURCE_CAPABILITY, CODE_MODE_CAPABILITY]
+            if !lease
+                .capabilities
                 .iter()
-                .all(|required| {
-                    lease
-                        .capabilities
-                        .iter()
-                        .any(|cap| cap.as_str() == *required)
-                })
+                .any(|cap| cap == RESOURCE_CAPABILITY)
+                || !advertises_interface(&lease.capabilities, interface)
             {
                 return Err(CloudError::Conflict);
             }
-            let id = self
-                .store
-                .resource_submit(caller, &lease, ResourceOperation::Context, now()?)
+            let value = self
+                .fleet_resource(caller, &lease, ResourceOperation::Context)
                 .await?;
-            let reply = loop {
-                if let Some(reply) = self.store.resource_read(caller, &id).await? {
-                    break reply;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            };
-            let ResourceReply::Result { value } = reply else {
-                return Err(CloudError::Conflict);
-            };
-            let context: FleetContext =
+            let mut context: FleetContext =
                 serde_json::from_value(value).map_err(|_| CloudError::Conflict)?;
+            colossus_cloud_protocol::bind_role_overrides(
+                &mut context.tool_interface_profiles,
+                &context.model_override_interfaces,
+            );
+            let mut selected_tools = None;
+            if let Some(selected) = &request.model_profile
+                && request.tool_interface != Some(colossus_sdk::ToolInterface::Direct)
+                && context
+                    .capabilities
+                    .iter()
+                    .any(|cap| cap == colossus_cloud_protocol::MODEL_CATALOG_CAPABILITY)
+            {
+                let value = self
+                    .fleet_resource(caller, &lease, ResourceOperation::ModelCatalog {})
+                    .await?;
+                let models = colossus_cloud_protocol::configured_models(value)
+                    .map_err(|_| CloudError::Conflict)?;
+                selected_tools = models
+                    .iter()
+                    .find(|model| model.profile == *selected)
+                    .ok_or(CloudError::Conflict)?
+                    .tool_calls;
+            }
             if !permits_tool_interface(
                 &context.capabilities,
                 &context.tool_interface_profiles,
                 request,
+                selected_tools,
             ) {
                 return Err(CloudError::Conflict);
             }
@@ -90,6 +124,7 @@ impl CloudRepository {
         node: &CloudNode,
         command: &PendingCommand,
         profiles: &[colossus_sdk::ToolInterfaceProfile],
+        model_tool_calls: &std::collections::BTreeMap<String, bool>,
     ) -> CloudResult<bool> {
         let Command::Create { request } = &command.command else {
             return Ok(true);
@@ -108,7 +143,15 @@ impl CloudRepository {
             .capabilities
             .iter()
             .any(|cap| cap == RESOURCE_CAPABILITY)
-            || !permits_tool_interface(&lease.capabilities, profiles, request)
+            || !permits_tool_interface(
+                &lease.capabilities,
+                profiles,
+                request,
+                request
+                    .model_profile
+                    .as_ref()
+                    .and_then(|id| model_tool_calls.get(id).copied()),
+            )
         {
             self.record_receipt(
                 node,

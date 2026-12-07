@@ -15,7 +15,8 @@ try {
     if($config.local_development -or $config.database.tls.kind -ne 'custom_ca' -or $config.chat.projects.local.runtime.providers.profiles.main.kind -ne 'echo'){throw 'Chat default or verified TLS changed'}
     $hasRelease = $config.chat.projects.local.runtime.access.actions.allow -ccontains 'code.output.release'
     $hasEvaluator = $config.chat.PSObject.Properties.Name -ccontains 'code_evaluator'
-    if ($hasRelease -ne $EnableCodeMode.IsPresent -or $hasEvaluator -ne $EnableCodeMode.IsPresent) {
+    $hasTool = $config.chat.projects.local.runtime.access.tools.include -ccontains 'code.exec'
+    if ($hasRelease -ne $EnableCodeMode.IsPresent -or $hasEvaluator -ne $EnableCodeMode.IsPresent -or $hasTool -ne $EnableCodeMode.IsPresent) {
         throw 'Controlled Compose seed does not match the selected tool interface support.'
     }
     $key=Join-Path $compose '.local/material/controller/auth-key'

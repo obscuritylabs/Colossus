@@ -321,6 +321,11 @@ impl QuarantinedEffectObserver for GatewayStreamSink<'_> {
         };
         if let Err(error) = self.observer.observe(released).await {
             let failure = match error {
+                // A chunk has already been released to this observer. Loss of
+                // authority here cannot establish that the effect never ran.
+                ExecutionError::AuthorityRevoked => {
+                    StreamSinkFailure::Unknown("released stream observation lost authority".into())
+                }
                 ExecutionError::ProviderRejected(failure) => StreamSinkFailure::Unknown(format!(
                     "released stream observation failed: {failure}"
                 )),
@@ -1044,6 +1049,16 @@ impl EffectGateway {
             .await
         {
             Ok(result) => result,
+            Err(error @ ExecutionError::AuthorityRevoked) => {
+                let reason = error.to_string();
+                self.event(
+                    &request,
+                    "effect.failed.v1",
+                    EventClassification::Effect,
+                    json!({"code": "authority_revoked_before_execution", "message": reason, "recoverable": false}),
+                ).map_err(|_| GatewayError::OutcomeUnknown("could not record the expired effect authority".into()))?;
+                return Err(GatewayError::Denied(reason));
+            }
             Err(ExecutionError::ProviderRejected(failure)) => {
                 self.event(
                     &request,

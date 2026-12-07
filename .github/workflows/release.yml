@@ -375,6 +375,8 @@ jobs:
 
       - name: Package and verify Unix release
         if: runner.os != 'Windows'
+        env:
+          COLOSSUS_CI_INSTALL_APPARMOR: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
         run: ./scripts/ci/release-unix.sh "${{ matrix.target }}"
 
       - name: Package and verify Windows release

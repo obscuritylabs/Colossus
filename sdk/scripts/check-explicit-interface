@@ -1,0 +1,38 @@
+#!/bin/sh
+# Exercise real public API admission, watch, and readback in the portable clients.
+set -eu
+repo=$(git rev-parse --show-toplevel)
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+fixture=$(cd "$fixture" && pwd -P)
+mkdir -p "$fixture/sdk/typescript" "$fixture/target"
+ln -s "$repo/sdk/python" "$fixture/sdk/python"
+cp "$repo/sdk/typescript/package.json" "$fixture/sdk/typescript/"
+ln -s "$repo/sdk/typescript/node_modules" "$fixture/sdk/typescript/node_modules"
+(cd "$repo/sdk/typescript" && npm exec -- tsc -p tsconfig.live.json --outDir "$fixture/sdk/typescript/.live-dist")
+(cd "$repo/sdk/go" && go build -o "$fixture/target/sdk-go-live" ./examples/live-run)
+cd "$repo"
+cargo build --locked -p colossus-cli --example sdk_ephemeral_local --message-format=json > "$fixture/build.jsonl"
+host=$(python3 - "$fixture/build.jsonl" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as build:
+    hosts = [row["executable"] for row in map(json.loads, build)
+             if row.get("target", {}).get("name") == "sdk_ephemeral_local" and row.get("executable")]
+if len(hosts) != 1:
+    sys.exit("missing built SDK test host")
+print(hosts[0])
+PY
+)
+cd "$fixture"
+export COLOSSUS_HOME="$fixture/home"
+for pair in go:code_only python:hybrid typescript:code_only rust:hybrid; do
+    client=${pair%:*}
+    interface=${pair#*:}
+    # Echo is local and deterministic. Each client receives only the evaluator grant.
+    echo "{\"schemaVersion\":3,\"storage\":{\"path\":\"$client.redb\",\"keys\":{\"kind\":\"none\"}}}" > "$client.json"
+    result=$("$host" "$client.json" "$client" --tool-interface "$interface" "SDK_INTERFACE_OK")
+    test "$result" = SDK_INTERFACE_OK
+    echo "$client created, watched and read back a $interface run"
+done

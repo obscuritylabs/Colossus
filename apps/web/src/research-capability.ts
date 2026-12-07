@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { projectPath, request, type FleetNode } from "./api";
 import { configuredModels, type ConfiguredModel } from "./model-catalog";
+export const DIRECT_INTERFACE_CAPABILITY = "tools.direct_interface.v1";
 import {
   CODE_MODE_CAPABILITY,
   isToolInterface,
@@ -13,19 +14,29 @@ interface ResourceReply {
   value?: {
     capabilities?: unknown;
     model_profiles?: unknown;
+    model_tool_calls?: Record<string, unknown>;
     tool_interface_profiles?: unknown;
+    model_override_interfaces?: Record<string, unknown>;
   };
 }
 
-function interfaceProfiles(value: unknown): ToolInterfaceProfile[] {
+function interfaceProfiles(
+  value: unknown,
+  overrides?: Record<string, unknown>,
+): ToolInterfaceProfile[] {
   if (!Array.isArray(value)) return [];
+  const roleOverrides = new Map(Object.entries(overrides ?? {}));
   return value.flatMap((entry) => {
+    const conditional =
+      roleOverrides.get(entry?.role) ?? entry?.model_override_interfaces;
     if (
       !entry ||
       typeof entry.role !== "string" ||
       !isToolInterface(entry.default_interface) ||
       !Array.isArray(entry.allowed_interfaces) ||
-      !entry.allowed_interfaces.every(isToolInterface)
+      !entry.allowed_interfaces.every(isToolInterface) ||
+      (conditional != null &&
+        (!Array.isArray(conditional) || !conditional.every(isToolInterface)))
     )
       return [];
     return [
@@ -33,6 +44,7 @@ function interfaceProfiles(value: unknown): ToolInterfaceProfile[] {
         role: entry.role,
         defaultInterface: entry.default_interface,
         allowedInterfaces: entry.allowed_interfaces,
+        modelOverrideInterfaces: conditional ?? [],
         ...(typeof entry.unavailable_reason === "string"
           ? { unavailableReason: entry.unavailable_reason }
           : {}),
@@ -62,6 +74,9 @@ export function useRunModeCapabilities(
   );
   const advertisedCode = Boolean(
     target?.presence?.capabilities.includes(CODE_MODE_CAPABILITY),
+  );
+  const advertisedDirect = Boolean(
+    target?.presence?.capabilities.includes(DIRECT_INTERFACE_CAPABILITY),
   );
   const advertisedPlans = Boolean(
     target?.presence?.capabilities.includes("plans.continue"),
@@ -114,7 +129,8 @@ export function useRunModeCapabilities(
       (advertisedResearch &&
         advertisedGoal &&
         !advertisedModels &&
-        !advertisedCode)
+        !advertisedCode &&
+        !advertisedDirect)
     )
       return;
     const abort = new AbortController();
@@ -148,7 +164,10 @@ export function useRunModeCapabilities(
           plans: valid && capabilities.includes("plans.continue"),
           modelLoading: modelsAvailable,
           interfaces: valid
-            ? interfaceProfiles(reply.value?.tool_interface_profiles)
+            ? interfaceProfiles(
+                reply.value?.tool_interface_profiles,
+                reply.value?.model_override_interfaces,
+              )
             : [],
         };
         setState(context);
@@ -168,7 +187,10 @@ export function useRunModeCapabilities(
               modelProfiles:
                 catalog.kind === "result" &&
                 catalog.connection_id === connection
-                  ? configuredModels(catalog.value?.model_profiles)
+                  ? configuredModels(
+                      catalog.value?.model_profiles,
+                      catalog.value?.model_tool_calls,
+                    )
                   : [],
               modelLoading: false,
             });
@@ -191,6 +213,7 @@ export function useRunModeCapabilities(
     advertisedPlans,
     advertisedModels,
     advertisedCode,
+    advertisedDirect,
   ]);
   const current = ready && !disabled;
   const resolved = state.scope === scope;

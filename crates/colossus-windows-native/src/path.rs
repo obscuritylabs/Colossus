@@ -124,6 +124,24 @@ impl BoundPath {
         crate::windows::open_bound_stable_directory(path).map(Self::from_inner)
     }
 
+    /// Publish a complete, DELETE-capable staging handle in this retained directory.
+    #[cfg(windows)]
+    pub fn publish_open_file(
+        &self,
+        staged: &File,
+        leaf: &std::ffi::OsStr,
+        replace: bool,
+    ) -> Result<(), WindowsNativeError> {
+        self.revalidate()?;
+        crate::windows::rename_open_file(staged, &self.inner.file, leaf, replace)
+    }
+
+    /// Remove the link opened by an owned DELETE-capable staging handle on close.
+    #[cfg(windows)]
+    pub fn discard_open_file(staged: &File) -> Result<(), WindowsNativeError> {
+        crate::windows::discard_staged_file(staged)
+    }
+
     /// Adopt an exact profile handle transferred by the supervising parent over
     /// its private bootstrap. The parent must retain verified ancestry and the
     /// allocation until full process cleanup. This consumes existing native file

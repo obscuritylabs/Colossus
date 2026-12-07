@@ -1,6 +1,6 @@
 /** Real bundled sidecar acceptance, without a daemon, enrollment, or bearer on disk. */
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve, join } from "node:path";
 import { createServer } from "node:http";
@@ -37,6 +37,10 @@ type DiagnosticEvent =
   | "provider-aborted";
 const diagnosticStarted = performance.now();
 let selectionPhase: SelectionPhase | undefined;
+let helperTurn: number | undefined;
+let helperApprovals = 0;
+let helperFailure: Error | undefined;
+const helperPurpose = "Verify the Managed Local helper in the test workspace.";
 let observedRunId = "";
 let readCount = 0;
 let requestCount = 0;
@@ -184,6 +188,8 @@ const provider = createServer(async (request, response) => {
     reasoning_effort?: string;
     output_config?: { effort: string };
     thinking?: { type: string };
+    messages?: { role: string; tool_call_id?: string; content: string }[];
+    tools?: { function: { name: string } }[];
   };
   diagnostic(() =>
     recordDiagnostic(phase, "provider-body-read", {
@@ -207,6 +213,67 @@ const provider = createServer(async (request, response) => {
     authorization: request.headers.authorization,
   });
   response.setHeader("content-type", "text/event-stream");
+  if (helperTurn !== undefined) {
+    const step = helperTurn++;
+    try {
+      assert.deepEqual(
+        input.tools?.map((tool) => tool.function.name),
+        ["code_exec"],
+      );
+      assert.ok(step <= 2, "unexpected additional helper turn");
+      if (step > 0) {
+        const previous = input.messages?.at(-1);
+        assert.equal(previous?.role, "tool");
+        assert.equal(previous?.tool_call_id, `helper-${step - 1}`);
+        assert.ok(previous?.content);
+        const result = JSON.parse(previous.content);
+        assert.equal(
+          result.exit_code,
+          0,
+          `Helper command ${step} (${process.execPath}): ${previous.content}`,
+        );
+        assert.equal(result.truncated, false);
+      }
+    } catch (error) {
+      helperFailure = error instanceof Error ? error : new Error(String(error));
+      response.writeHead(422);
+      response.end();
+      return;
+    }
+    const argv =
+      step === 0
+        ? [
+            process.execPath,
+            "-e",
+            "require('node:fs').writeFileSync('agent-helper.cjs', \"require('node:fs').writeFileSync('helper-output.txt', 'managed-code-proof')\")",
+          ]
+        : [process.execPath, "agent-helper.cjs"];
+    const delta =
+      step === 2
+        ? { content: "Helper finished." }
+        : {
+            tool_calls: [
+              {
+                index: 0,
+                id: `helper-${step}`,
+                type: "function",
+                function: {
+                  name: "code_exec",
+                  arguments: JSON.stringify({
+                    op: "workspace",
+                    target: "host",
+                    argv,
+                    justification: helperPurpose,
+                  }),
+                },
+              },
+            ],
+          };
+    response.end(
+      `data: ${JSON.stringify({ id: `managed-helper-${step}`, choices: [{ index: 0, delta, finish_reason: step === 2 ? "stop" : "tool_calls" }] })}\n\ndata: [DONE]\n\n`,
+    );
+    return;
+  }
   if (request.url === "/v1/messages") {
     response.end(
       [
@@ -324,8 +391,19 @@ const controller = new WorkController("Managed fixture", {
   async remember(id) {
     remembered = id;
   },
-  async interaction() {
-    throw new Error("Unexpected interaction");
+  async interaction(interaction) {
+    const approval = interaction.content;
+    assert.ok(
+      helperTurn !== undefined && approval?.$case === "approval",
+      "unexpected interaction",
+    );
+    assert.equal(approval.value.commandContext?.justification, helperPurpose);
+    assert.match(approval.value.reason, /Host operating system/i);
+    helperApprovals++;
+    return {
+      $case: "approvalAnswer",
+      value: { approved: true, requestHash: approval.value.requestHash },
+    };
   },
 });
 function completionSnapshot(
@@ -388,6 +466,14 @@ try {
   await controller.attach(await connectManaged(first, pid), "primary");
   assert.equal(controller.view.modelProfiles.length, 1);
   assert.equal(controller.view.modelProfiles[0]?.profile, "echo");
+  assert.ok(
+    !controller.view.toolInterfaceProfile?.allowedInterfaces.includes(
+      "code_only",
+    ),
+  );
+  await assert.rejects(
+    controller.send("Restricted cell", "execute", undefined, {}, "code_only"),
+  );
   await controller.send("managed sidebar lifecycle acceptance", "execute");
   const deadline = Date.now() + 30000;
   while (controller.view.busy) {
@@ -454,6 +540,8 @@ try {
   await runtime.stop();
   const providerSetup: ManagedSetup = {
     ...setup,
+    access: "development",
+    executionBoundary: "full_access",
     primary: "fast",
     providers: [
       {
@@ -555,6 +643,39 @@ try {
     ),
   );
   selectionPhase = undefined;
+  assert.ok(
+    controller.view.toolInterfaceProfile?.allowedInterfaces.includes(
+      "code_only",
+    ),
+  );
+  helperTurn = 0;
+  await controller.send(
+    "Write and run a helper in this test workspace.",
+    "execute",
+    undefined,
+    {},
+    "code_only",
+  );
+  const helperDeadline = Date.now() + 90_000;
+  while (controller.view.busy && Date.now() < helperDeadline) {
+    if (helperFailure) throw helperFailure;
+    assert.equal(controller.view.error, "");
+    const pending = controller.view.interactions.find(
+      (item) => item.respondable,
+    );
+    if (pending) await controller.respond(pending.id);
+    else await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (helperFailure) throw helperFailure;
+  assert.equal(controller.view.error, "");
+  assert.equal(controller.view.busy, false);
+  assert.equal(helperTurn, 3);
+  assert.equal(helperApprovals, 2);
+  assert.equal(
+    await readFile(join(workspace, "helper-output.txt"), "utf8"),
+    "managed-code-proof",
+  );
+  helperTurn = undefined;
   controller.detach();
   await runtime.stop();
   console.log(
@@ -629,5 +750,5 @@ try {
   await removeManagedFixture(root);
 }
 console.log(
-  "Managed Local E2E passed: native start, authenticated turns, provider credential handoff, model/reasoning selection, writer conflict, graceful stop, durable restore, host crash, restart, secret-free projections, and fixture cleanup.",
+  "Managed Local E2E passed: native start, authenticated turns, restricted Code Mode, approved host helper creation and execution, provider credential handoff, model/reasoning selection, writer conflict, graceful stop, durable restore, host crash, restart, secret-free projections, and fixture cleanup.",
 );

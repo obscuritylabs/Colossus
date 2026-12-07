@@ -109,6 +109,11 @@ bearer travels once over an anonymous child-stdin pipe and is never placed in am
 process state. Prepare the portable runners, then replace `rust` above with `python`,
 `typescript`, or `go`:
 
+To exercise explicit admission, add `--tool-interface code-only` between the
+client name and the prompt. For Hybrid and Code-only runs, the ephemeral
+credential grants access to the evaluator. Each client checks the admitted
+interface, watches the run to completion, and reads its stored interface back.
+
 ```bash
 # TypeScript
 (cd sdk/typescript && npm exec -- tsc -p tsconfig.live.json)

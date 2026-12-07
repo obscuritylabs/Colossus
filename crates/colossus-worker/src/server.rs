@@ -1425,10 +1425,21 @@ where
                     }
                 };
                 if ping && let Ok(value) = &mut result {
-                    value["tool_interface_profiles"] = serde_json::to_value([
+                    let mut profiles = [
                         runtime.tool_interface_profile("primary", true),
                         runtime.tool_interface_profile("research_worker", true),
-                    ])?;
+                    ];
+                    if profiles
+                        .iter()
+                        .any(|profile| !profile.model_override_interfaces.is_empty())
+                    {
+                        value["tool_interface_profiles_v2"] = serde_json::to_value(&profiles)?;
+                        // Installed terminals decode the original array with deny_unknown_fields.
+                        for profile in &mut profiles {
+                            profile.model_override_interfaces.clear();
+                        }
+                    }
+                    value["tool_interface_profiles"] = serde_json::to_value(profiles)?;
                 }
                 if ping
                     && let (Ok(value), Some(identity)) =

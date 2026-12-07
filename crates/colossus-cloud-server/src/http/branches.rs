@@ -18,18 +18,15 @@ pub(super) async fn create(
     Json(input): Json<CreateCloudThreadBranch>,
 ) -> Result<Json<serde_json::Value>> {
     let caller = state.auth.caller(&headers, &project, true).await?;
-    let _hosted_admission = if let Some(hosted) = &state.hosted {
+    let (repo, _hosted_admission) = if let Some(hosted) = &state.hosted {
         let detail = state.repo.get_thread(&caller, &parent).await?;
         hosted
             .admission(&caller, &detail.thread.node_id, &input.request)
             .await?
     } else {
-        None
+        (state.repo.clone(), None)
     };
-    let (thread, task) = state
-        .repo
-        .create_thread_branch(&caller, &parent, input)
-        .await?;
+    let (thread, task) = repo.create_thread_branch(&caller, &parent, input).await?;
     Ok(Json(serde_json::json!({"thread":thread,"task":task})))
 }
 

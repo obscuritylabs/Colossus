@@ -2,6 +2,8 @@
 
 use super::*;
 use futures_util::FutureExt as _;
+#[path = "native_configuration_acceptance/fleet.rs"]
+mod fleet;
 
 #[tokio::test]
 #[ignore = "requires prepared debug Desktop sidecars, native key storage and loopback; no external provider request or computer input"]
@@ -15,13 +17,14 @@ async fn native_reused_provider_profiles_restart_and_expose_authenticated_invent
     let workspace = root.path().join("workspace");
     std::fs::create_dir(&workspace).expect("fixture workspace");
     let store = SettingsStore::open_test_home(home.clone()).expect("private Desktop home");
+    let provider = crate::provider_acceptance_fixture::Server::start(2, fleet::completion);
     let mut settings = DesktopSettings {
         access_profile: AccessProfileSetting::Minimal,
         execution_boundary: crate::desktop_settings::ExecutionBoundarySetting::WorkspaceIsolated,
         providers: vec![ProviderSetting {
             profile: "fixture-provider".into(),
             kind: ProviderKindSetting::Compatible,
-            base_url: provider_base_url(ProviderKindSetting::Compatible).into(),
+            base_url: format!("{}/v1", provider.origin),
             credential_required: false,
             credential_id: None,
             timeout_ms: Some(1_000),
@@ -53,7 +56,7 @@ async fn native_reused_provider_profiles_restart_and_expose_authenticated_invent
         .expect("persist initial Minimal settings");
     let state = AppState::default();
     let result = std::panic::AssertUnwindSafe(async {
-        check_profiles(&state, &store).await;
+        check_profiles(&state, &store, &format!("{}/v1", provider.origin)).await;
     })
     .catch_unwind()
     .await;
@@ -65,9 +68,14 @@ async fn native_reused_provider_profiles_restart_and_expose_authenticated_invent
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+    provider.finish();
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("fleet-helper.js")).unwrap(),
+        fleet::HELPER
+    );
 }
 
-async fn check_profiles(state: &AppState, store: &SettingsStore) {
+async fn check_profiles(state: &AppState, store: &SettingsStore, local_provider: &str) {
     for (index, profile) in [
         AccessProfileSetting::Minimal,
         AccessProfileSetting::Development,
@@ -79,27 +87,18 @@ async fn check_profiles(state: &AppState, store: &SettingsStore) {
     {
         let mut settings = store.load().expect("reopen persisted profile settings");
         let space_id = settings.selected_space_id.clone().expect("selected space");
-        let mut request = ConfigureManagedRuntimeInput {
-            workspace_id: space_id.clone(),
-            provider_kind: ProviderKindSetting::Compatible,
-            model: "profile-fixture".into(),
-            access_profile: profile,
-            execution_boundary:
-                crate::desktop_settings::ExecutionBoundarySetting::WorkspaceIsolated,
-            replace_credential: false,
-            base_url: None,
-            credential_id: None,
-            no_credential: false,
-            model_metadata: None,
+        let primary_default = if profile == AccessProfileSetting::Minimal {
+            colossus_sdk::ToolInterface::Direct
+        } else {
+            colossus_sdk::ToolInterface::CodeOnly
         };
-        persist_reused_provider_configuration(&mut settings, &mut request, |value| {
-            store.save(value)
-        })
-        .expect("persist legacy reused-provider change");
+        save_profile(store, &mut settings, &space_id, profile, primary_default);
         let reopened = store.load().expect("read the settings the host will use");
         let resolved = crate::managed_configuration_commands::resolved_for(&reopened, &space_id)
             .expect("resolve persisted workspace catalog");
         assert_eq!(resolved.access_profile, profile);
+        assert_eq!(resolved.providers.len(), 1);
+        assert_eq!(resolved.providers[0].base_url, local_provider);
         state.select_target(Some(space_id.clone())).await;
         tokio::time::timeout(
             Duration::from_secs(90),
@@ -109,10 +108,38 @@ async fn check_profiles(state: &AppState, store: &SettingsStore) {
         .expect("bounded real sidecar restart")
         .expect("start selected profile in the verified sidecar");
         assert!(state.managed_lifecycle_ready_for(&space_id).await);
+        let target = state
+            .target(&space_id)
+            .await
+            .expect("managed public client");
+        for profiles in [
+            target.client.tool_interface_profiles(),
+            target.client.connector_tool_interface_profiles(),
+        ] {
+            let primary = profiles
+                .iter()
+                .find(|record| record.role == "primary")
+                .expect("authenticated primary profile");
+            assert_eq!(primary.default_interface, primary_default);
+            assert_eq!(
+                primary
+                    .allowed_interfaces
+                    .contains(&colossus_sdk::ToolInterface::CodeOnly),
+                profile != AccessProfileSetting::Minimal,
+                "Desktop and its Fleet connector must honor the same application ceiling"
+            );
+        }
         let worker = state
             .managed_worker_for(&space_id)
             .await
             .expect("authenticated worker");
+        if profile != AccessProfileSetting::Development {
+            worker
+                .set_approval_mode(colossus_worker_protocol::WorkerApprovalMode::Ask)
+                .await
+                .expect("interactive decisions for the fixture");
+            fleet::check(&target.client, profile == AccessProfileSetting::AllowAll).await;
+        }
         let tools = worker
             .tools()
             .await
@@ -143,4 +170,51 @@ async fn check_profiles(state: &AppState, store: &SettingsStore) {
             );
         }
     }
+}
+
+fn save_profile(
+    store: &SettingsStore,
+    settings: &mut DesktopSettings,
+    space_id: &str,
+    profile: AccessProfileSetting,
+    primary_default: colossus_sdk::ToolInterface,
+) {
+    let space = settings
+        .spaces
+        .iter_mut()
+        .find(|space| space.id == space_id)
+        .unwrap();
+    space.configuration.field_overrides = [
+        ("agent.toolInterface", serde_json::json!("hybrid")),
+        (
+            "agent.allowedToolInterfaces",
+            serde_json::json!(["direct", "hybrid", "code_only"]),
+        ),
+        (
+            "agent.roleToolInterfaces",
+            serde_json::json!({"primary": primary_default}),
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(field_id, value)| crate::managed_configuration::FieldOverrideSetting {
+            field_id: field_id.into(),
+            value,
+        },
+    )
+    .collect();
+    let mut request = ConfigureManagedRuntimeInput {
+        workspace_id: space_id.to_owned(),
+        provider_kind: ProviderKindSetting::Compatible,
+        model: "profile-fixture".into(),
+        access_profile: profile,
+        execution_boundary: crate::desktop_settings::ExecutionBoundarySetting::WorkspaceIsolated,
+        replace_credential: false,
+        base_url: None,
+        credential_id: None,
+        no_credential: false,
+        model_metadata: None,
+    };
+    persist_reused_provider_configuration(settings, &mut request, |value| store.save(value))
+        .expect("persist legacy reused-provider change");
 }

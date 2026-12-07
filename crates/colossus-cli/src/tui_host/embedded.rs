@@ -440,7 +440,10 @@ impl EmbeddedInteractiveHost {
             return Ok(result);
         }
         if name == "tool-interface" {
-            let profile = self.runtime.tool_interface_profile("primary", true);
+            let mut profile = self.runtime.tool_interface_profile("primary", true);
+            self.model_selections
+                .get(session_id)?
+                .apply_interface_model(&mut profile, &self.runtime.model_profiles());
             return self.model_selections.tool_interface_command(
                 session_id,
                 arguments,

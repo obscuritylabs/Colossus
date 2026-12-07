@@ -24,7 +24,10 @@ import {
   RESEARCH_SOURCE_OPTIONS,
 } from "@colossus/ui/components/ResearchControls";
 import { ToolInterfaceSelect } from "@colossus/ui/components/ToolInterfaceSelect";
-import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
+import {
+  canUseToolInterface,
+  type ToolInterface,
+} from "@colossus/ui/lib/tool-interface";
 import "@colossus/ui/styles/research-controls.css";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from "react";
@@ -224,6 +227,10 @@ export function WorkComposer({
     null,
   );
   const roleMissing = role.trim().length === 0;
+  const interfaceBlocked = !canUseToolInterface(
+    toolInterfaceProfile,
+    toolInterface,
+  );
   const goalBlocked =
     mode === "goal" &&
     (!goalAvailable ||
@@ -409,7 +416,8 @@ export function WorkComposer({
               disabled={
                 !canCompose ||
                 submitting ||
-                !toolInterfaceProfile?.allowedInterfaces.length
+                (!toolInterface &&
+                  !toolInterfaceProfile?.allowedInterfaces.length)
               }
               defaultInterface={toolInterfaceProfile?.defaultInterface}
               allowedInterfaces={toolInterfaceProfile?.allowedInterfaces ?? []}
@@ -420,6 +428,9 @@ export function WorkComposer({
               }
             />
           ) : null}
+          {onToolInterfaceChange && toolInterfaceProfile?.unavailableReason && (
+            <small>{toolInterfaceProfile.unavailableReason}</small>
+          )}
           {contextActions}
         </div>
         <div className="composer-run-actions">
@@ -975,6 +986,7 @@ export function WorkComposer({
                 prompt.trim().length === 0 ||
                 promptOverLimit ||
                 roleMissing ||
+                interfaceBlocked ||
                 goalBlocked
               }
               onClick={onRedirect}
@@ -1002,6 +1014,7 @@ export function WorkComposer({
                 promptOverLimit ||
                 (!slashCommandDraft &&
                   (roleMissing ||
+                    interfaceBlocked ||
                     goalBlocked ||
                     (mode === "research" && researchSources.length === 0)))
               }

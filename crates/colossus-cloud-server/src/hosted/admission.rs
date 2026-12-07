@@ -184,6 +184,107 @@ mod tests {
     }
 
     #[test]
+    fn hosted_profiles_use_only_available_research_sources_and_model_routes() {
+        use super::super::code_mode::configured_profiles;
+        use colossus_sdk::ToolInterface;
+
+        let mut config = configuration(None);
+        let profiles = |config: &ChatProjectConfig| {
+            let routes = network::assess(config);
+            configured_profiles(
+                config,
+                &routes,
+                super::super::code_mode::research_sources(config, &routes),
+                true,
+            )
+        };
+        let worker = |config: &ChatProjectConfig| {
+            profiles(config)
+                .into_iter()
+                .find(|p| p.role == "research_worker")
+        };
+        config.runtime.models.roles.remove("research_worker");
+        assert!(worker(&config).is_none());
+        config
+            .connection_network_policy
+            .allowed_origins
+            .insert("https://mcp.example".into());
+        config.runtime.mcp.servers = serde_json::from_value(json!({"source":{"transport":"streamable_http","url":"https://mcp.example/mcp","allowedTools":["*"]}})).unwrap();
+        let default = config.runtime.models.roles["primary"].clone();
+        config
+            .runtime
+            .models
+            .profiles
+            .get_mut(&default)
+            .unwrap()
+            .capabilities
+            .tool_calls = true.into();
+        assert!(
+            worker(&config)
+                .unwrap()
+                .allowed_interfaces
+                .contains(&ToolInterface::CodeOnly)
+        );
+        config.runtime.access.tools.exclude.push("mcp.call".into());
+        assert!(worker(&config).is_none());
+        config.runtime.access.tools.exclude.clear();
+        config
+            .runtime
+            .models
+            .roles
+            .insert("research_planner".into(), "blocked".into());
+        assert!(worker(&config).is_none());
+        config.runtime.models.roles.remove("research_planner");
+        let capable = config.runtime.models.profiles[&default].clone();
+        config
+            .runtime
+            .models
+            .profiles
+            .insert("capable".into(), capable);
+        config
+            .runtime
+            .models
+            .profiles
+            .get_mut(&default)
+            .unwrap()
+            .capabilities
+            .tool_calls = false.into();
+        let primary = profiles(&config)
+            .into_iter()
+            .find(|p| p.role == "primary")
+            .unwrap();
+        assert_eq!(primary.allowed_interfaces, [ToolInterface::Direct]);
+        assert!(
+            primary
+                .model_override_interfaces
+                .contains(&ToolInterface::CodeOnly)
+        );
+        assert_eq!(
+            worker(&config).unwrap().allowed_interfaces,
+            [ToolInterface::Direct]
+        );
+        assert!(
+            worker(&config)
+                .unwrap()
+                .model_override_interfaces
+                .is_empty()
+        );
+        // Explicitly configured node roles also serve ordinary Execute runs.
+        config
+            .runtime
+            .models
+            .roles
+            .insert("research_worker".into(), default);
+        config.runtime.mcp.servers.clear();
+        assert!(
+            worker(&config)
+                .unwrap()
+                .model_override_interfaces
+                .contains(&ToolInterface::CodeOnly)
+        );
+    }
+
+    #[test]
     fn blocked_models_and_explicit_roles_cannot_be_admitted_or_overridden() {
         let configuration = configuration(Some("planner"));
         assert!(review_request(&configuration, &request()).is_ok());

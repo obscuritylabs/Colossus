@@ -31,17 +31,18 @@ function readPipeCredential(): StaticBearerCredential {
 }
 
 async function main(): Promise<void> {
-  const [descriptorPath, certificatePath, instanceId, certificateSha256, prompt] =
+  const [descriptorPath, certificatePath, instanceId, certificateSha256, prompt, toolInterface] =
     process.argv.slice(2);
   if (
     descriptorPath === undefined ||
     certificatePath === undefined ||
     instanceId === undefined ||
     certificateSha256 === undefined ||
-    prompt === undefined
+    prompt === undefined ||
+    (toolInterface !== undefined && toolInterface !== "direct" && toolInterface !== "hybrid" && toolInterface !== "code_only")
   ) {
     throw new Error(
-      "usage: live-run DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 PROMPT",
+      "usage: live-run DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 PROMPT [TOOL_INTERFACE]",
     );
   }
   const descriptor = parseEndpointDescriptor(
@@ -59,7 +60,7 @@ async function main(): Promise<void> {
     credential,
   );
   try {
-    const result = await runPrompt(client, prompt);
+    const result = await runPrompt(client, prompt, toolInterface === undefined ? {} : { toolInterface });
     process.stdout.write(`${result.output}\n`);
   } finally {
     client.close();

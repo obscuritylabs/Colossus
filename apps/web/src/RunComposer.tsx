@@ -11,6 +11,7 @@ import { Badge } from "@colossus/ui/components/ui/badge";
 import { ToolInterfaceSelect } from "@colossus/ui/components/ToolInterfaceSelect";
 import {
   CODE_MODE_CAPABILITY,
+  effectiveToolInterfaceProfile,
   type ToolInterface,
 } from "@colossus/ui/lib/tool-interface";
 import {
@@ -33,7 +34,10 @@ import type {
   ResearchDepth,
   ResearchSourceKind,
 } from "@colossus/ui/session/types";
-import { useRunModeCapabilities } from "./research-capability";
+import {
+  DIRECT_INTERFACE_CAPABILITY,
+  useRunModeCapabilities,
+} from "./research-capability";
 import { ComposerModelPicker as ModelPicker } from "./ComposerModelPicker";
 import {
   REASONING_EFFORTS,
@@ -193,6 +197,11 @@ export function RunComposer({
     !target.node.revoked &&
     target.presence.capabilities.includes(CODE_MODE_CAPABILITY),
   );
+  const directAvailable = Boolean(
+    target?.presence?.ready &&
+    !target.node.revoked &&
+    target.presence.capabilities.includes(DIRECT_INTERFACE_CAPABILITY),
+  );
   const shortcut = useContext(SendShortcutContext);
   const predictionMode = useContext(NextPromptModeContext);
   const nextPrompt = useNextPrompt({
@@ -222,14 +231,8 @@ export function RunComposer({
   const capabilities = useRunModeCapabilities(target, disabled);
   const profileRole =
     mode === "research" ? "research_worker" : (planContinuation?.role ?? role);
-  const interfaceProfile = capabilities.interfaces.find(
+  const reportedInterfaceProfile = capabilities.interfaces.find(
     (entry) => entry.role === profileRole,
-  );
-  const allowedInterfaces = codeAvailable
-    ? (interfaceProfile?.allowedInterfaces ?? [])
-    : [];
-  const interfaceBlocked = Boolean(
-    toolInterface && !allowedInterfaces.includes(toolInterface),
   );
   const [modelChoice, setModelChoice] = useState<{
     scope: string;
@@ -254,7 +257,31 @@ export function RunComposer({
     (model) => model.profile === profile,
   );
   const defaultModel = capabilities.modelProfiles.find((model) =>
-    model.default_roles.includes(role),
+    model.default_roles.includes(profileRole),
+  );
+  const overrideModel = mode === "research" ? undefined : selectedModel;
+  const missingModelProof = Boolean(
+    overrideModel && overrideModel.tool_calls === undefined,
+  );
+  const missingModelReason =
+    "This connection hasn't reported whether the selected model can call tools. Choose the role default or a model with verified tool support.";
+  const interfaceProfile = effectiveToolInterfaceProfile(
+    reportedInterfaceProfile,
+    overrideModel ? overrideModel.tool_calls === true : undefined,
+    codeAvailable,
+  );
+  const allowedInterfaces =
+    codeAvailable || directAvailable
+      ? (interfaceProfile?.allowedInterfaces ?? [])
+      : [];
+  const effectiveInterface =
+    toolInterface || interfaceProfile?.defaultInterface;
+  const interfaceBlocked = Boolean(
+    toolInterface
+      ? !allowedInterfaces.includes(toolInterface)
+      : effectiveInterface &&
+          effectiveInterface !== "direct" &&
+          !allowedInterfaces.includes(effectiveInterface),
   );
   const modelBlocked =
     mode !== "research" &&
@@ -265,15 +292,21 @@ export function RunComposer({
     mode === "goal" &&
     (!capabilities.goal || !validGoalIterations(goalMaxIterations));
   const tools = posture?.allowed_tools ?? [];
-  const availableSources = RESEARCH_SOURCE_OPTIONS.filter(
-    (option) =>
+  const availableSources = RESEARCH_SOURCE_OPTIONS.filter((option) => {
+    if (target?.node.execution_kind === "hosted") {
+      return target.presence?.capabilities.includes(
+        `research.source.${option.value}`,
+      );
+    }
+    return (
       tools.includes("*") ||
       tools.includes(
         { repo: "filesystem.search", web: "web.search", mcp: "mcp.call" }[
           option.value
         ],
-      ),
-  ).map((option) => option.value);
+      )
+    );
+  }).map((option) => option.value);
   const sources = RESEARCH_SOURCE_OPTIONS.map((option) => option.value).filter(
     (source) =>
       researchSources.includes(source) && availableSources.includes(source),
@@ -328,9 +361,12 @@ export function RunComposer({
       disabled ||
       busy ||
       uploading ||
-      planBlocked ||
-      interfaceBlocked ||
-      (!retained && (researchBlocked || goalBlocked || modelBlocked))
+      (!retained &&
+        (planBlocked ||
+          interfaceBlocked ||
+          researchBlocked ||
+          goalBlocked ||
+          modelBlocked))
     )
       return;
     const signature = JSON.stringify({
@@ -414,10 +450,10 @@ export function RunComposer({
       disabled={
         disabled ||
         !nodeId ||
-        planBlocked ||
-        (!retained && (researchBlocked || goalBlocked || modelBlocked))
+        (!retained &&
+          (planBlocked || researchBlocked || goalBlocked || modelBlocked))
       }
-      submitDisabled={interfaceBlocked}
+      submitDisabled={!retained && interfaceBlocked}
       busy={busy || uploading}
       running={running}
       onStop={onStop}
@@ -677,7 +713,9 @@ export function RunComposer({
             allowedInterfaces={allowedInterfaces}
             defaultInterface={interfaceProfile?.defaultInterface}
             unavailableReason={
-              interfaceProfile?.unavailableReason ||
+              (missingModelProof && missingModelReason) ||
+              (!allowedInterfaces.some((value) => value !== "direct") &&
+                interfaceProfile?.unavailableReason) ||
               (!allowedInterfaces.length
                 ? "The runtime has not advertised any tool interface overrides for this agent."
                 : undefined)
@@ -718,10 +756,14 @@ export function RunComposer({
         ) : undefined
       }
       notice={
-        interfaceBlocked ? (
-          "This runtime cannot honor the selected tool interface. Choose Agent default or reconnect."
-        ) : retained ? (
+        retained ? (
           "The previous submission was not confirmed. Sending again reconciles its original settings."
+        ) : interfaceBlocked ? (
+          missingModelProof ? (
+            missingModelReason
+          ) : (
+            "This runtime cannot honor the selected tool interface. Choose an available interface or reconnect."
+          )
         ) : planBlocked ? (
           "Plan continuation requires the original personal runtime with Plan support. Reconnect or cancel this action."
         ) : modelBlocked ? (

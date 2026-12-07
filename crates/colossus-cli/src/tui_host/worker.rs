@@ -197,7 +197,14 @@ impl WorkerPromptHandler for TuiWorkerPromptHandler {
                 };
                 (
                     InteractivePromptKind::Approval,
-                    with_code_cell_approval(document, child.as_ref()),
+                    with_code_cell_approval(
+                        document,
+                        child.map(|child| {
+                            child.approval_label_for_call(
+                                prompt.details.get("causation_id").and_then(Value::as_str),
+                            )
+                        }),
+                    ),
                 )
             }
             WorkerPromptKind::SandboxBoundaryAcknowledgement => {
@@ -1051,29 +1058,12 @@ impl WorkerInteractiveHost {
             return Ok(result);
         }
         if name == "tool-interface" {
-            let (mut profile, mut research_default) = {
-                let ping = self.value(WorkerOperation::Ping).await?;
-                let profiles: Vec<colossus_contracts::ToolInterfaceProfile> =
-                    serde_json::from_value(
-                        ping.get("tool_interface_profiles")
-                            .cloned()
-                            .ok_or("Update the worker to select a tool interface.")?,
-                    )
-                    .map_err(|_| "The worker returned an invalid tool interface catalog.")?;
-                let research_default = profiles
-                    .iter()
-                    .find(|profile| profile.role == "research_worker")
-                    .ok_or("The worker has no Research tool interface profile.")?
-                    .default_interface;
-                let primary = profiles
-                    .into_iter()
-                    .find(|profile| profile.role == "primary")
-                    .ok_or("The worker has no primary tool interface profile.")?;
-                (primary, research_default)
-            };
-            if let Some(launch_default) = self.client.default_tool_interface() {
-                profile.default_interface = launch_default;
-                research_default = launch_default;
+            let ping = self.value(WorkerOperation::Ping).await?;
+            let (mut profile, research_default) =
+                crate::worker_interface_profiles(&ping, self.client.default_tool_interface())?;
+            let selection = self.model_selections.get(session_id)?;
+            if selection.terminal.is_some() || selection.options.model_profile.is_some() {
+                selection.apply_interface_model(&mut profile, &self.configured_models().await?);
             }
             return self.model_selections.tool_interface_command(
                 session_id,

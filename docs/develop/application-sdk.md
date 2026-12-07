@@ -649,9 +649,15 @@ prediction availability must never block an ordinary conversation turn.
 
 ### Run tool interface
 
-`tools.code_mode.v1` advertises per-run selection. Read the entry for the
-execution role in `ServerInfo.tool_interface_profiles` for its default, permitted
-overrides and availability. Research uses the `research_worker` entry.
+`tools.code_mode.v1` advertises evaluator access for the authenticated caller.
+Read the execution role in `ServerInfo.tool_interface_profiles` for its default,
+permitted choices and availability reason. Research uses the `research_worker`
+entry. When a configured model override reports `tool_calls: true`, use the role's
+`model_override_interfaces` if present and nonempty. A model that reports
+`tool_calls: false` can use Direct when the role permits it. An omitted
+`tool_calls` field means the peer supplied no model-specific evidence.
+An explicitly permitted Direct choice can recover a role whose configured
+default requires unavailable evaluator access.
 All four SDKs accept `direct`, `hybrid` and `code_only` on run creation.
 On gRPC an explicit choice uses `CreateRunWithToolInterface`. A worker that
 lacks this RPC rejects the request, including during a rolling downgrade.
@@ -1059,7 +1065,9 @@ as an ambiguous partial cancellation.
 Generated sources are replaced from the local Protobuf tree. Do not upload a private
 schema to a hosted generator. A release runs Protobuf lint/build, generated-tree checks,
 each language's tests and type checks, Rust workspace checks, and a live TLS/authentication
-round trip.
+round trip. The SDK gate also creates runs with explicit tool interfaces in
+Rust, TypeScript, Python, and Go. Each client watches its run to completion
+and reads the stored interface back from the public API.
 
 The alpha package may make breaking corrections before a stable `v1` package exists.
 Once `v1` is published, reserve removed field numbers and names, add fields and RPCs

@@ -3,6 +3,7 @@ use colossus_api_proto::v1alpha1::ConfiguredModelProfile as WireProfile;
 
 fn profile() -> WireProfile {
     WireProfile {
+        tool_calls: Some(true),
         profile: "primary-model".into(),
         model: "provider-model".into(),
         provider: "responses".into(),
@@ -22,6 +23,15 @@ fn configured_catalog_preserves_authenticated_display_and_route_metadata() {
     assert_eq!(decoded[0].provider_profile, "work");
     assert_eq!(decoded[0].reasoning_effort.as_deref(), Some("ultra"));
     assert_eq!(decoded[0].default_roles, ["primary"]);
+    assert_eq!(decoded[0].tool_calls, Some(true));
+    let legacy = WireProfile {
+        tool_calls: None,
+        ..profile()
+    };
+    assert_eq!(
+        decode(vec![legacy], &supported()).unwrap()[0].tool_calls,
+        None
+    );
 }
 
 #[test]
@@ -84,9 +94,21 @@ fn tool_projection_rejects_unsupported_or_ambiguous_catalogs() {
         role: "primary".into(),
         default_interface: "direct".into(),
         allowed_interfaces: vec!["direct".into(), "code_only".into()],
+        model_override_interfaces: vec![],
         unavailable_reason: None,
     };
     let capabilities = crate::ServerCapabilities::from_enabled(["tools.code_mode.v1".into()]);
+    let mut alternate = profile.clone();
+    alternate.allowed_interfaces = vec!["direct".into()];
+    alternate.model_override_interfaces = vec!["direct".into(), "hybrid".into()];
+    assert_eq!(
+        decode_tool_interfaces(vec![alternate.clone()], &capabilities).unwrap()[0]
+            .model_override_interfaces
+            .len(),
+        2
+    );
+    alternate.model_override_interfaces = vec!["hybrid".into()];
+    assert!(decode_tool_interfaces(vec![alternate], &capabilities).is_err());
     assert!(
         decode_tool_interfaces(vec![profile.clone()], &crate::ServerCapabilities::default())
             .is_err()

@@ -80,17 +80,43 @@ impl Runtime {
         use colossus_contracts::{ToolInterface, ToolInterfaceProfile};
         let configured = self.allowed_tool_interfaces();
         let evaluator = self.code_mode_available();
-        let allowed_interfaces = ToolInterface::ALL
+        let mut allowed_interfaces: Vec<_> = ToolInterface::ALL
             .into_iter()
             .filter(|value| {
                 configured.contains(value)
                     && (*value == ToolInterface::Direct || (evaluator && code_granted))
             })
             .collect();
-        let reason = if !evaluator {
+        let route = self.provider_route(role);
+        let model_can_call_tools = route
+            .as_ref()
+            .is_ok_and(|route| route.capabilities.tool_calls);
+        let mut model_override_interfaces = Vec::new();
+        if !model_can_call_tools {
+            if self.providers.require_role_available(role).is_ok()
+                && self
+                    .model_profiles()
+                    .iter()
+                    .any(|model| model.capabilities.tool_calls)
+                && allowed_interfaces
+                    .iter()
+                    .any(|interface| *interface != ToolInterface::Direct)
+            {
+                model_override_interfaces.clone_from(&allowed_interfaces);
+            }
+            allowed_interfaces.retain(|interface| *interface == ToolInterface::Direct);
+        }
+        if route.is_err() {
+            allowed_interfaces.clear();
+        }
+        let reason = if route.is_err() {
+            Some("The model role is unavailable on this runtime.")
+        } else if !evaluator {
             Some("Code execution is unavailable on this runtime.")
         } else if !code_granted {
             Some("The application is not authorized to use code execution.")
+        } else if !model_can_call_tools {
+            Some("The role's default model cannot call tools.")
         } else if configured.len() < ToolInterface::ALL.len() {
             Some("The operator has restricted tool interfaces.")
         } else {
@@ -100,6 +126,7 @@ impl Runtime {
             role: role.into(),
             default_interface: self.resolve_tool_interface(role, None),
             allowed_interfaces,
+            model_override_interfaces,
             unavailable_reason: reason.map(str::to_owned),
         }
     }

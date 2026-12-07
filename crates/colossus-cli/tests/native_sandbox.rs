@@ -5,7 +5,7 @@
 mod process_support;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use process_support::tempdir;
+use process_support::{native_test_binary, tempdir};
 use serde_json::Value;
 use std::{
     fs,
@@ -23,12 +23,6 @@ use std::{
 
 const JOURNAL_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const SIGNING_KEY: &str = "2222222222222222222222222222222222222222222222222222222222222222";
-
-fn colossus_binary() -> std::path::PathBuf {
-    std::env::var_os("COLOSSUS_NATIVE_TEST_BINARY")
-        .map(Into::into)
-        .unwrap_or_else(|| Path::new(env!("CARGO_BIN_EXE_colossus")).to_owned())
-}
 
 fn run(binary: &Path, config: &Path, arguments: &[&str]) -> Output {
     let mut command = Command::new(binary);
@@ -63,7 +57,7 @@ fn run_in_workspace(binary: &Path, workspace: &Path, config: &Path, arguments: &
 
 #[test]
 fn workspace_development_shell_writes_workspace_but_not_colossus_control_state() {
-    let binary = colossus_binary();
+    let binary = native_test_binary();
     let workspace = tempdir().expect("workspace");
     let control = workspace.path().join(".colossus");
     fs::create_dir(&control).expect("control directory");
@@ -203,7 +197,7 @@ sandbox:
 
 #[test]
 fn native_helper_enforces_filesystem_environment_and_process_tree_boundaries() {
-    let binary = colossus_binary();
+    let binary = native_test_binary();
     let directory = tempdir().expect("directory");
     let allowed = directory.path().join("allowed");
     let denied = directory.path().join("denied");

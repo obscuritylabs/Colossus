@@ -57,6 +57,56 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+#[test]
+fn explicit_helper_override_resolves_the_configured_file_and_fails_if_missing() {
+    let directory = tempdir().expect("helper directory");
+    let path = directory.path().join("custom-helper");
+    std::fs::write(&path, []).expect("helper fixture");
+    assert_eq!(
+        super::SandboxExecutorConfig::resolve_helper_executable(Some(&path)).expect("override"),
+        std::fs::canonicalize(&path).expect("canonical helper")
+    );
+    std::fs::remove_file(&path).expect("remove helper fixture");
+    assert_eq!(
+        super::SandboxExecutorConfig::resolve_helper_executable(Some(&path))
+            .expect_err("missing overrides fail closed")
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_workspace_checks_policy_and_executor_masks_before_advertising_commands() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let process = super::SandboxProcessExecutor::new(
+        super::SandboxExecutorConfig {
+            helper_executable: "/bin/false".into(),
+            oci_runtime: None,
+            oci_image: None,
+            oci_proxy_image: None,
+        },
+        [0; 32],
+    );
+    assert!(!process.native_workspace_supported(true));
+    assert_eq!(
+        process.native_workspace_supported(false),
+        nono::Sandbox::is_supported()
+    );
+    let private = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .expect("private test root");
+    let root = colossus_home::ConfinedRoot::bind(private.path()).expect("bind private root");
+    let retained = super::ProtectedFilesystem::new(vec![root]).expect("protect private root");
+    assert!(
+        !process
+            .with_protected_filesystem(retained)
+            .native_workspace_supported(false)
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn canonical_drive_paths_use_process_compatible_syntax_after_authorization() {
@@ -231,6 +281,7 @@ fn proxy_environment_overrides_both_unix_spellings() {
 
 fn helper_job_fixture() -> SandboxJob {
     SandboxJob {
+        workspace_identity: None,
         schema_version: 2,
         streaming: false,
         cancel_only: false,
@@ -626,6 +677,7 @@ fn linux_process_usage_counts_threaded_program_once() {
 fn explicit_direct_backends_execute_without_the_native_kernel_sandbox() {
     for backend in ["external", "danger_full_access"] {
         let job = SandboxJob {
+            workspace_identity: None,
             schema_version: 2,
             streaming: false,
             cancel_only: false,
@@ -954,6 +1006,7 @@ fn oci_profile_applies_resource_and_privilege_limits_without_argv_secrets() {
     obligations.allowed_environment.push("TOKEN".into());
     let job = SandboxJob {
         streaming: false,
+        workspace_identity: None,
         cancel_only: false,
         deadline_unix_ms: None,
         schema_version: 1,

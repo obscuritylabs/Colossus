@@ -71,12 +71,37 @@ own functions. A named tool shared across runs uses the existing
 cover record filtering and bounded computation. [Catalog tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-agent/src/tests/code_mode/catalog.rs)
 cover which signatures reach the model.
 
+Foreground Code Mode workspace commands and run-scoped helper files use
+the existing Hybrid and Code-only selectors in CLI, TUI, Desktop, VS Code and
+the public API/SDK. All use the agent and execution owner's shell and file
+grants. Web Fleet runs follow the selected worker, while Hosted Chat and the
+Research selection evaluator have no workspace shell. The workspace target is
+a per-operation choice made by the model. Clients continue to present concrete
+child approvals. The CLI `approval_smoke/code_mode/workspace` fixture covers
+helper reuse, bounded binary transfer, provider-history size and the host boundary.
+The role and model catalog distinguishes a tool-less default, an eligible
+configured model override and a caller without an evaluator grant. The CLI
+line runner accepts per-conversation overrides in embedded and worker modes.
+Desktop Work, VS Code Managed Local and managed Fleet enrollment include the
+evaluator in their development grants. An existing named Fleet enrollment
+can opt in by enrolling under a new name and revoking its old grant. Desktop
+presents the execution target in the final command review. A durable journal
+records scratch directory identities so a restart can reclaim interrupted runs.
+The [VS Code managed lifecycle test](https://github.com/obscuritylabs/Colossus/blob/main/apps/vscode/test/managed-live.ts)
+checks both approved commands' results and the file written by the helper.
+On Linux this exercises shell execution from the sealed Managed Local sidecar.
+The sandbox owner tracks OCI support. It requires an authenticated run volume
+at the daemon.
+
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on
 the same tasks. The [Desktop approval flow](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/approval-runtime.spec.ts)
 and [web composer tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/web/tests/browser/composer.browser.ts)
 cover child activity, approvals and reconnection. The [installer acceptance fixture](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
-exercises the packaged evaluator with an empty executable search path.
+exercises the packaged evaluator with an empty executable search path and
+creates, revises and reruns an on-disk helper on isolated and host targets.
+On Ubuntu runners that restrict user namespaces, the fixture runs as the runner
+with the archive's AppArmor profile attached to a root-owned copy of the installation.
 
 The **active terminal turn interrupt** is owned by the runtime effect gateway and
 agent settlement loop. The CLI TUI invokes it through its embedded runtime or

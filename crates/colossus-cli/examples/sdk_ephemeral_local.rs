@@ -10,8 +10,9 @@ use colossus_api::{ApiScope, ApplicationKind, scopes};
 use colossus_grpc::{TlsIdentity, TlsKeySeed};
 use colossus_runtime::{RuntimeConfig, RuntimeOpenOptions};
 use colossus_sdk::{
-    ApiMajor, Colossus, CreateRunRequest, CredentialProvider, DaemonConnectOptions, IdempotencyKey,
-    InputContentPart, InstanceId, RunMode, RunUpdateKind, Secret, TlsFingerprint, WatchRunRequest,
+    ApiMajor, Colossus, CreateRunRequest, CredentialProvider, DaemonConnectOptions, GetRunRequest,
+    IdempotencyKey, InputContentPart, InstanceId, RunMode, RunUpdateKind, Secret, TlsFingerprint,
+    WatchRunRequest,
 };
 use colossus_worker::{
     ApplicationGrant, PublicApiAuthenticationKey, PublicApiHostOptions, WorkerApprovalMode,
@@ -63,6 +64,7 @@ impl CredentialProvider for MemoryCredential {
 struct Options {
     config: PathBuf,
     client: ClientKind,
+    tool_interface: Option<colossus_sdk::ToolInterface>,
     prompt: String,
 }
 
@@ -74,8 +76,19 @@ enum ClientKind {
     Go,
 }
 
+fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(code) = colossus_code_mode::worker_entry() {
+        return if code == std::process::ExitCode::SUCCESS {
+            Ok(())
+        } else {
+            Err("restricted code worker failed".into())
+        };
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn run() -> Result<(), Box<dyn Error>> {
     let options = parse_options()?;
     let config = RuntimeConfig::from_path(&options.config)?;
     let workspace = RuntimeOpenOptions::for_workspace(env::current_dir()?)?;
@@ -96,7 +109,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             ApiScope::new(scopes::PROMPTS_RESPOND)?,
         ],
         ["primary".to_owned()],
-        Vec::<String>::new(),
+        options
+            .tool_interface
+            .filter(|value| *value != colossus_sdk::ToolInterface::Direct)
+            .map(|_| "code.exec".to_owned()),
     )?;
     let issued = credentials.issue_pending(&grant)?;
     let credential_id = issued.credential_id().to_owned();
@@ -166,17 +182,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 certificate_pin,
                 Arc::new(MemoryCredential::new(bearer.as_slice().to_vec())),
                 options.prompt,
+                options.tool_interface,
             )
             .await
         }
-        client => run_external_client(
-            client,
+        _ => run_external_client(
+            &options,
             &descriptor_path,
             &certificate_path,
             &expected_instance_id,
             &expected_certificate_sha256,
             bearer.as_slice(),
-            &options.prompt,
         ),
     };
     let _ = shutdown_tx.send(());
@@ -191,6 +207,7 @@ async fn run_rust_prompt(
     certificate_pin: TlsFingerprint,
     credential: Arc<MemoryCredential>,
     prompt: String,
+    tool_interface: Option<colossus_sdk::ToolInterface>,
 ) -> Result<(), Box<dyn Error>> {
     let connect = DaemonConnectOptions::new(
         instance_id,
@@ -203,7 +220,7 @@ async fn run_rust_prompt(
     let client = Colossus::connect_installed(connect).await?;
     let created = client
         .create_run(CreateRunRequest {
-            tool_interface: None,
+            tool_interface,
             model_profile: None,
             reasoning_effort: None,
             plugin_skill_ids: Vec::new(),
@@ -224,10 +241,13 @@ async fn run_rust_prompt(
             ))?,
         })
         .await?;
+    if tool_interface.is_some_and(|selected| selected != created.run.tool_interface) {
+        return Err("admitted tool interface differs from request".into());
+    }
     let run_id = created.run.run_id;
     let mut updates = client
         .watch_run(WatchRunRequest {
-            run_id,
+            run_id: run_id.clone(),
             after_sequence: 0,
         })
         .await?;
@@ -240,6 +260,12 @@ async fn run_rust_prompt(
                 );
             }
             RunUpdateKind::Result(result) => {
+                if let Some(selected) = tool_interface {
+                    let stored = client.get_run(GetRunRequest { run_id }).await?;
+                    if selected != stored.run.tool_interface {
+                        return Err("stored tool interface differs from request".into());
+                    }
+                }
                 println!("{}", result.output);
                 client.close().await?;
                 return Ok(());
@@ -272,28 +298,32 @@ async fn run_rust_prompt(
 }
 
 fn run_external_client(
-    client: ClientKind,
+    options: &Options,
     descriptor_path: &Path,
     certificate_path: &Path,
     expected_instance_id: &str,
     expected_certificate_sha256: &str,
     bearer: &[u8],
-    prompt: &str,
 ) -> Result<(), Box<dyn Error>> {
+    let client = options.client;
     let repository = env::current_dir()?;
     let (program, script) = match client {
         ClientKind::Python => (
-            repository.join("sdk/python/.codegen/bin/python"),
+            repository.join(if cfg!(windows) {
+                "sdk/python/.codegen/Scripts/python.exe"
+            } else {
+                "sdk/python/.codegen/bin/python"
+            }),
             repository.join("sdk/python/examples/live_run.py"),
         ),
         ClientKind::TypeScript => (
             PathBuf::from("node"),
             repository.join("sdk/typescript/.live-dist/examples/live-run.js"),
         ),
-        ClientKind::Go => (
-            repository.join("target/sdk-go-live"),
-            repository.join("target/sdk-go-live"),
-        ),
+        ClientKind::Go => {
+            let binary = repository.join(format!("target/sdk-go-live{}", env::consts::EXE_SUFFIX));
+            (binary.clone(), binary)
+        }
         ClientKind::Rust => return Err("Rust client must run in process".into()),
     };
     if client_requires_script(client) && !script.is_file() {
@@ -316,8 +346,11 @@ fn run_external_client(
         certificate_path.as_os_str(),
         OsStr::new(expected_instance_id),
         OsStr::new(expected_certificate_sha256),
-        OsStr::new(prompt),
+        OsStr::new(&options.prompt),
     ]);
+    if let Some(interface) = options.tool_interface {
+        command.arg(interface.as_str());
+    }
     command
         .current_dir(&repository)
         .stdin(Stdio::piped())
@@ -388,6 +421,22 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
         Some("go") => ClientKind::Go,
         _ => return Err(usage().into()),
     };
+    let mut arguments = arguments.peekable();
+    let tool_interface = if arguments
+        .peek()
+        .is_some_and(|arg| arg == "--tool-interface")
+    {
+        arguments.next();
+        Some(
+            arguments
+                .next()
+                .ok_or_else(usage)?
+                .replace('-', "_")
+                .parse()?,
+        )
+    } else {
+        None
+    };
     let prompt = arguments.collect::<Vec<_>>().join(" ");
     if prompt.is_empty() {
         return Err(usage().into());
@@ -395,10 +444,11 @@ fn parse_options() -> Result<Options, Box<dyn Error>> {
     Ok(Options {
         config,
         client,
+        tool_interface,
         prompt,
     })
 }
 
 fn usage() -> &'static str {
-    "usage: sdk_ephemeral_local CONFIG {rust|python|typescript|go} PROMPT..."
+    "usage: sdk_ephemeral_local CONFIG {rust|python|typescript|go} [--tool-interface PROFILE] PROMPT..."
 }

@@ -8,6 +8,12 @@
 )]
 #[cfg_attr(feature = "serialization", serde(deny_unknown_fields))]
 pub struct ConfiguredModelProfile {
+    /// Support for model tool calls when the worker reports it.
+    #[cfg_attr(
+        feature = "serialization",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub tool_calls: Option<bool>,
     /// Existing profile accepted by an explicitly supported run preference.
     pub profile: String,
     /// Provider model identifier, for display only.
@@ -62,6 +68,7 @@ pub(crate) fn decode(
     Ok(profiles
         .into_iter()
         .map(|profile| ConfiguredModelProfile {
+            tool_calls: profile.tool_calls,
             profile: profile.profile,
             model: profile.model,
             provider: profile.provider,
@@ -88,7 +95,6 @@ pub(crate) fn decode_tool_interfaces(
                 || profile.role.len() > 128
                 || profile.role.chars().any(char::is_control)
                 || !roles.insert(profile.role.clone())
-                || profile.allowed_interfaces.len() > crate::ToolInterface::ALL.len()
                 || profile.unavailable_reason.as_ref().is_some_and(|reason| {
                     reason.len() > 256 || reason.chars().any(char::is_control)
                 })
@@ -99,27 +105,49 @@ pub(crate) fn decode_tool_interfaces(
                 .default_interface
                 .parse()
                 .map_err(|_| crate::SdkError::IdentityMismatch)?;
-            let mut allowed_interfaces = Vec::new();
-            for name in profile.allowed_interfaces {
-                let value = name
-                    .parse()
-                    .map_err(|_| crate::SdkError::IdentityMismatch)?;
-                if allowed_interfaces.contains(&value)
-                    || (value != crate::ToolInterface::Direct
-                        && !capabilities.contains("tools.code_mode.v1"))
-                {
-                    return Err(crate::SdkError::IdentityMismatch);
-                }
-                allowed_interfaces.push(value);
+            let allowed_interfaces = decode_choices(profile.allowed_interfaces, capabilities)?;
+            let model_override_interfaces =
+                decode_choices(profile.model_override_interfaces, capabilities)?;
+            if !model_override_interfaces.is_empty()
+                && !allowed_interfaces
+                    .iter()
+                    .all(|choice| model_override_interfaces.contains(choice))
+            {
+                return Err(crate::SdkError::IdentityMismatch);
             }
             Ok(crate::ToolInterfaceProfile {
                 role: profile.role,
                 default_interface,
                 allowed_interfaces,
+                model_override_interfaces,
                 unavailable_reason: profile.unavailable_reason,
             })
         })
         .collect()
+}
+
+#[cfg(feature = "daemon")]
+fn decode_choices(
+    names: Vec<String>,
+    capabilities: &crate::ServerCapabilities,
+) -> crate::SdkResult<Vec<crate::ToolInterface>> {
+    if names.len() > crate::ToolInterface::ALL.len() {
+        return Err(crate::SdkError::IdentityMismatch);
+    }
+    let mut choices = Vec::new();
+    for name in names {
+        let choice = name
+            .parse()
+            .map_err(|_| crate::SdkError::IdentityMismatch)?;
+        if choices.contains(&choice)
+            || (choice != crate::ToolInterface::Direct
+                && !capabilities.contains("tools.code_mode.v1"))
+        {
+            return Err(crate::SdkError::IdentityMismatch);
+        }
+        choices.push(choice);
+    }
+    Ok(choices)
 }
 
 #[cfg(all(test, feature = "daemon"))]

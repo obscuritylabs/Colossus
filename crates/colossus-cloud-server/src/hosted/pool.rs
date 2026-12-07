@@ -7,7 +7,10 @@ use colossus_cloud::{
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-pub(super) fn capabilities(code_mode: bool) -> Vec<String> {
+pub(super) fn capabilities(
+    profiles: &[colossus_sdk::ToolInterfaceProfile],
+    sources: super::code_mode::ResearchSources,
+) -> Vec<String> {
     [
         "agent_runs.create",
         "agent_runs.read",
@@ -23,7 +26,17 @@ pub(super) fn capabilities(code_mode: bool) -> Vec<String> {
         colossus_cloud_protocol::TRANSCRIPT_CAPABILITY,
     ]
     .into_iter()
-    .chain(code_mode.then_some(colossus_cloud_protocol::CODE_MODE_CAPABILITY))
+    .chain((sources.web || sources.mcp).then_some("research.create"))
+    .chain(sources.web.then_some("research.source.web"))
+    .chain(sources.mcp.then_some("research.source.mcp"))
+    .chain(
+        colossus_cloud_protocol::advertises_direct(profiles)
+            .then_some(colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY),
+    )
+    .chain(
+        super::code_mode::advertises_code(profiles)
+            .then_some(colossus_cloud_protocol::CODE_MODE_CAPABILITY),
+    )
     .map(str::to_owned)
     .collect()
 }

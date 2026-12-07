@@ -460,8 +460,7 @@ impl GatewayModelProvider {
                         .max(1)
                 });
         let request_evidence = request.clone();
-        let session_id = context.session_id.clone();
-        let run_id = context.run_id.clone();
+        let candidate_context = context.clone();
         let provider = resolved.provider();
         validate_route_image_inputs(&route, provider.profile().kind, &request)?;
         let max_output_tokens = resolved_output_limit(&route, &request)?;
@@ -526,8 +525,7 @@ impl GatewayModelProvider {
             output.continuation_id.is_some(),
         );
         self.remember_released_candidate(
-            session_id.as_deref(),
-            run_id.as_deref(),
+            &candidate_context,
             output.continuation_id,
             &request_evidence,
             &resolved,
@@ -734,8 +732,7 @@ impl ModelProvider for GatewayModelProvider {
                         .max(1)
                 });
         let request_evidence = request.clone();
-        let session_id = context.session_id.clone();
-        let run_id = context.run_id.clone();
+        let candidate_context = context.clone();
         let provider = resolved.provider();
         validate_route_image_inputs(&route, provider.profile().kind, &request)?;
         let max_output_tokens = resolved_output_limit(&route, &request)?;
@@ -785,8 +782,7 @@ impl ModelProvider for GatewayModelProvider {
             candidate.is_some(),
         );
         self.remember_released_candidate(
-            session_id.as_deref(),
-            run_id.as_deref(),
+            &candidate_context,
             candidate,
             &request_evidence,
             &resolved,

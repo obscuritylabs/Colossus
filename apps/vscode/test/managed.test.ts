@@ -39,6 +39,15 @@ test("browser configuration reaches the native runtime and cannot widen its ceil
       },
     ],
   };
+  assert.equal(runtimeConfiguration(setup).execution_boundary, "full_access");
+  assert.equal(
+    runtimeConfiguration({ ...setup, executionBoundary: "workspace_isolated" })
+      .execution_boundary,
+    "workspace_isolated",
+  );
+  assert.throws(() =>
+    runtimeConfiguration({ ...setup, executionBoundary: "unknown" as never }),
+  );
   assert.deepEqual(
     runtimeConfiguration(setup, {
       enabled: false,

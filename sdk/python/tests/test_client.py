@@ -66,6 +66,8 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
         authenticated_calls = 0
         advertises_code_mode = False
         legacy_creates = 0
+        accepts_explicit = False
+        explicit_runs: dict[str, agent_run_pb2.Run] = {}
 
         class SystemService(system_pb2_grpc.SystemServiceServicer):
             async def GetServerInfo(self, _request: object, context: object) -> object:
@@ -113,9 +115,23 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                 legacy_creates += 1
                 return agent_run_pb2.CreateRunResponse()
 
-            async def GetRun(self, _request: object, context: object) -> object:
+            async def CreateRunWithToolInterface(
+                self, request: agent_run_pb2.CreateRunWithToolInterfaceRequest, context: object
+            ) -> object:
+                if not accepts_explicit:
+                    await context.abort(  # type: ignore[attr-defined]
+                        grpc.StatusCode.UNIMPLEMENTED, "explicit create unavailable"
+                    )
+                selected = request.request.tool_interface
+                run = agent_run_pb2.Run(run_id=f"explicit-{selected}", tool_interface=selected)
+                explicit_runs[run.run_id] = run
+                return agent_run_pb2.CreateRunWithToolInterfaceResponse(run=run)
+
+            async def GetRun(self, request: agent_run_pb2.GetRunRequest, context: object) -> object:
                 metadata = dict(context.invocation_metadata())  # type: ignore[attr-defined]
                 self_outer.assertEqual(metadata.get("authorization"), "Bearer connector-test-token")
+                if request.run_id in explicit_runs:
+                    return agent_run_pb2.GetRunResponse(run=explicit_runs[request.run_id])
                 return large_approval
 
         server = grpc.aio.server()
@@ -152,6 +168,12 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                     agent_run_pb2.CreateRunRequest(tool_interface="code_only")
                 )
             self.assertEqual(await client.agent_runs.get_run("run-1"), large_approval)
+            accepts_explicit = True
+            recovered = await client.agent_runs.create_run(
+                agent_run_pb2.CreateRunRequest(tool_interface="direct")
+            )
+            self.assertEqual(recovered.run.tool_interface, "direct")
+            accepts_explicit = False
             await client.close()
 
             advertises_code_mode = True
@@ -170,6 +192,15 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
                             agent_run_pb2.CreateRunRequest(tool_interface=selected)
                         )
                     self.assertEqual(unavailable.exception.code(), grpc.StatusCode.UNIMPLEMENTED)
+                self.assertEqual(legacy_creates, 0)
+                accepts_explicit = True
+                for selected in ("direct", "hybrid", "code_only"):
+                    created = await capable.agent_runs.create_run(
+                        agent_run_pb2.CreateRunRequest(tool_interface=selected)
+                    )
+                    self.assertEqual(created.run.tool_interface, selected)
+                    read = await capable.agent_runs.get_run(created.run.run_id)
+                    self.assertEqual(read.run.tool_interface, selected)
                 self.assertEqual(legacy_creates, 0)
                 await capable.agent_runs.create_run(agent_run_pb2.CreateRunRequest())
                 self.assertEqual(legacy_creates, 1)

@@ -44,6 +44,16 @@ fn process(binary: &Path, workspace: &Path, home: &process_support::IsolatedUser
     command
 }
 
+fn test_binary(workspace: &Path) -> std::path::PathBuf {
+    let binary = workspace.join(if cfg!(windows) {
+        "colossus-model-test.exe"
+    } else {
+        "colossus-model-test"
+    });
+    fs::copy(env!("CARGO_BIN_EXE_colossus"), &binary).unwrap();
+    binary
+}
+
 fn provider(replies: &'static [&'static str]) -> (String, thread::JoinHandle<Vec<Value>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -98,6 +108,36 @@ fn provider(replies: &'static [&'static str]) -> (String, thread::JoinHandle<Vec
     (origin, task)
 }
 
+fn start_worker(
+    binary: &Path,
+    workspace: &Path,
+    home: &process_support::IsolatedUserHome,
+) -> Worker {
+    let child = process(binary, workspace, home)
+        .args(["--approval-mode", "deny", "worker"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let worker = Worker(child);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let status = process(binary, workspace, home)
+            .args(["worker", "--status"])
+            .output()
+            .unwrap();
+        if status.status.success() {
+            return worker;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn open_picker(terminal: &Terminal, command: &str, title: &str) {
     terminal.send(format!("\x1b[200~{command}\x1b[201~").as_bytes());
     // The dim completion suffix is visible in the terminal buffer, but is not
@@ -115,12 +155,7 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         let directory = process_support::tempdir().unwrap();
         let workspace = directory.path().canonicalize().unwrap();
         let home = process_support::isolated_user_home(&workspace);
-        let binary = workspace.join(if cfg!(windows) {
-            "colossus-model-test.exe"
-        } else {
-            "colossus-model-test"
-        });
-        fs::copy(env!("CARGO_BIN_EXE_colossus"), &binary).unwrap();
+        let binary = test_binary(&workspace);
         let (deep_origin, deep_requests) = provider(&["MODEL_TUI_TURN_1_OK"]);
         let (fast_origin, fast_requests) =
             provider(&["MODEL_TUI_TURN_2_OK", "MODEL_TUI_TURN_3_OK"]);
@@ -134,7 +169,7 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         }}))
         .unwrap();
         config.models = serde_json::from_value(json!({"profiles": {
-            "fast": {"providerProfile": "fast", "model": "live-fast", "reasoningEffort": "low", "contextWindowTokens": 32000, "maxOutputTokens": 4000, "capabilities": {"toolCalls": true, "streaming": true}},
+            "fast": {"providerProfile": "fast", "model": "live-fast", "reasoningEffort": "low", "contextWindowTokens": 32000, "maxOutputTokens": 4000, "capabilities": {"toolCalls": false, "streaming": true}},
             "deep": {"providerProfile": "deep", "model": "live-deep", "reasoningEffort": "high", "contextWindowTokens": 32000, "maxOutputTokens": 4000, "capabilities": {"toolCalls": true, "streaming": true}},
         }, "roles": {"primary": "fast"}})).unwrap();
         config.access = serde_json::from_value(json!({"profile": "pinned", "tools": {"include": []}, "actions": {"allow": ["provider.openai.chat", "presentation.history.append", "context.show", "plugin.list"]}})).unwrap();
@@ -144,32 +179,7 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
             serde_json::to_vec_pretty(&config).unwrap(),
         )
         .unwrap();
-        let _worker = worker_host.then(|| {
-            let child = process(&binary, &workspace, &home)
-                .args(["--approval-mode", "deny", "worker"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .unwrap();
-            let worker = Worker(child);
-            let deadline = Instant::now() + Duration::from_secs(30);
-            loop {
-                let status = process(&binary, &workspace, &home)
-                    .args(["worker", "--status"])
-                    .output()
-                    .unwrap();
-                if status.status.success() {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "{}",
-                    String::from_utf8_lossy(&status.stderr)
-                );
-                thread::sleep(Duration::from_millis(50));
-            }
-            worker
-        });
+        let _worker = worker_host.then(|| start_worker(&binary, &workspace, &home));
         let mut command = CommandBuilder::new(&binary);
         command.cwd(&workspace);
         command.args([
@@ -195,7 +205,6 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         }
         let terminal = Terminal::start(command);
         terminal.wait("Enter sends");
-        terminal.command("/tool-interface code-only", "code_only");
         open_picker(&terminal, "/model", "Models · 2 configured");
         terminal.send(b"\x1b[200~deep\x1b[201~");
         // The unfiltered list already contains live-deep. Observe the pasted
@@ -227,6 +236,7 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         terminal.wait("› deep · live-deep · selected");
         terminal.send(b"\x1b");
         terminal.wait("Enter sends");
+        terminal.command("/tool-interface code-only", "code_only");
         open_picker(&terminal, "/effort", "Choose reasoning effort");
         terminal.send(b"low");
         terminal.wait_until("filtered reasoning picker", |screen| {
@@ -239,6 +249,10 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         terminal.command("/model fast", "low reasoning");
         terminal.command("/effort high", "high reasoning");
         terminal.command("/model fast", "high reasoning");
+        terminal.command(
+            "/tool-interface code-only",
+            "The selected model cannot call tools.",
+        );
         terminal.command("/tool-interface direct", "Tool interface");
         terminal.command("Continue this same conversation", "MODEL_TUI_TURN_2_OK");
         terminal.command("/tool-interface default", "Tool interface");
@@ -271,5 +285,94 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
             "{} TUI verified three provider requests, changed model/effort, restored defaults, retained history and tool ceiling",
             if worker_host { "worker" } else { "embedded" }
         );
+    }
+}
+
+#[test]
+fn embedded_and_worker_line_runners_report_and_apply_the_requested_interface() {
+    for worker_host in [false, true] {
+        let directory = process_support::tempdir().unwrap();
+        let workspace = directory.path().canonicalize().unwrap();
+        let home = process_support::isolated_user_home(&workspace);
+        let binary = test_binary(&workspace);
+        let (origin, requests) = provider(&["LINE_CODE_OK", "LINE_DIRECT_OK", "LINE_HYBRID_OK"]);
+        let mut config = RuntimeConfig::offline_template(workspace.join("state.redb"));
+        config.workflows.repository = workspace.join("workflows");
+        config.workflows.user = config.workflows.repository.clone();
+        fs::create_dir_all(&config.workflows.repository).unwrap();
+        config.providers = serde_json::from_value(json!({"profiles":{"local":{"kind":"open_ai_compatible","baseUrl":format!("{origin}/v1"),"timeoutMs":5000}}})).unwrap();
+        config.models = serde_json::from_value(json!({"profiles":{"chat":{"providerProfile":"local","model":"line-test","contextWindowTokens":32000,"maxOutputTokens":4000,"capabilities":{"toolCalls":true,"streaming":true}}},"roles":{"primary":"chat"}})).unwrap();
+        config.access = serde_json::from_value(json!({"profile":"pinned","tools":{"include":["echo","code.exec"]},"actions":{"allow":["provider.openai.chat","presentation.history.append","context.show","plugin.list"]}})).unwrap();
+        config.sandbox.network_destinations = vec![origin];
+        fs::write(
+            workspace.join("config.json"),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let _worker = worker_host.then(|| start_worker(&binary, &workspace, &home));
+        let mut command = process(&binary, &workspace, &home);
+        command.args(["--output", "json", "--tool-interface", "hybrid"]);
+        if worker_host {
+            command.arg("--worker-required");
+        } else {
+            command.args(["--approval-mode", "deny"]);
+        }
+        let mut child = command
+            .arg("tui")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = [
+            "/tool-interface",
+            "/tool-interface code-only",
+            "First scripted request",
+            "/tool-interface direct",
+            "Second scripted request",
+            "/tool-interface default",
+            "Third scripted request",
+            "/quit",
+            "",
+        ]
+        .join("\n");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success(),
+            "worker={worker_host}: {stdout}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let effective: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| {
+                let (_, rest) = line.split_once("\"effective\"")?;
+                rest.split('"').nth(1)
+            })
+            .collect();
+        assert_eq!(
+            effective,
+            ["hybrid", "code_only", "direct", "hybrid"],
+            "{stdout}"
+        );
+        assert!(stdout.contains("LINE_HYBRID_OK"), "{stdout}");
+        let requests = requests.join().unwrap();
+        let names = |request: &Value| -> Vec<String> {
+            request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names(&requests[0]), ["code_exec"]);
+        assert_eq!(names(&requests[1]), ["echo"]);
+        assert_eq!(names(&requests[2]), ["echo", "code_exec"]);
     }
 }

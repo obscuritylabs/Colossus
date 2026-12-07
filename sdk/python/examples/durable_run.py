@@ -84,6 +84,8 @@ async def run_prompt(
         raise
 
     run_id = created.run.run_id
+    if tool_interface is not None and created.run.tool_interface != tool_interface:
+        raise RuntimeError("admitted tool interface differs from request")
     tool_names: set[str] = set()
     async for response in client.agent_runs.watch_run(run_id):
         update = response.update

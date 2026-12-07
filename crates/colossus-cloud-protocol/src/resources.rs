@@ -5,6 +5,7 @@ use colossus_sdk::{
     SetWorkflowScheduleEnabledRequest, StartWorkflowRunRequest,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Capability gates the additive envelopes; old peers cannot silently ignore mutations.
 pub const RESOURCE_CAPABILITY: &str = "runtime.resources.v1";
@@ -12,27 +13,118 @@ pub const RESOURCE_CAPABILITY: &str = "runtime.resources.v1";
 pub const MODEL_CATALOG_CAPABILITY: &str = "runtime.model_catalog.v1";
 /// The authenticated worker supports explicit run tool interfaces.
 pub const CODE_MODE_CAPABILITY: &str = "tools.code_mode.v1";
+/// The authenticated connection can honor an explicitly selected Direct interface.
+pub const DIRECT_INTERFACE_CAPABILITY: &str = "tools.direct_interface.v1";
+
+/// Bind a Direct override to a released role profile, independently of evaluator readiness.
+pub fn advertises_direct(profiles: &[colossus_sdk::ToolInterfaceProfile]) -> bool {
+    profiles.iter().any(|profile| {
+        profile
+            .allowed_interfaces
+            .contains(&colossus_sdk::ToolInterface::Direct)
+    })
+}
+
+/// Require connection support for a strict override before inspecting the role-specific proof.
+pub fn advertises_interface(
+    capabilities: &[String],
+    interface: colossus_sdk::ToolInterface,
+) -> bool {
+    capabilities.iter().any(|cap| {
+        cap == CODE_MODE_CAPABILITY
+            || (interface == colossus_sdk::ToolInterface::Direct
+                && cap == DIRECT_INTERFACE_CAPABILITY)
+    })
+}
+
+/// Supplemental proof for model overrides on this connection. Legacy readers see
+/// only the ordinary role interfaces in the original strict JSON envelope.
+#[derive(Default, Serialize, Deserialize)]
+pub struct ModelInterfaceSupport {
+    /// Tool capability of each explicitly selected configured model.
+    pub model_tool_calls: BTreeMap<String, bool>,
+    /// Additional role choices requiring a confirmed tool-capable override.
+    pub role_interfaces: BTreeMap<String, Vec<colossus_sdk::ToolInterface>>,
+}
+
+/// Decode the strict legacy model records and any supplemental capability proof.
+pub fn configured_models(
+    value: serde_json::Value,
+) -> Result<Vec<colossus_sdk::ConfiguredModelProfile>, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Catalog {
+        model_profiles: Vec<colossus_sdk::ConfiguredModelProfile>,
+        #[serde(default)]
+        model_tool_calls: BTreeMap<String, Option<bool>>,
+    }
+    let mut catalog: Catalog = serde_json::from_value(value)?;
+    for model in &mut catalog.model_profiles {
+        if let Some(Some(reported)) = catalog.model_tool_calls.get(&model.profile) {
+            model.tool_calls = Some(*reported && model.tool_calls != Some(false));
+        }
+    }
+    Ok(catalog.model_profiles)
+}
+
+/// Produce role records readable by connectors that strictly decode the original profile.
+pub fn legacy_role_interfaces(
+    profiles: &[colossus_sdk::ToolInterfaceProfile],
+) -> Vec<colossus_sdk::ToolInterfaceProfile> {
+    profiles
+        .iter()
+        .cloned()
+        .map(|mut profile| {
+            profile.model_override_interfaces.clear();
+            profile
+        })
+        .collect()
+}
+
+/// Join a separate model-override proof to its original role record.
+pub fn bind_role_overrides(
+    profiles: &mut [colossus_sdk::ToolInterfaceProfile],
+    overrides: &BTreeMap<String, Vec<colossus_sdk::ToolInterface>>,
+) {
+    for profile in profiles {
+        if let Some(interfaces) = overrides.get(&profile.role) {
+            profile.model_override_interfaces.clone_from(interfaces);
+        }
+    }
+}
 
 /// Verify the execution role's released interface on this exact Fleet connection.
 pub fn permits_tool_interface(
     capabilities: &[String],
     profiles: &[colossus_sdk::ToolInterfaceProfile],
     request: &colossus_sdk::CreateRunRequest,
+    selected_model_tools: Option<bool>,
 ) -> bool {
     let Some(interface) = request.tool_interface else {
         return true;
     };
     let role = tool_interface_role(request);
-    capabilities.iter().any(|cap| cap == CODE_MODE_CAPABILITY)
+    advertises_interface(capabilities, interface)
         && profiles.len() <= 64
         && profiles
             .iter()
             .filter(|profile| profile.role == role)
             .count()
             == 1
-        && profiles
-            .iter()
-            .any(|profile| profile.role == role && profile.allowed_interfaces.contains(&interface))
+        && profiles.iter().any(|profile| {
+            let choices = if selected_model_tools == Some(true)
+                && request.model_profile.is_some()
+                && !profile.model_override_interfaces.is_empty()
+            {
+                &profile.model_override_interfaces
+            } else {
+                &profile.allowed_interfaces
+            };
+            profile.role == role
+                && choices.contains(&interface)
+                && (interface == colossus_sdk::ToolInterface::Direct
+                    || request.model_profile.is_none()
+                    || selected_model_tools == Some(true))
+        })
 }
 
 /// Logical role that executes tool calls for the supplied run mode.

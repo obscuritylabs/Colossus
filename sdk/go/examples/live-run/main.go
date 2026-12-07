@@ -24,9 +24,9 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) != 6 {
+	if len(os.Args) != 6 && len(os.Args) != 7 {
 		return errors.New(
-			"usage: live-run DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 PROMPT",
+			"usage: live-run DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 PROMPT [TOOL_INTERFACE]",
 		)
 	}
 	credential, err := readPipeCredential()
@@ -60,15 +60,26 @@ func run() error {
 		return err
 	}
 	defer connection.Close()
+	runs := v1alpha1.NewAgentRunServiceClient(connection)
 	result, err := durablerun.RunPrompt(
 		ctx,
-		v1alpha1.NewAgentRunServiceClient(connection),
+		runs,
 		os.Args[5],
 		v1alpha1.RunMode_RUN_MODE_EXECUTE,
 		nil,
+		os.Args[6:]...,
 	)
 	if err != nil {
 		return err
+	}
+	if len(os.Args) == 7 {
+		read, err := runs.GetRun(ctx, &v1alpha1.GetRunRequest{RunId: result.RunID})
+		if err != nil {
+			return err
+		}
+		if read.GetRun().GetToolInterface() != os.Args[6] {
+			return errors.New("stored tool interface differs from request")
+		}
 	}
 	fmt.Println(result.Output)
 	return nil

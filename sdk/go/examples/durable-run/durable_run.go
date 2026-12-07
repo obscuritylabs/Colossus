@@ -91,6 +91,9 @@ func RunPrompt(
 		return nil, err
 	}
 	runID := created.GetRun().GetRunId()
+	if selected != nil && created.GetRun().GetToolInterface() != *selected {
+		return nil, errors.New("admitted tool interface differs from request")
+	}
 	if runID == "" {
 		return nil, errors.New("CreateRun returned no durable run identity")
 	}

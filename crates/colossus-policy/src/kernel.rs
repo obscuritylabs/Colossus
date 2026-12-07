@@ -98,6 +98,9 @@ pub enum GatewayError {
 /// Adapter execution failure classification.
 #[derive(Debug, Error)]
 pub enum ExecutionError {
+    /// The adapter verified loss of the live authority before invoking the effect.
+    #[error("effect authority expired before dispatch")]
+    AuthorityRevoked,
     /// Provider reported a known terminal rejection without response text.
     #[error(transparent)]
     ProviderRejected(colossus_contracts::ProviderFailure),
@@ -750,13 +753,23 @@ impl SafetyKernel {
 
     fn validate_policy_input_size(&self, request: &EffectRequest) -> Result<(), GatewayError> {
         let size = canonical_bytes(request)?.len();
+        // A run transfer discloses the complete, bounded payload to policy
+        // before publication under the same limit as its source read's release.
+        let transfer_write = request.context.code_workspace_transfer
+            && request.action == "filesystem.write"
+            && request.content["operation"] == "workspace_transfer"
+            && request
+                .context
+                .code_cell
+                .as_ref()
+                .is_some_and(|child| child.child_tool == "filesystem.write");
         let limit = if request.phase == EffectPhase::PostEffect
             && request.action == "computer.screenshot"
         {
             // The fixed 16 MiB PNG ceiling expands under complete base64 policy disclosure.
             // Other post-effect content and explicitly stricter deployments retain their caps.
             self.computer_screenshot_policy_input_limit
-        } else if request.phase == EffectPhase::PostEffect {
+        } else if request.phase == EffectPhase::PostEffect || transfer_write {
             self.post_effect_policy_input_limit
         } else if request.action == "browser.upload" {
             // The trusted artifact adapter supplies at most four MiB of actual

@@ -284,6 +284,7 @@ impl PolicyDecisionPoint for BuiltInPolicy {
             obligations.protected_filesystem.sort();
             obligations.protected_filesystem.dedup();
         }
+        code_workspace::grant_run_scratch(request, &mut obligations);
         obligations.allowed_environment.sort();
         obligations.allowed_environment.dedup();
         if request.action.starts_with("filesystem.")

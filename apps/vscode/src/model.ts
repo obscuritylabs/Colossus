@@ -84,6 +84,7 @@ export interface ModelSelectionUpdate {
 }
 export interface ModelProfileView {
   profile: string;
+  toolCalls?: boolean;
   model: string;
   provider: string;
   providerProfile: string;

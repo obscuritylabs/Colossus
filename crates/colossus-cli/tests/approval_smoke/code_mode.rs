@@ -13,6 +13,8 @@ use std::{
 mod measurements;
 #[path = "code_mode/recovery_edges.rs"]
 mod recovery_edges;
+#[path = "code_mode/workspace.rs"]
+mod workspace;
 
 pub(super) fn provider_answer(text: &str) -> Value {
     json!({"id": "code-final", "choices": [{

@@ -116,6 +116,9 @@ export async function runPrompt(
     throw error;
   }
   const runId = created.run?.runId;
+  if (options.toolInterface !== undefined && created.run?.toolInterface !== options.toolInterface) {
+    throw new Error("admitted tool interface differs from request");
+  }
   if (runId === undefined || runId.length === 0) {
     throw new Error("CreateRun returned no durable run identity");
   }
@@ -185,6 +188,14 @@ export async function runPrompt(
         break;
       }
       case "result":
+        if (options.toolInterface !== undefined) {
+          const stored = await unary<GetRunResponse>((callback) =>
+            client.getRun({ runId }, callback),
+          );
+          if (stored.run?.toolInterface !== options.toolInterface) {
+            throw new Error("stored tool interface differs from request");
+          }
+        }
         return {
           runId,
           output: update.value.output,

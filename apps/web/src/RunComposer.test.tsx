@@ -205,8 +205,15 @@ it("keeps a strict override through capability loss and sends it only to a compa
     await send();
     expect(f.onSubmit).not.toHaveBeenCalled();
     await f.render(ready);
+    f.onSubmit.mockResolvedValueOnce(false);
     await send();
     expect(f.onSubmit.mock.calls[0]![0].tool_interface).toBe("code_only");
+    await f.render(target);
+    expect(f.container.textContent).toContain(
+      "reconciles its original settings",
+    );
+    await send();
+    expect(f.onSubmit.mock.calls[1]![0]).toEqual(f.onSubmit.mock.calls[0]![0]);
     expect(selector()?.textContent).toContain("Agent default");
   } finally {
     await f.close();

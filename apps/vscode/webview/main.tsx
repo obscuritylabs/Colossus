@@ -4,7 +4,11 @@ import {
   DEFAULT_GOAL_ITERATIONS,
 } from "@colossus/ui/components/GoalControls";
 import { ToolInterfaceSelect } from "@colossus/ui/components/ToolInterfaceSelect";
-import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
+import {
+  effectiveToolInterfaceProfile,
+  canUseToolInterface,
+  type ToolInterface,
+} from "@colossus/ui/lib/tool-interface";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import {
@@ -110,20 +114,24 @@ function saveDraft() {
   });
 }
 function selectedInterfaceProfile() {
-  return mode.value === "research"
-    ? view?.researchToolInterfaceProfile
-    : view?.toolInterfaceProfile;
+  return effectiveToolInterfaceProfile(
+    mode.value === "research"
+      ? view?.researchToolInterfaceProfile
+      : view?.toolInterfaceProfile,
+    mode.value === "research"
+      ? undefined
+      : view?.modelProfiles.find(
+          (entry) => entry.profile === view?.modelSelection.modelProfile,
+        )?.toolCalls,
+    !!view && supportsCapability(view.capabilities, "tools.code_mode.v1"),
+  );
 }
 function canSend() {
   return (
     !!view?.connected &&
     !view.busy &&
     !!draft.trim() &&
-    (!toolInterface ||
-      (supportsCapability(view.capabilities, "tools.code_mode.v1") &&
-        selectedInterfaceProfile()?.allowedInterfaces.includes(
-          toolInterface,
-        ) === true)) &&
+    canUseToolInterface(selectedInterfaceProfile(), toolInterface) &&
     (mode.value !== "goal" ||
       (supportsCapability(view.capabilities, "goal.create") &&
         validIterations(goalMaxIterations))) &&
@@ -193,9 +201,7 @@ function renderComposer() {
                 <ToolInterfaceSelect
                   value={toolInterface}
                   allowedInterfaces={
-                    supportsCapability(view.capabilities, "tools.code_mode.v1")
-                      ? (selectedInterfaceProfile()?.allowedInterfaces ?? [])
-                      : []
+                    selectedInterfaceProfile()?.allowedInterfaces ?? []
                   }
                   defaultInterface={
                     selectedInterfaceProfile()?.defaultInterface
@@ -210,11 +216,7 @@ function renderComposer() {
                     !view.connected ||
                     view.busy ||
                     (!toolInterface &&
-                      (!selectedInterfaceProfile()?.allowedInterfaces.length ||
-                        !supportsCapability(
-                          view.capabilities,
-                          "tools.code_mode.v1",
-                        )))
+                      !selectedInterfaceProfile()?.allowedInterfaces.length)
                   }
                   onChange={(value) => {
                     toolInterface = value;

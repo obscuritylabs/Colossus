@@ -60,6 +60,27 @@ fn default_grant_cannot_answer_approvals_or_open_terminals() {
 }
 
 #[test]
+fn code_mode_requires_an_eligible_new_enrollment_or_a_previous_grant() {
+    let mut config = RuntimeConfig::offline_template("state.redb");
+    config.agent.allowed_tool_interfaces = colossus_contracts::ToolInterface::ALL.to_vec();
+    config.access.profile = colossus_access::AccessProfile::Development;
+    let arguments = local();
+    let tools = vec!["echo".into(), "agent.delegate".into()];
+    let fresh = grant(tools.clone(), &arguments, &config, None);
+    assert_eq!(fresh.tools, ["code.exec", "echo"]);
+    config.access.profile = colossus_access::AccessProfile::Minimal;
+    let restricted = grant(tools.clone(), &arguments, &config, None);
+    assert_eq!(restricted.tools, ["echo"]);
+    config.access.profile = colossus_access::AccessProfile::Development;
+    assert_eq!(
+        grant(tools.clone(), &arguments, &config, Some(&restricted)),
+        restricted
+    );
+    config.access.tools.exclude.push("code.*".into());
+    assert_eq!(grant(tools, &arguments, &config, None), restricted);
+}
+
+#[test]
 fn managed_url_validation_precedes_native_custody() {
     assert!(validate_enrollment_url(&enrollment("https://cloud.example/api/enroll")).is_ok());
     for url in [

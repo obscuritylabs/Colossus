@@ -287,18 +287,33 @@ fn detect_platform_workspace_identity(workspace: &Path) -> Result<WorkspaceIdent
     }
 
     #[cfg(target_os = "macos")]
-    let (version, sha256) = {
+    {
         use std::os::macos::fs::MetadataExt as _;
+        if before.st_birthtime() != opened.st_birthtime()
+            || before.st_birthtime_nsec() != opened.st_birthtime_nsec()
+            || after.st_birthtime() != opened.st_birthtime()
+            || after.st_birthtime_nsec() != opened.st_birthtime_nsec()
+        {
+            return Err(HomeError::InvalidWorkspace(canonical_path));
+        }
+    }
+    bound_unix_identity(&directory, canonical_path)
+}
 
+#[cfg(unix)]
+pub(crate) fn bound_unix_identity(
+    directory: &std::fs::File,
+    canonical_path: PathBuf,
+) -> Result<WorkspaceIdentity, HomeError> {
+    #[cfg(target_os = "macos")]
+    let (version, sha256) = {
+        use std::os::{macos::fs::MetadataExt as _, unix::fs::MetadataExt as _};
+        let opened = directory
+            .metadata()
+            .map_err(|error| HomeError::io(&canonical_path, error))?;
         let birth_seconds = opened.st_birthtime();
         let birth_nanoseconds = opened.st_birthtime_nsec();
-        if birth_seconds <= 0
-            || !(0..1_000_000_000).contains(&birth_nanoseconds)
-            || before.st_birthtime() != birth_seconds
-            || before.st_birthtime_nsec() != birth_nanoseconds
-            || after.st_birthtime() != birth_seconds
-            || after.st_birthtime_nsec() != birth_nanoseconds
-        {
+        if birth_seconds <= 0 || !(0..1_000_000_000).contains(&birth_nanoseconds) {
             return Err(HomeError::InvalidWorkspace(canonical_path));
         }
         let mut digest = Sha256::new();
@@ -312,7 +327,7 @@ fn detect_platform_workspace_identity(workspace: &Path) -> Result<WorkspaceIdent
 
     #[cfg(target_os = "linux")]
     let (version, sha256) = {
-        let identity = capture_linux_workspace_identity(&directory)
+        let identity = capture_linux_workspace_identity(directory)
             .map_err(|_| HomeError::InvalidWorkspace(canonical_path.clone()))?;
         (identity.version(), hex::encode(identity.digest()))
     };
@@ -331,6 +346,14 @@ fn detect_platform_workspace_identity(workspace: &Path) -> Result<WorkspaceIdent
 fn detect_platform_workspace_identity(workspace: &Path) -> Result<WorkspaceIdentity, HomeError> {
     let binding = colossus_windows_native::BoundPath::open_directory(workspace)
         .map_err(|_| HomeError::InvalidWorkspace(workspace.to_owned()))?;
+    bound_windows_identity(&binding)
+}
+
+#[cfg(windows)]
+pub(crate) fn bound_windows_identity(
+    binding: &colossus_windows_native::BoundPath,
+) -> Result<WorkspaceIdentity, HomeError> {
+    let workspace = binding.canonical_path();
     binding
         .revalidate()
         .map_err(|_| HomeError::InvalidWorkspace(workspace.to_owned()))?;

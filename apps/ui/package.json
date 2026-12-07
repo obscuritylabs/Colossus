@@ -18,6 +18,7 @@
     "./styles/*": "./styles/*",
     "./assets/*": "./assets/*",
     "./components/*": "./src/components/*.tsx",
+    "./lib/effective-tool-interface": "./src/lib/effective-tool-interface.mjs",
     "./lib/*": "./src/lib/*.ts",
     "./hooks/*": "./src/hooks/*.ts",
     "./data-table": "./src/components/DataTable.tsx",

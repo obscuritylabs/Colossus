@@ -776,6 +776,43 @@ const FIELD_DESCRIPTORS: ManagedFieldDescriptor[] = [
     "json",
     { kind: "built_in", requirePostEffect: false },
   ),
+  {
+    ...advancedField(
+      "agent.toolInterface",
+      "Agent",
+      "Default tool interface",
+      "Choose how agents access tools when a run has no override.",
+      "select",
+      "direct",
+      "medium",
+    ),
+    options: ["direct", "hybrid", "code_only"],
+    advanced: false,
+  },
+  {
+    ...advancedField(
+      "agent.allowedToolInterfaces",
+      "Agent",
+      "Allowed tool interfaces",
+      "Enter one permitted interface per line: direct, hybrid or code_only. Include the default and each role override.",
+      "string_list",
+      ["direct", "hybrid", "code_only"],
+      "medium",
+    ),
+    advanced: false,
+  },
+  {
+    ...advancedField(
+      "agent.roleToolInterfaces",
+      "Agent",
+      "Role tool interfaces",
+      "Use a JSON object to set the default interface for each role.",
+      "json",
+      {},
+      "medium",
+    ),
+    advanced: false,
+  },
   field(
     "agent.maxTurns",
     "Agent",
@@ -5937,19 +5974,10 @@ function FieldControl({
   }
   if (descriptor.control === "string_list") {
     return (
-      <textarea
-        rows={3}
-        value={Array.isArray(value) ? value.join("\n") : ""}
-        aria-label={descriptor.title}
-        placeholder="One exact value per line"
-        onChange={(event) =>
-          onChange(
-            event.target.value
-              .split("\n")
-              .map((item) => item.trim())
-              .filter(Boolean),
-          )
-        }
+      <StringListFieldEditor
+        label={descriptor.title}
+        value={value}
+        onChange={onChange}
       />
     );
   }
@@ -5989,6 +6017,37 @@ function FieldControl({
             : event.target.value,
         )
       }
+    />
+  );
+}
+
+function StringListFieldEditor({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (value: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <textarea
+      rows={3}
+      aria-label={label}
+      placeholder="One exact value per line"
+      value={draft ?? (Array.isArray(value) ? value.join("\n") : "")}
+      onChange={(event) => {
+        const text = event.target.value;
+        setDraft(text);
+        onChange(
+          text
+            .split("\n")
+            .map((item) => item.trim())
+            .filter(Boolean),
+        );
+      }}
+      onBlur={() => setDraft(null)}
     />
   );
 }

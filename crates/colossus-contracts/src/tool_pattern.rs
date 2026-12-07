@@ -16,6 +16,22 @@ impl std::fmt::Display for ToolNamePatternError {
 
 impl std::error::Error for ToolNamePatternError {}
 
+/// An explicit selection for the evaluator, which has no ordinary registry entry.
+/// Exclusions take precedence. The caller supplies its default for an open selection.
+pub fn code_mode_tool_selection<'a>(
+    includes: impl IntoIterator<Item = &'a str>,
+    excludes: impl IntoIterator<Item = &'a str>,
+) -> Option<bool> {
+    let matches = |value: &str| {
+        ToolNamePattern::parse(value).is_ok_and(|pattern| pattern.matches("code.exec"))
+    };
+    if excludes.into_iter().any(matches) {
+        Some(false)
+    } else {
+        includes.into_iter().any(matches).then_some(true)
+    }
+}
+
 impl ToolNamePattern {
     /// Parse a bounded selector without regex, escaping, or implicit case folding.
     ///

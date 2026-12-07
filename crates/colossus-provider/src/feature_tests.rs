@@ -125,6 +125,24 @@ fn auto_observations_are_route_scoped_and_on_overrides_negative_evidence() {
     );
     assert!(resolved.route().capabilities.streaming);
     registry.observe_feature(&resolved, ProviderFeature::Streaming, "unsupported");
+    registry.observe_feature(&resolved, ProviderFeature::Tools, "unsupported");
+    let catalog = registry.models();
+    assert!(
+        !catalog
+            .iter()
+            .find(|route| route.model_profile == "auto")
+            .unwrap()
+            .capabilities
+            .tool_calls
+    );
+    assert!(
+        catalog
+            .iter()
+            .find(|route| route.model_profile == "other")
+            .unwrap()
+            .capabilities
+            .tool_calls
+    );
     assert!(
         !registry
             .resolve("primary")
@@ -173,6 +191,7 @@ fn responses_continuation_preserves_tool_ids_without_duplicate_assistant_calls()
             selected: None,
         },
         settled_hash: "settled".into(),
+        replay_child_tools: None,
         replay_request: None,
         route_binding: String::new(),
         assistant: ModelMessage {

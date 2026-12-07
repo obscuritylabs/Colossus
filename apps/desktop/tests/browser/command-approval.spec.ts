@@ -55,7 +55,8 @@ for (const decision of ["deny", "allow_once", "always_allow"] as const) {
             if (command === "command_review_context")
               return {
                 reviewId: "native-review-id",
-                target: "Managed Local — isolated workspace",
+                target: "Managed Local",
+                reason: "Host operating system · Code Mode workspace command",
                 canRemember: true,
                 commandContext: {
                   justification: "Check the workspace build.",
@@ -83,6 +84,11 @@ for (const decision of ["deny", "allow_once", "always_allow"] as const) {
         name: "Full prepared argument vector, executable first",
       }),
     ).toContainText("COMMAND_TAIL");
+    await expect(
+      page.getByText("Host operating system · Code Mode workspace command", {
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(page.locator(".command-approval-preview")).toHaveCount(0);
     const full = page.getByRole("region", {
       name: "Full prepared argument vector, executable first",

@@ -3,6 +3,58 @@
 use super::*;
 
 impl RuntimeConfig {
+    /// Resolve the configured Hosted evidence tools before an on-demand runtime exists.
+    /// The caller supplies network-reviewed routes. Effect admission still runs for each call.
+    pub fn controlled_research_tools(
+        &self,
+        agent_search_route: bool,
+        mcp_configured: bool,
+    ) -> Vec<String> {
+        let specs: Vec<_> = builtin_specs()
+            .into_iter()
+            .filter(|spec| allows_tool(&spec.name))
+            .collect();
+        let Ok(descriptors) = specs
+            .iter()
+            .map(|spec| builtin_tool_descriptor(&spec.name))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return vec![];
+        };
+        let context = AccessContext {
+            agent_search_route,
+            mcp_configured,
+            ..Default::default()
+        };
+        let Ok(access) = resolve_access(
+            &self.access,
+            &specs,
+            builtin_action_descriptors(),
+            descriptors,
+            &context,
+            false,
+        ) else {
+            return vec![];
+        };
+        if !access
+            .actions
+            .iter()
+            .any(|action| action.name == "research.run" && action.decision != AccessDecision::Deny)
+        {
+            return vec![];
+        }
+        access
+            .tools
+            .into_iter()
+            .filter(|tool| {
+                matches!(tool.name.as_str(), "web.search" | "mcp.call")
+                    && tool.availability == colossus_access::ToolAvailability::Active
+                    && tool.decision != Some(AccessDecision::Deny)
+            })
+            .map(|tool| tool.name)
+            .collect()
+    }
+
     /// Build a deny-by-default baseline for a controlled chat host.
     ///
     /// Add reviewed provider/model, remote MCP, search and exact-origin declarations
@@ -26,6 +78,8 @@ impl RuntimeConfig {
                 _ => spec.name,
             })
             .collect();
+        // The hosted evaluator is injected separately and receives only eligible child tools.
+        config.access.tools.include.push("code.exec".into());
         config.access.actions.require_approval = ["mcp.call", "plan.approve_request"]
             .into_iter()
             .map(str::to_owned)

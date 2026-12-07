@@ -1135,7 +1135,7 @@ test("Managed Local trusted tool ceiling exactly matches declared built-ins", ()
     ].map((match) => match[1]),
   );
 
-  const runtimeSource = read("apps/desktop/src-tauri/src/managed_runtime.rs");
+  const runtimeSource = read("apps/desktop/src-tauri/src/managed_tool_grant.rs");
   const grantStart = runtimeSource.indexOf("const TRUSTED_BUILTIN_TOOL_GRANT");
   const grantEnd = runtimeSource.indexOf("];", grantStart);
   assert.ok(grantStart >= 0 && grantEnd > grantStart);
@@ -1145,7 +1145,8 @@ test("Managed Local trusted tool ceiling exactly matches declared built-ins", ()
     (match) => match[1],
   );
 
-  assert.deepEqual(new Set(grantNames), new Set(builtinNames));
+  // The evaluator is added after ordinary runtime tool discovery.
+  assert.deepEqual(new Set(grantNames), new Set([...builtinNames, "code.exec"]));
   assert.equal(grantNames.length, new Set(grantNames).size);
 });
 

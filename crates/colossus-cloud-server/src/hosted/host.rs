@@ -89,14 +89,23 @@ impl HostedExecution {
         caller: &CloudCaller,
         node: &str,
         request: &colossus_sdk::CreateRunRequest,
-    ) -> std::result::Result<Option<tokio::sync::MutexGuard<'_, ()>>, CloudError> {
+    ) -> std::result::Result<
+        (
+            colossus_cloud::CloudRepository,
+            Option<tokio::sync::MutexGuard<'_, ()>>,
+        ),
+        CloudError,
+    > {
         if self.node_id(caller)?.as_deref() != Some(node) {
-            return Ok(None);
+            return Ok((self.repo.clone(), None));
         }
         let guard = self.lifecycle.lock().await;
+        if let Some(retained) = self.repo.retained_submission(caller, node, request).await? {
+            return Ok((retained, Some(guard)));
+        }
         self.require_live_submission(caller, node).await?;
         self.require_request(caller, request).await?;
-        Ok(Some(guard))
+        Ok((self.repo.clone(), Some(guard)))
     }
 
     /// Validate a Hosted submission while the caller retains lifecycle admission.
@@ -408,6 +417,7 @@ impl HostedExecution {
             .model_profiles()
             .into_iter()
             .map(|route| colossus_sdk::ConfiguredModelProfile {
+                tool_calls: Some(route.capabilities.tool_calls),
                 default_roles: configuration
                     .runtime
                     .models
@@ -430,6 +440,10 @@ impl HostedExecution {
         }
         let (shutdown, _close) = watch::channel(false);
         let live = Arc::new(LiveRuntime {
+            research_sources: super::code_mode::research_sources(
+                &configuration,
+                &crate::global_settings::network::assess(&configuration),
+            ),
             project_id: caller.project_id().into(),
             user_id: caller.subject().into(),
             runtime,
@@ -446,7 +460,7 @@ impl HostedExecution {
         let code_mode = live.code_mode_ready().await.unwrap_or(false);
         let tool_interface_profiles = live.tool_interface_profiles(&node, code_mode);
         let capabilities =
-            super::pool::capabilities(super::code_mode::advertises_code(&tool_interface_profiles));
+            super::pool::capabilities(&tool_interface_profiles, live.research_sources);
         self.start_worker(
             state,
             live.clone(),

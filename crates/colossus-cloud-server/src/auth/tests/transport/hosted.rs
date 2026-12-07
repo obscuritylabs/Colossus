@@ -212,6 +212,13 @@ async fn hosted_chat_child() {
     assert_eq!(status["enabled"], true);
     assert_eq!(status["node"]["execution"]["state"], "on_demand");
     assert_eq!(status["node"]["node"]["execution_kind"], "hosted");
+    assert!(
+        status["node"]["presence"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == colossus_cloud_protocol::DIRECT_INTERFACE_CAPABILITY)
+    );
     assert!(state.hosted.as_ref().unwrap().live.lock().await.is_empty());
     view::cold(&client, &origin, &alice, &state).await;
     let mut no_csrf = alice.clone();
@@ -305,6 +312,7 @@ async fn hosted_chat_child() {
         404
     );
     let mut first_request = request("first", "First personal message");
+    first_request["tool_interface"] = json!("direct");
     first_request["input"]
         .as_array_mut()
         .unwrap()
@@ -686,6 +694,42 @@ async fn hosted_chat_child() {
             .status(),
         409
     );
+    // Simulate a response lost immediately after durable admission on a capable
+    // placement. This server has no evaluator and cannot accept another such run.
+    let caller = state.auth.caller(&alice, "project-a", true).await.unwrap();
+    let mut strict = request("retained-code", "Retain this code request");
+    strict["tool_interface"] = json!("code_only");
+    let (_, accepted) = state
+        .repo
+        .create_personal_thread(
+            &caller,
+            alice_node["node_id"].as_str().unwrap(),
+            None,
+            serde_json::from_value(strict.clone()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let path = "/api/projects/project-a/chat/threads";
+    let replay = post(&client, &origin, &alice, path, json!({"request":strict})).await;
+    assert_eq!(replay["task"]["task_id"], accepted.task_id);
+    for (field, changed) in [
+        ("input", json!([{"text":"Changed intent"}])),
+        ("idempotency_key", json!("fresh-code")),
+    ] {
+        let mut changed_request = strict.clone();
+        changed_request[field] = changed;
+        assert_eq!(
+            client
+                .post(format!("{origin}{path}"))
+                .headers(alice.clone())
+                .json(&json!({"request":changed_request}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            409
+        );
+    }
     // The unchanged deployment seed cannot roll back retained project settings.
     drop(client);
     drop(state);

@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationUsage } from "@colossus/ui/lib/conversation-usage";
+import {
+  canUseToolInterface,
+  effectiveToolInterfaceProfile,
+} from "@colossus/ui/lib/effective-tool-interface";
 import type { ToolInterface } from "@colossus/ui/lib/tool-interface";
 import {
   CreateRunRequest,
@@ -122,6 +126,10 @@ export class WorkController {
         role: target,
         defaultInterface: profile.defaultInterface,
         allowedInterfaces: profile.allowedInterfaces,
+        ...(profile.modelOverrideInterfaces?.length &&
+        profile.modelOverrideInterfaces.every(isToolInterface)
+          ? { modelOverrideInterfaces: profile.modelOverrideInterfaces }
+          : {}),
         ...(profile.unavailableReason
           ? { unavailableReason: profile.unavailableReason }
           : {}),
@@ -566,15 +574,18 @@ export class WorkController {
       );
     const client = this.requireClient();
     if (!isWorkMode(mode)) throw new UserError("Choose a supported run mode.");
-    const profile =
+    const profile = effectiveToolInterfaceProfile(
       mode === "research"
         ? this.view.researchToolInterfaceProfile
-        : this.view.toolInterfaceProfile;
-    if (
-      toolInterface &&
-      (!supportsCapability(client.info.capabilities, "tools.code_mode.v1") ||
-        !profile?.allowedInterfaces.includes(toolInterface))
-    )
+        : this.view.toolInterfaceProfile,
+      mode === "research"
+        ? undefined
+        : this.view.modelProfiles.find(
+            (entry) => entry.profile === selection.modelProfile,
+          )?.toolCalls,
+      supportsCapability(client.info.capabilities, "tools.code_mode.v1"),
+    );
+    if (!canUseToolInterface(profile, toolInterface))
       throw new UserError(
         "The connected worker cannot honor this tool interface for the selected agent.",
       );

@@ -38,6 +38,11 @@ The local Files, Git, and bundled TUI paths are for Managed Local workspaces and
 
 ## Upgrade an older connection
 
+For Code Mode, enroll the application with `--tool code.exec` and each child
+tool it may use. For example, an authorized workspace command also requires
+`--tool shell.run`. The worker's configured interfaces, model, approvals and
+execution boundary still govern each run.
+
 An older Desktop connection can remain listed but require re-enrollment because its credential was saved under a legacy selector. While the worker is stopped, run enrollment with the legacy retirement flags. Use the same scopes and exact `--tool` ceilings that this Desktop connection needs:
 
 ```bash

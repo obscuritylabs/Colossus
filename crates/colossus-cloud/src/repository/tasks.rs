@@ -19,6 +19,28 @@ pub(super) fn command_stream(project: &str, node: &str, command: &str) -> String
 }
 
 impl CloudRepository {
+    /// Open a lookup-only admission for a previously accepted caller key on this node.
+    /// The normal create route still verifies visibility, thread binding and request equality.
+    pub async fn retained_submission(
+        &self,
+        caller: &CloudCaller,
+        node: &str,
+        request: &CreateRunRequest,
+    ) -> CloudResult<Option<Self>> {
+        caller.require(CloudPermission::Execute)?;
+        let task_id = super::threads::submission_id(caller, request)?;
+        match self.task(caller.project_id(), &task_id).await {
+            Ok(task) if task.node_id == node && task.subject == caller.subject() => {
+                Ok(Some(Self {
+                    reconcile_only: true,
+                    ..self.clone()
+                }))
+            }
+            Ok(_) => Err(CloudError::Conflict),
+            Err(CloudError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     /// Atomically allocate a fixed-node task and its dispatch command. Identical retries reuse both.
     pub(super) async fn allocate_task(
         &self,
@@ -88,15 +110,7 @@ impl CloudRepository {
         {
             return Err(CloudError::ResourceExhausted);
         }
-        let key = fingerprint(
-            &serde_json::to_vec(&(
-                caller.project_id(),
-                caller.subject(),
-                request.idempotency_key.as_str(),
-            ))
-            .map_err(|_| CloudError::InvalidArgument)?,
-        );
-        let task_id = key[..32].to_owned();
+        let task_id = super::threads::submission_id(caller, &request)?;
         request.idempotency_key =
             IdempotencyKey::new(format!("cloud-{}-{task_id}", caller.project_id()))
                 .map_err(|_| CloudError::InvalidArgument)?;
@@ -146,6 +160,9 @@ impl CloudRepository {
                     } else {
                         Err(CloudError::Conflict)
                     };
+                }
+                Err(CloudError::NotFound) if self.reconcile_only => {
+                    return Err(CloudError::Conflict);
                 }
                 Err(CloudError::NotFound) => {}
                 Err(error) => return Err(error),

@@ -3572,6 +3572,7 @@ mod tests {
                 _caller: &CallerContext,
             ) -> Vec<proto::ConfiguredModelProfile> {
                 vec![proto::ConfiguredModelProfile {
+                    tool_calls: Some(true),
                     profile: "configured-model".into(),
                     model: "provider-model".into(),
                     provider: "echo".into(),

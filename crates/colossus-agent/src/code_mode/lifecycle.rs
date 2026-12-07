@@ -228,40 +228,24 @@ impl CodeCells {
             .code_evaluator
             .as_ref()
             .ok_or_else(|| ToolError::Denied("isolated evaluator unavailable".into()))?;
-        let wait = match op {
-            CodeCellRequest::Start(source) | CodeCellRequest::Execute(source) => {
-                if let Some(cell) = &self.active {
-                    // This owner already received the opaque ID in a running
-                    // status. Repeat only that ID, never guest source or state.
-                    let wait = json!({"op":"wait", "cell_id":cell.id});
-                    return Err(invalid(&format!(
-                        "A cell is running. To cancel it, change op to cancel. To wait, send {wait}"
-                    )));
+        let (new_cell, wait) = match op {
+            CodeCellRequest::Start(source) => (Some((source, None, true)), None),
+            CodeCellRequest::Execute(source) => (Some((source, None, false)), None),
+            CodeCellRequest::Workspace(request) => {
+                if run
+                    .workspace
+                    .is_none_or(|offered| offered.target != request.target)
+                    || !workspace::available(eligible)
+                {
+                    return Err(ToolError::Denied(
+                        "workspace requires eligible shell.run".into(),
+                    ));
                 }
-                service.verify_code_placement().await?;
-                if control.is_cancelled() {
-                    return Err(closed());
-                }
-                let cell = ActiveCell::spawn(
-                    evaluator.clone(),
-                    source.into(),
-                    outer,
-                    context,
-                    eligible,
-                    &self.state,
-                    control.clone(),
-                    service.journal.clone(),
-                )?;
-                let started = status(outer, &cell.id, "running");
-                self.active = Some(cell);
-                if matches!(op, CodeCellRequest::Start(_)) {
-                    return Ok(started);
-                }
-                None
+                (Some((workspace::DRIVER, Some(request.into()), false)), None)
             }
             CodeCellRequest::Wait(id, ms) => {
                 self.check_owner(id)?;
-                Some(ms)
+                (None, Some(ms))
             }
             CodeCellRequest::Cancel(id) => {
                 self.check_owner(id)?;
@@ -272,6 +256,35 @@ impl CodeCells {
                 return Ok(status(outer, id, "cancelled"));
             }
         };
+        if let Some((source, workspace, background)) = new_cell {
+            if let Some(cell) = &self.active {
+                // Repeat only the opaque identifier already disclosed to this owner.
+                let wait = json!({"op":"wait", "cell_id":cell.id});
+                return Err(invalid(&format!(
+                    "A cell is running. To cancel it, change op to cancel. To wait, send {wait}"
+                )));
+            }
+            service.verify_code_placement().await?;
+            if control.is_cancelled() {
+                return Err(closed());
+            }
+            let mut cell = ActiveCell::spawn(
+                evaluator.clone(),
+                source.into(),
+                outer,
+                context,
+                eligible,
+                &self.state,
+                control.clone(),
+                service.journal.clone(),
+            )?;
+            cell.progress.workspace = workspace;
+            let started = status(outer, &cell.id, "running");
+            self.active = Some(cell);
+            if background {
+                return Ok(started);
+            }
+        }
         let mut cell = self.active.take().expect("active cell");
         let result = cell
             .pump(service, context, eligible, control, run, wait)

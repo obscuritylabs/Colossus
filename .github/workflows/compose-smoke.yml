@@ -53,6 +53,12 @@ jobs:
           $enableCodeMode = '${{ matrix.mode }}' -eq 'source'
           if ($enableCodeMode) { $env:COLOSSUS_SERVER_IMAGE = 'colossus-control-plane:compose-smoke-source' }
           ./init.ps1 -ReleaseTag v0.11.11-preview.5 -Name compose-smoke -EnableCodeMode:$enableCodeMode
+          if ($enableCodeMode) {
+            node test-model.cjs --configure
+            if ($LASTEXITCODE -ne 0) { throw 'Model fixture configuration failed' }
+            $env:COMPOSE_FILE = 'compose.yaml|compose.code-mode.yaml|compose.test-model.yaml'
+            $env:COLOSSUS_SMOKE_REQUIRE_CELL = '1'
+          }
           try {
             docker compose up -d --wait --wait-timeout 240
             if ($LASTEXITCODE -ne 0) { throw 'Compose startup failed' }

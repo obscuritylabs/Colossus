@@ -117,6 +117,88 @@ working restricted evaluator before it can run a hybrid or code-only task.
 If your access profile pins individual actions, allow `code.output.release`
 so the runtime can return the cell's result under its disclosure policy.
 
+### Write a helper and run it again
+
+The `code.exec` declaration advertises the `workspace` operation when the
+execution owner can run commands with the caller's shell grant. A native
+sandbox offers an isolated directory on the machine running the agent.
+A host-only placement requires an explicit `"target":"host"` on every call.
+The isolated directory's files survive foreground commands and
+later cells in the same live run. Interpreters and external programs must be
+available on that machine and permitted by its sandbox.
+
+On Linux, the runtime checks native isolation before offering the workspace
+operation. If the profile protects private paths, the helper must also be able
+to mask those paths. Run `colossus sandbox doctor` with the same configuration
+to check these prerequisites. After installing the
+[Ubuntu AppArmor profile](../get-started/install-options.md#ubuntu-workspace-sandbox),
+restart the runtime to refresh its workspace capabilities.
+
+The scratch directory lives outside the project. On Windows, the process
+runs in an AppContainer and retains the access Windows itself grants to
+packaged applications. Files already shared with those applications remain
+readable under their Windows permissions.
+
+For example, with an eligible filesystem writer and Python interpreter, the
+agent can send `{"op":"workspace","code":"..."}` with the following JavaScript
+body. The helper can import other modules the agent writes in the same directory.
+
+```javascript
+await workspace.writeText("count.py", [
+  "from pathlib import Path",
+  "print(sum(1 for line in Path('records.txt').open() if line.strip()))"
+].join("\n"));
+await workspace.writeText("records.txt", "one\ntwo\n");
+const result = await workspace.exec({argv: ["python3", "count.py"], justification: "Count the records."});
+return result.stdout;
+```
+
+A later `code.exec` call can run the existing helper directly.
+
+```json
+{"op":"workspace","argv":["python3","count.py"],"justification":"Recount the updated records."}
+```
+
+Give the agent eligible `filesystem.read` and `filesystem.write` tools to use
+`workspace.readText` and `workspace.writeText`. Inside a workspace cell the
+agent can also create and edit files through its permitted shell or interpreter.
+That requires only the shell grant. With both file grants, a cell can import
+inputs and export selected deliverables as bytes. Each transfer returns a byte
+count and SHA-256 digest. The runtime checks read and write permissions before
+publishing the destination. A failure before publication preserves an existing
+file. If publication succeeds and the runtime cannot release the receipt, the
+outcome is unknown to the caller. Inspect the destination before retrying.
+The transfer ceiling is 4 MiB and the configured limits can lower it. To
+count the project's records with the helper above, replace its sample input
+with an import. To save the helper for another run, export it to the project.
+Transfers create the destination by default. Use `"overwrite"` to replace it.
+
+```javascript
+await workspace.importFile("records.txt", "records.txt", "overwrite");
+const result = await workspace.exec({argv: ["python3", "count.py"], justification: "Count the project records."});
+const saved = await workspace.exportFile("count.py", "count.py");
+return {count: result.stdout, saved};
+```
+
+Large intermediate files can stay
+in the directory while the model receives a count, a few rows or a path it
+asked to save. A new run starts with fresh scratch. When a runtime with durable
+storage reopens the same project and journal, it checks recorded directory
+identities and removes scratch left by interrupted runs. Isolated commands run
+offline by default. An explicit `network: true` on `workspace.exec` requests
+the destinations permitted by the existing sandbox policy.
+
+### Choose host execution
+
+For an operation on the real project or host, the agent can request
+`"target":"host"` on that workspace call. This requires the run's shell grant
+and the session's acknowledged `danger_full_access` boundary. The process
+runs with the execution owner's OS account permissions. The ordinary approval,
+timeout, output and disclosure policies still apply. On a connected worker,
+the host is that worker. Hosted Chat has no host shell. An isolated request
+on a host-only configuration fails and can never switch itself to host access.
+See [Sandbox configuration](../reference/configuration/sandbox.md).
+
 ## Watch progress or capture JSON
 
 Add `--stream` to see released progress while the run is active:

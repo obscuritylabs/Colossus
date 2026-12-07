@@ -280,6 +280,8 @@ pub(crate) struct DesktopStatusDto {
     pub(crate) capabilities: DesktopCapabilitiesDto,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tool_interface_profiles: Vec<ToolInterfaceProfileDto>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) model_tool_calls: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -288,6 +290,8 @@ pub(crate) struct ToolInterfaceProfileDto {
     role: String,
     default_interface: colossus_sdk::ToolInterface,
     allowed_interfaces: Vec<colossus_sdk::ToolInterface>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    model_override_interfaces: Vec<colossus_sdk::ToolInterface>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_reason: Option<String>,
 }
@@ -298,6 +302,7 @@ impl From<colossus_sdk::ToolInterfaceProfile> for ToolInterfaceProfileDto {
             role: profile.role,
             default_interface: profile.default_interface,
             allowed_interfaces: profile.allowed_interfaces,
+            model_override_interfaces: profile.model_override_interfaces,
             unavailable_reason: profile.unavailable_reason,
         }
     }
