@@ -806,6 +806,7 @@ impl WorkerInteractiveHost {
             .await?;
         Ok(HostCommandResult {
             document: PresentationDocument::new(),
+            recovery_review: None,
             session: Some((
                 session_id.clone(),
                 page,
@@ -1099,6 +1100,7 @@ impl WorkerInteractiveHost {
         match name {
             "clear" => Ok(HostCommandResult {
                 document: PresentationDocument::new(),
+                recovery_review: None,
                 session: None,
                 preferences: None,
                 completions: None,
@@ -1577,6 +1579,7 @@ impl WorkerInteractiveHost {
                 };
                 Ok(HostCommandResult {
                     document,
+                    recovery_review: None,
                     session: None,
                     preferences: None,
                     completions: None,
@@ -2529,6 +2532,7 @@ impl InteractiveHost for WorkerInteractiveHost {
                         session_id: request.session_id.clone(),
                         explicit_skills: request.explicit_skills,
                         sticky_skills: request.sticky_skills,
+                        tools_paused: control.tools_paused(),
                         include_provider_response_diagnostics: request
                             .include_provider_response_diagnostics,
                     },

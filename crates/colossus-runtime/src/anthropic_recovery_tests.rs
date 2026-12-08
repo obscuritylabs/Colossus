@@ -521,6 +521,7 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
     let SessionRecoveryStatus::Link {
         confirmation,
         evidence,
+        review_required: false,
         ..
     } = runtime
         .recover_session(&session, SessionRecoveryAction::Inspect {})
@@ -529,7 +530,10 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
         panic!("a narrowed continuation must have a linked fallback");
     };
     assert_eq!(evidence.calls[0].name.as_deref(), Some("session.set_title"));
-    let SessionRecoveryStatus::Linked { link } = runtime
+    let SessionRecoveryStatus::Linked {
+        link,
+        review_required: false,
+    } = runtime
         .recover_session(&session, SessionRecoveryAction::Apply { confirmation })
         .unwrap()
     else {
@@ -563,7 +567,7 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
         .run_model_in_session(
             "primary",
             "fixture instructions",
-            "Review possible effects",
+            "Continue in the linked conversation",
             Some(1),
             &link.session_id,
         )
@@ -583,7 +587,11 @@ async fn protected_session_recovery_after_restart(oversized: bool) {
         assert!(resumed_wire.contains("EXACT_RECOVERY_SIGNATURE_0"));
     }
     assert!(resumed_wire.contains("Recovery title 0"));
-    assert!(sent[2]["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(
+        sent[2]["tools"]
+            .as_array()
+            .is_some_and(|tools| { tools.iter().any(|tool| tool["name"] == "session_set_title") })
+    );
     assert!(!sent[2].to_string().contains("EXACT_RECOVERY_SIGNATURE_0"));
     let title_changes = runtime
         .journal

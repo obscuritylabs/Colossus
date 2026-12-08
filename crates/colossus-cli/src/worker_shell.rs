@@ -742,6 +742,7 @@ pub(super) async fn worker_line_runner(
                                 session_id: active_session_id.clone(),
                                 explicit_skills,
                                 sticky_skills: sticky_skills.clone(),
+                                tools_paused: false,
                                 include_provider_response_diagnostics: false,
                             },
                             approval_mode: None,

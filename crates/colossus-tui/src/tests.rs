@@ -2575,6 +2575,7 @@ fn historical_web_fetch_results_keep_compact_preview_semantics() {
         &mut state,
         HostCommandResult {
             document: PresentationDocument::new(),
+            recovery_review: None,
             session: None,
             preferences: Some(verbose_preferences),
             completions: None,
@@ -2655,6 +2656,7 @@ fn live_web_fetch_result_rebuilds_when_event_mode_changes() {
         &mut state,
         HostCommandResult {
             document: PresentationDocument::new(),
+            recovery_review: None,
             session: None,
             preferences: Some(preferences),
             completions: None,
@@ -2726,6 +2728,7 @@ fn session_switch_replaces_transcript_and_resets_live_scroll_state() {
         &mut state,
         HostCommandResult {
             document: PresentationDocument::new(),
+            recovery_review: None,
             session: Some((
                 "019f-other".into(),
                 SessionMessagePage {

@@ -5,6 +5,8 @@ use crate::process_sessions::UnresolvedProcessOwner;
 use colossus_contracts::SessionLifecycle;
 use std::sync::Mutex;
 
+mod recovery_processes;
+
 pub(super) struct NativeSessionLifecycle {
     sessions: Arc<dyn SessionRepository>,
     work: Arc<dyn WorkRepository>,
@@ -171,7 +173,14 @@ impl NativeSessionLifecycle {
     ) -> Result<bool, StoreError> {
         if let Some(processes) = &self.processes {
             for owner in processes.unresolved_session_owners() {
-                if !owner.status.is_active() && self.process_owner_is_related(session_id, &owner)? {
+                if !owner.status.is_active()
+                    && self.process_owner_is_related(
+                        session_id,
+                        &owner.session_id,
+                        owner.subagent_id.as_deref(),
+                        false,
+                    )?
+                {
                     return Ok(true);
                 }
             }
@@ -185,6 +194,35 @@ impl NativeSessionLifecycle {
         session_id: &str,
         recover: impl FnOnce(bool) -> Result<T, crate::RuntimeError>,
     ) -> Result<T, crate::RuntimeError> {
+        let (_admission, unconfirmed) = self
+            .reserve_recovery(session_id, true)?
+            .expect("required admission returns a reservation or error");
+        recover(unconfirmed)
+    }
+
+    pub(super) fn try_with_recovery_admission<T>(
+        &self,
+        session_id: &str,
+        recover: impl FnOnce(bool) -> Result<T, crate::RuntimeError>,
+    ) -> Result<Option<T>, crate::RuntimeError> {
+        let Some((_admission, unconfirmed)) = self.reserve_recovery(session_id, false)? else {
+            return Ok(None);
+        };
+        recover(unconfirmed).map(Some)
+    }
+
+    fn reserve_recovery(
+        &self,
+        session_id: &str,
+        required: bool,
+    ) -> Result<Option<(RecoveryAdmission<'_>, bool)>, StoreError> {
+        let unavailable = |reason: &str| {
+            if required {
+                Err(StoreError::Adapter(reason.into()))
+            } else {
+                Ok(None)
+            }
+        };
         let mut activities = self
             .activities
             .lock()
@@ -194,9 +232,7 @@ impl NativeSessionLifecycle {
             .session_lifecycle(session_id)?
             .ok_or_else(|| StoreError::NotFound("recovery source session".into()))?;
         if lifecycle.archived {
-            return Err(
-                StoreError::Adapter("restore this session before recovering it".into()).into(),
-            );
+            return unavailable("restore this session before recovering it");
         }
         let process_work = match &self.processes {
             Some(processes) => {
@@ -205,9 +241,9 @@ impl NativeSessionLifecycle {
             None => ProcessWork::Idle,
         };
         if process_work == ProcessWork::Active {
-            return Err(StoreError::Adapter(
-                "session has active managed shell work; wait for it to finish or stop it before recovery".into(),
-            ).into());
+            return unavailable(
+                "session has active managed shell work; wait for it to finish or stop it before recovery",
+            );
         }
         if activities
             .values()
@@ -222,10 +258,7 @@ impl NativeSessionLifecycle {
                 .list_subagents(Some(session_id), Some(SubagentStatus::Running), 1)?
                 .is_empty()
         {
-            return Err(StoreError::Adapter(
-                "session has active or waiting work; stop it before recovery".into(),
-            )
-            .into());
+            return unavailable("session has active or waiting work; stop it before recovery");
         }
         let id = format!("native-recovery:{}", Uuid::now_v7());
         activities.insert(
@@ -235,9 +268,10 @@ impl NativeSessionLifecycle {
                 kind: ActivityKind::Recovery,
             },
         );
-        drop(activities);
-        let _admission = RecoveryAdmission { owner: self, id };
-        recover(process_work == ProcessWork::Unconfirmed)
+        Ok(Some((
+            RecoveryAdmission { owner: self, id },
+            process_work == ProcessWork::Unconfirmed,
+        )))
     }
 
     /// A dropped in-flight future retains its fence: cancellation is not confirmed cleanup.
@@ -330,7 +364,12 @@ impl NativeSessionLifecycle {
         owners: &[UnresolvedProcessOwner],
     ) -> Result<(), StoreError> {
         for owner in owners {
-            if !self.process_owner_is_related(session_id, owner)? {
+            if !self.process_owner_is_related(
+                session_id,
+                &owner.session_id,
+                owner.subagent_id.as_deref(),
+                false,
+            )? {
                 continue;
             }
             if owner.status.is_active() {
@@ -357,7 +396,12 @@ impl NativeSessionLifecycle {
     ) -> Result<ProcessWork, StoreError> {
         let mut work = ProcessWork::Idle;
         for owner in owners {
-            if self.process_owner_is_related(session_id, owner)? {
+            if self.process_owner_is_related(
+                session_id,
+                &owner.session_id,
+                owner.subagent_id.as_deref(),
+                false,
+            )? {
                 if owner.status.is_active() {
                     return Ok(ProcessWork::Active);
                 }
@@ -370,13 +414,15 @@ impl NativeSessionLifecycle {
     fn process_owner_is_related(
         &self,
         session_id: &str,
-        owner: &UnresolvedProcessOwner,
+        process_session_id: &str,
+        subagent_id: Option<&str>,
+        require_run_owner: bool,
     ) -> Result<bool, StoreError> {
-        if owner.session_id == session_id {
+        if process_session_id == session_id {
             return Ok(true);
         }
-        let mut child_session_id = owner.session_id.clone();
-        let mut job_id = owner.subagent_id.clone();
+        let mut child_session_id = process_session_id.to_owned();
+        let mut job_id = subagent_id.map(str::to_owned);
         let mut visited = BTreeSet::new();
         // Nested model delegation is currently disabled. Preserve known imported
         // ancestry without unbounded catalog scans or guessing a parent identity.
@@ -401,16 +447,32 @@ impl NativeSessionLifecycle {
             if job.session_id == session_id {
                 return Ok(true);
             }
-            job_id = self
+            if job.parent_run_id == job.parent_call_id
+                && job.allowed_tools.is_none()
+                && job
+                    .parent_run_id
+                    .strip_prefix("manual-")
+                    .is_some_and(|id| Uuid::parse_str(id).is_ok())
+            {
+                return Ok(false);
+            }
+            let parent = self
                 .journal
                 .read_stream_from(&format!("run:{}", job.parent_run_id), 0, 16)?
                 .into_iter()
                 .find(|event| {
-                    event.event_type == "model.request.prepared.v1"
+                    ((event.event_type == "run.started.v1"
+                        && event.actor.actor_type == ActorType::System)
+                        || (!require_run_owner && event.event_type == "model.request.prepared.v1"))
                         && event.context.run_id.as_deref() == Some(job.parent_run_id.as_str())
                         && event.context.session_id.as_deref() == Some(job.session_id.as_str())
-                })
-                .and_then(|event| event.context.subagent_id);
+                });
+            if require_run_owner && parent.is_none() {
+                return Err(StoreError::Verification(
+                    "missing canonical parent run for a delegated process".into(),
+                ));
+            }
+            job_id = parent.and_then(|event| event.context.subagent_id);
             child_session_id = job.session_id;
         }
         Err(StoreError::Verification(

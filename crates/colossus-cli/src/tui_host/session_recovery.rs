@@ -25,7 +25,10 @@ pub(super) async fn prepare_send(
             let snapshot = recovery_snapshot(host, source_id).await?;
             Ok(SendPreparation::Settled(snapshot.transcript))
         }
-        SessionRecoveryStatus::Linked { link }
+        SessionRecoveryStatus::ReviewRequired { link } if link.session_id == source_id => {
+            Ok(SendPreparation::ReviewRequired(link))
+        }
+        SessionRecoveryStatus::Linked { link, review_required }
             if link.source_session_id == source_id && link.session_id != source_id =>
         {
             let model = selection.for_linked_send()?;
@@ -33,6 +36,7 @@ pub(super) async fn prepare_send(
             Ok(SendPreparation::Linked {
                 snapshot: Box::new(snapshot),
                 model,
+                review: review_required.then_some(link),
             })
         }
         _ => Err("Recovery could not prepare this message. Run /session recover to inspect the conversation.".into()),
@@ -79,7 +83,7 @@ impl Command {
     ) -> Option<String> {
         match status {
             SessionRecoveryStatus::Settled => Some(current.into()),
-            SessionRecoveryStatus::Linked { link } if self.open_link => {
+            SessionRecoveryStatus::Linked { link, .. } if self.open_link => {
                 Some(link.session_id.clone())
             }
             _ => None,
@@ -93,25 +97,32 @@ pub(super) fn present(result: &mut HostCommandResult, status: SessionRecoverySta
         SessionRecoveryStatus::Settle { run_id, turn, confirmation } => format!(
             "Run {run_id}, turn {turn}, has complete recorded outcomes and a valid recovery candidate. Run /session recover apply {confirmation} to settle this conversation from the saved evidence."
         ),
-        SessionRecoveryStatus::Link { through_sequence, copied_messages, evidence, confirmation } => {
-            let calls = review_call_guidance(&evidence);
+        SessionRecoveryStatus::Link { through_sequence, copied_messages, confirmation, evidence, review_required } => {
+            let effects = if review_required {
+                review_call_guidance(&evidence)
+            } else {
+                "The recorded effects are verified. Ordinary tool permissions apply in the linked conversation.".into()
+            };
             format!(
-                "Continue in a linked conversation with {copied_messages} text messages through validated message {through_sequence}. {calls} The source history remains available. Run /session recover apply {confirmation} to create the continuation."
+                "Continue in a linked conversation with {copied_messages} text messages through validated message {through_sequence}. {effects} Run /session recover apply {confirmation} to create the continuation."
             )
         }
         SessionRecoveryStatus::Settled => {
             "The recorded tool turn is settled. You can continue this conversation with a new prompt.".into()
         }
-        SessionRecoveryStatus::Linked { link } => format!(
-            "Continuation {} contains {} text messages through validated message {}. Run /session recover open to switch to it and /session recover there to check effect review.",
+        SessionRecoveryStatus::Linked { link, .. } => format!(
+            "Continuation {} contains {} text messages through validated message {}. Run /session recover open to switch to it.",
             link.session_id, link.copied_messages, link.through_sequence
         ),
         SessionRecoveryStatus::ReviewRequired { link } => {
             let calls = review_call_guidance(&link.evidence);
-            let source = link.source_session_id;
+            let source = &link.source_session_id;
+            let text =
             format!(
-                "You can ask a new question with agent tools paused. Open the source with /resume {source}. {calls} Return here and run /session recover review-effects when you are ready to resume normal tool policy."
-            )
+                "Recovery paused agent tools until effect review. Open the original with /resume {source}. {calls}"
+            );
+            result.recovery_review = Some(link);
+            text
         }
         SessionRecoveryStatus::Reviewed => "Effect review recorded. Normal tool policy applies to future prompts.".into(),
     };

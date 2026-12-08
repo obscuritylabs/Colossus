@@ -1,5 +1,6 @@
 use super::*;
 use colossus_contracts::ModelToolCall;
+use colossus_ports::RunControl;
 
 fn message(role: ModelMessageRole, body: &str) -> ModelMessage {
     ModelMessage {
@@ -59,6 +60,7 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
             evidence,
             through_sequence,
             copied_messages,
+            review_required: true,
         } = runtime
             .recover_session(&source, SessionRecoveryAction::Inspect {})
             .unwrap()
@@ -91,8 +93,10 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         } else {
             SessionRecoveryAction::Apply { confirmation }
         };
-        let SessionRecoveryStatus::Linked { link } =
-            runtime.recover_session(&source, request.clone()).unwrap()
+        let SessionRecoveryStatus::Linked {
+            link,
+            review_required: true,
+        } = runtime.recover_session(&source, request.clone()).unwrap()
         else {
             panic!("application should return a recovery link");
         };
@@ -135,7 +139,10 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
             .unwrap();
         assert_eq!(
             runtime.recover_session(&source, request).unwrap(),
-            SessionRecoveryStatus::Linked { link: link.clone() },
+            SessionRecoveryStatus::Linked {
+                link: link.clone(),
+                review_required: true
+            },
         );
         assert_eq!(runtime.session_messages(&source).unwrap(), original);
         assert_eq!(
@@ -188,7 +195,10 @@ async fn session_recovery_links_a_validated_prefix_and_preserves_review_across_r
         else {
             panic!("a later interrupted revision must get its own recovery plan");
         };
-        let SessionRecoveryStatus::Linked { link: later } = runtime
+        let SessionRecoveryStatus::Linked {
+            link: later,
+            review_required: true,
+        } = runtime
             .recover_session(&source, SessionRecoveryAction::Apply { confirmation })
             .unwrap()
         else {
@@ -297,5 +307,450 @@ async fn session_recovery_requires_idle_source_and_keeps_missing_outcomes_pendin
     assert_eq!(
         runtime.sessions.pending_tool_turn(&source).unwrap(),
         Some(pending)
+    );
+}
+
+fn recorded_interruption(runtime: &Runtime, gateway_outcome: Option<&str>) -> String {
+    let source = runtime.create_session(None).unwrap().id;
+    let run_id = format!("interrupted-{source}");
+    let stream = format!("run:{run_id}");
+    let call_id = "tool-for-recovery";
+    let context = ExecutionContext {
+        correlation_id: run_id.clone(),
+        session_id: Some(source.clone()),
+        run_id: Some(run_id.clone()),
+        ..ExecutionContext::default()
+    };
+    let agent = system_actor("agent");
+    runtime
+        .sessions
+        .append_message(
+            &source,
+            &run_id,
+            message(ModelMessageRole::User, "Try the fixture"),
+            terminal_actor(),
+        )
+        .unwrap();
+    runtime.journal.append(NewEvent {
+        event_version: 1,
+        stream_id: stream.clone(),
+        expected_stream_version: 0,
+        classification: EventClassification::System,
+        event_type: "run.started.v1".into(),
+        actor: agent.clone(),
+        context: context.clone(),
+        payload: json!({"mode": AgentRunMode::Execute, "role":"primary", "model_profile":"echo"}),
+    }).unwrap();
+    runtime
+        .sessions
+        .begin_tool_turn(
+            &source,
+            PendingSessionToolTurn {
+                run_id: run_id.clone(),
+                turn: 1,
+                call_ids: vec![call_id.into()],
+            },
+            agent.clone(),
+        )
+        .unwrap();
+    for (index, event_type) in std::iter::once("effect.started.v1")
+        .chain(gateway_outcome)
+        .enumerate()
+    {
+        runtime
+            .journal
+            .append(NewEvent {
+                event_version: 1,
+                stream_id: format!("effect:{run_id}"),
+                expected_stream_version: index as u64,
+                classification: EventClassification::Effect,
+                event_type: event_type.into(),
+                actor: terminal_actor(),
+                context: context.clone(),
+                payload: Value::Null,
+            })
+            .unwrap();
+    }
+    runtime.journal.append(NewEvent {
+        event_version: 1,
+        stream_id: stream,
+        expected_stream_version: 1,
+        classification: EventClassification::System,
+        event_type: "tool.call.completed.v1".into(),
+        actor: agent,
+        context,
+        payload: json!({"call_id":call_id, "name":"workspace.list", "output":"fixture result", "exit_code":0}),
+    }).unwrap();
+    source
+}
+
+fn link_for_send(runtime: &Runtime, source: &str) -> SessionRecoveryLink {
+    let SessionRecoveryStatus::Linked { link, .. } = runtime
+        .recover_session(source, SessionRecoveryAction::PrepareSend {})
+        .unwrap()
+    else {
+        panic!("a tool turn without a replay candidate should open a linked conversation");
+    };
+    link
+}
+
+fn old_hold(runtime: &Runtime, source: &str) -> SessionRecoveryLink {
+    let tail = runtime.recovery_source_tail(source).unwrap();
+    let Some(Recovery::Link {
+        through_sequence,
+        messages,
+        evidence,
+        ..
+    }) = runtime
+        .assess_session_recovery(source, &tail, false, false)
+        .unwrap()
+    else {
+        panic!("fixture must have a link without a replay candidate");
+    };
+    let link = SessionRecoveryLink {
+        source_session_id: source.into(),
+        source_revision: tail.stream_version,
+        session_id: format!("recovered-{}", Uuid::now_v7()),
+        through_sequence,
+        copied_messages: messages.len(),
+        evidence,
+    };
+    runtime
+        .sessions
+        .create_recovery_continuation(
+            &link,
+            messages,
+            terminal_actor(),
+            RecoveryEffectReview::Required,
+        )
+        .unwrap();
+    link
+}
+
+struct IgnoreRunEvents;
+
+#[async_trait::async_trait]
+impl colossus_ports::RunEventObserver for IgnoreRunEvents {
+    async fn observe(
+        &mut self,
+        _: colossus_contracts::RunEventEnvelope,
+    ) -> Result<(), colossus_ports::ModelProviderError> {
+        Ok(())
+    }
+}
+
+async fn offered_tools(runtime: &Runtime, id: &str, control: &RunControl) -> u64 {
+    let AgentRunOutcome::Completed { result } = runtime
+        .run_with_mode_with_skills_stream_controlled(
+            AgentRunMode::Execute,
+            "primary",
+            "fixture",
+            "New question",
+            Some(2),
+            Some(id),
+            &[],
+            &[],
+            false,
+            &mut IgnoreRunEvents,
+            control,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the fixture should complete");
+    };
+    let request = runtime
+        .journal
+        .read_stream(&format!("run:{}", result.run_id))
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "model.request.prepared.v1")
+        .expect("model request evidence");
+    runtime.journal.decrypt_payload(&request).unwrap()["tool_count"]
+        .as_u64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn session_recovery_restores_verified_tools_without_provider_replay() {
+    let directory = crate::test_support::private_tempdir();
+    let config = RuntimeConfig::offline_template(directory.path().join("journal"));
+    let open = || {
+        Runtime::open_with_options(
+            &config,
+            Arc::new(DenyApproval),
+            None,
+            RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+        )
+        .unwrap()
+    };
+    let runtime = open();
+    let verified = recorded_interruption(&runtime, Some("effect.completed.v1"));
+    let missing = recorded_interruption(&runtime, None);
+    let unknown = recorded_interruption(&runtime, Some("effect.outcome_unknown.v1"));
+    let restored = link_for_send(&runtime, &verified);
+    let source_history = runtime.session_messages(&verified).unwrap();
+    // A missing policy outcome holds even while the original runtime is still open.
+    let missing = link_for_send(&runtime, &missing);
+    drop(runtime);
+
+    let runtime = open();
+    assert_eq!(runtime.session_messages(&verified).unwrap(), source_history);
+    assert_eq!(
+        runtime
+            .recover_session(&restored.session_id, SessionRecoveryAction::Inspect {})
+            .unwrap(),
+        SessionRecoveryStatus::Healthy
+    );
+    let receipt = runtime
+        .journal
+        .read_stream(&format!("session-recovery-review:{}", restored.session_id))
+        .unwrap();
+    assert_eq!(
+        receipt[0].event_type,
+        "session.recovery.effects_verified.v1"
+    );
+    assert_eq!(receipt[0].actor.actor_type, ActorType::System);
+    let control = RunControl::default();
+    assert!(offered_tools(&runtime, &restored.session_id, &control).await > 0);
+    for held in [missing, link_for_send(&runtime, &unknown)] {
+        assert_eq!(
+            runtime
+                .recover_session(&held.session_id, SessionRecoveryAction::PrepareSend {})
+                .unwrap(),
+            SessionRecoveryStatus::ReviewRequired { link: held.clone() }
+        );
+        assert_eq!(offered_tools(&runtime, &held.session_id, &control).await, 0);
+        assert_eq!(
+            runtime
+                .recover_session(&held.session_id, SessionRecoveryAction::ReviewEffects {})
+                .unwrap(),
+            SessionRecoveryStatus::Reviewed
+        );
+        assert_eq!(
+            offered_tools(
+                &runtime,
+                &held.session_id,
+                &control.clone().with_tools_paused()
+            )
+            .await,
+            0,
+        );
+        assert!(offered_tools(&runtime, &held.session_id, &control).await > 0);
+    }
+}
+
+#[tokio::test]
+async fn session_recovery_rechecks_an_old_hold_and_respects_canonical_process_outcomes() {
+    let directory = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(directory.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+    )
+    .unwrap();
+    for (status, reverified, send_from_source) in [
+        (
+            colossus_contracts::ProcessSessionStatus::Exited,
+            true,
+            false,
+        ),
+        (colossus_contracts::ProcessSessionStatus::Exited, true, true),
+        (
+            colossus_contracts::ProcessSessionStatus::Interrupted,
+            false,
+            false,
+        ),
+        (
+            colossus_contracts::ProcessSessionStatus::OutcomeUnknown,
+            false,
+            false,
+        ),
+    ] {
+        let source = recorded_interruption(&runtime, Some("effect.completed.v1"));
+        let link = old_hold(&runtime, &source);
+        let run_id = format!("older-shell-{source}");
+        let id = Uuid::now_v7().to_string();
+        let context = ExecutionContext {
+            correlation_id: run_id.clone(),
+            session_id: Some(source.clone()),
+            run_id: Some(run_id.clone()),
+            ..ExecutionContext::default()
+        };
+        // A process absent from the live registry can still have an unknown
+        // canonical outcome, including after restart or registry eviction.
+        let summary = colossus_contracts::ProcessSessionSummary {
+            id: id.clone(),
+            session_id: source.clone(),
+            run_id,
+            owner: terminal_actor(),
+            subagent_id: None,
+            lifetime: colossus_contracts::ProcessLifetime::Workspace,
+            status,
+            command: "fixture".into(),
+            cwd: ".".into(),
+            created_at_ms: 0,
+            deadline_ms: None,
+            exit_code: reverified.then_some(0),
+            reason: None,
+            truncated: false,
+            output_sequence: 0,
+        };
+        runtime
+            .journal
+            .append(NewEvent {
+                event_version: 1,
+                stream_id: format!("process-session:{id}"),
+                expected_stream_version: 0,
+                classification: EventClassification::Domain,
+                event_type: "process_session.changed".into(),
+                actor: terminal_actor(),
+                context,
+                payload: json!(summary),
+            })
+            .unwrap();
+        assert_eq!(
+            runtime
+                .recover_session(&link.session_id, SessionRecoveryAction::Inspect {})
+                .unwrap(),
+            SessionRecoveryStatus::ReviewRequired { link: link.clone() },
+        );
+        if send_from_source {
+            assert_eq!(link_for_send(&runtime, &source), link);
+        } else {
+            let status = runtime
+                .recover_session(&link.session_id, SessionRecoveryAction::PrepareSend {})
+                .unwrap();
+            assert_eq!(
+                status,
+                if reverified {
+                    SessionRecoveryStatus::Healthy
+                } else {
+                    SessionRecoveryStatus::ReviewRequired { link: link.clone() }
+                }
+            );
+        }
+        assert_eq!(
+            runtime
+                .sessions
+                .pending_recovery_review(&link.session_id)
+                .unwrap()
+                .is_none(),
+            reverified
+        );
+    }
+}
+
+#[tokio::test]
+async fn session_recovery_can_verify_a_turn_previously_settled_by_the_terminal() {
+    let directory = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(directory.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+    )
+    .unwrap();
+    let source = recorded_interruption(&runtime, Some("effect.completed.v1"));
+    let pending = runtime
+        .sessions
+        .pending_tool_turn(&source)
+        .unwrap()
+        .unwrap();
+    let call = ModelToolCall {
+        call_id: pending.call_ids[0].clone(),
+        name: "workspace.list".into(),
+        arguments: json!({}),
+    };
+    let mut assistant = message(ModelMessageRole::Assistant, "");
+    assistant.tool_calls.push(call.clone());
+    let mut observation = message(ModelMessageRole::Tool, "fixture result");
+    observation.tool_call_id = Some(call.call_id);
+    let completed = runtime
+        .sessions
+        .complete_tool_turn(
+            &source,
+            &pending,
+            vec![
+                SessionMessageAppend {
+                    message: assistant,
+                    actor: Actor {
+                        actor_type: ActorType::Model,
+                        id: "echo".into(),
+                    },
+                },
+                SessionMessageAppend {
+                    message: observation,
+                    actor: system_actor("agent"),
+                },
+            ],
+            terminal_actor(),
+        )
+        .unwrap();
+    let tail = runtime.recovery_source_tail(&source).unwrap();
+    assert!(
+        runtime
+            .verify_committed_effects(&tail, &source, &completed[0])
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn session_recovery_accepts_a_later_outcome_for_the_exact_open_effect() {
+    let directory = crate::test_support::private_tempdir();
+    let mut config = RuntimeConfig::offline_template(directory.path().join("journal"));
+    config.use_ephemeral_storage();
+    let runtime = Runtime::open_with_options(
+        &config,
+        Arc::new(DenyApproval),
+        None,
+        RuntimeOpenOptions::for_workspace(directory.path()).unwrap(),
+    )
+    .unwrap();
+    let source = recorded_interruption(&runtime, None);
+    let held = link_for_send(&runtime, &source);
+    assert!(
+        runtime
+            .sessions
+            .pending_recovery_review(&held.session_id)
+            .unwrap()
+            .is_some()
+    );
+    let start = runtime
+        .journal
+        .read_stream(&format!("effect:interrupted-{source}"))
+        .unwrap()
+        .pop()
+        .unwrap();
+    runtime
+        .journal
+        .append(NewEvent {
+            event_version: 1,
+            stream_id: start.stream_id,
+            expected_stream_version: start.stream_version,
+            classification: EventClassification::Effect,
+            event_type: "effect.completed.v1".into(),
+            actor: start.actor,
+            context: start.context,
+            payload: Value::Null,
+        })
+        .unwrap();
+    assert_eq!(
+        runtime
+            .recover_session(&held.session_id, SessionRecoveryAction::PrepareSend {})
+            .unwrap(),
+        SessionRecoveryStatus::Healthy
+    );
+    assert!(
+        runtime
+            .sessions
+            .pending_recovery_review(&held.session_id)
+            .unwrap()
+            .is_none()
     );
 }

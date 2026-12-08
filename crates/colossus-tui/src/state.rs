@@ -454,6 +454,7 @@ pub(super) enum Overlay {
         plan: PlanRecord,
         selected: Option<usize>,
     },
+    RecoveryReview(Box<crate::recovery_review::RecoveryReview>),
     QueuePaused,
 }
 
@@ -1322,6 +1323,13 @@ impl TuiState {
             Overlay::ThemePicker(picker) => {
                 self.preferences = picker.original_preferences;
                 let _ = picker.request.response.send(PromptResponse::Cancelled);
+            }
+            Overlay::RecoveryReview(review) => {
+                crate::recovery_review::dismiss_send(
+                    self,
+                    review.send,
+                    "Send cancelled before it started.",
+                );
             }
             _ => {}
         }

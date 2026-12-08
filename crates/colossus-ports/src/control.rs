@@ -5,11 +5,12 @@ use std::sync::atomic::AtomicU8;
 const CANCEL: u8 = 1;
 const INTERRUPT: u8 = 2;
 
-/// Cloneable, monotonic stop signal for a single run.
+/// Cloneable, monotonic stop signal and caller restrictions for a single run.
 #[derive(Clone, Default)]
 pub struct RunControl {
     shared: Arc<RunStopState>,
     allows_interrupt: bool,
+    tools_paused: bool,
 }
 
 #[derive(Default)]
@@ -19,6 +20,18 @@ struct RunStopState {
 }
 
 impl RunControl {
+    /// Restrict this turn to tool-free inference even if a recovery hold clears.
+    #[must_use]
+    pub const fn with_tools_paused(mut self) -> Self {
+        self.tools_paused = true;
+        self
+    }
+
+    /// Whether the operator opted to send this turn with tools paused.
+    pub const fn tools_paused(&self) -> bool {
+        self.tools_paused
+    }
+
     /// Create a control for an attached native run that can interrupt active effects.
     pub fn interruptible() -> Self {
         Self {

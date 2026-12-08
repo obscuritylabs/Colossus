@@ -217,10 +217,18 @@ fn continue_with_effects_paused(binary: &Path, config: &Path, session: &str) {
         .collect::<String>();
     let linked_header = format!("session {linked_prefix}  ·");
     terminal.command("/session recover open", &linked_header);
-    let review = terminal.command("/session recover", "agent tools paused");
+    let review = terminal.command("/session recover", "Keep tools paused");
     assert!(review.contains("interrupted-cell"), "{review}");
     assert!(review.contains("unconfirmed effects"), "{review}");
-    terminal.send(b"Inspect the recorded evidence while tools are paused.\r");
+    terminal.send(b"\r");
+    terminal.wait_until("recovery review closes", |screen| {
+        !screen.contains("Recovery · Review tool effects")
+    });
+    terminal.command(
+        "Inspect the recorded evidence while tools are paused.",
+        "Send with tools paused",
+    );
+    terminal.send(b"\r");
     terminal.wait("The MCP effect remains unconfirmed.");
     terminal.send(b"/exit\r");
     assert!(terminal.wait_for_exit().success());

@@ -346,11 +346,16 @@ async fn session_recovery_prepares_send_and_routes_commands_in_both_terminal_hos
         let SendPreparation::Linked {
             snapshot: prepared,
             model,
+            review: prepared_review,
         } = host.prepare_send(&request).await.unwrap()
         else {
             panic!("Send should automatically prepare a linked continuation");
         };
         assert_ne!(prepared.session_id, source);
+        assert_eq!(
+            prepared_review.as_ref().unwrap().session_id,
+            prepared.session_id
+        );
         assert_eq!(prepared.transcript.messages.len(), 1);
         assert!(prepared.footer.route.ends_with(" via echo"));
         let applied = command(
@@ -371,15 +376,18 @@ async fn session_recovery_prepares_send_and_routes_commands_in_both_terminal_hos
         );
         let review = command(host.as_ref(), &linked, "session", "recover").await;
         let text = rendered(&review);
-        assert!(text.contains("agent tools paused"));
+        assert!(text.contains("paused agent tools"));
         assert!(text.contains(source));
         assert!(text.contains("missing-outcome"));
         assert!(text.contains("including managed shell work"));
+        assert_eq!(review.recovery_review, prepared_review);
         request.session_id.clone_from(&linked);
+        assert!(matches!(host.prepare_send(&request).await.unwrap(),
+            SendPreparation::ReviewRequired(link) if link.session_id == linked));
         request.recovery_model = Some(model);
         let result = tokio::time::timeout(
             Duration::from_secs(20),
-            host.run_turn(request, events, RunControl::default()),
+            host.run_turn(request.clone(), events, RunControl::default()),
         )
         .await
         .unwrap()
@@ -403,9 +411,48 @@ async fn session_recovery_prepares_send_and_routes_commands_in_both_terminal_hos
         }
         let reviewed = command(host.as_ref(), &linked, "session", "recover review-effects").await;
         assert!(rendered(&reviewed).contains("Effect review recorded"));
+        let mut runs_after_review = Vec::new();
+        for paused in [true, false] {
+            let control = RunControl::default();
+            let control = if paused {
+                control.with_tools_paused()
+            } else {
+                control
+            };
+            let (events, _receiver) = mpsc::channel(128);
+            let result = tokio::time::timeout(
+                Duration::from_secs(20),
+                host.run_turn(request.clone(), events, control),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let AgentRunOutcome::Completed { result } = result.outcome else {
+                panic!("the provider fixture should answer after review");
+            };
+            runs_after_review.push((result.run_id, paused));
+        }
         drop(host);
         if let Some(fixture) = fixture {
             fixture.stop().await;
+        }
+        let journal = RedbEventJournal::open(
+            &config.storage.path,
+            Arc::new(PlaintextKeyProvider),
+            Arc::new(DisabledCheckpointSigner),
+        )
+        .unwrap();
+        for (run_id, paused) in runs_after_review {
+            let event = journal
+                .read_stream(&format!("run:{run_id}"))
+                .unwrap()
+                .into_iter()
+                .find(|event| event.event_type == "model.request.prepared.v1")
+                .expect("recorded provider request");
+            let tools = journal.decrypt_payload(&event).unwrap()["tool_count"]
+                .as_u64()
+                .unwrap();
+            assert_eq!(tools == 0, paused);
         }
     }
 }

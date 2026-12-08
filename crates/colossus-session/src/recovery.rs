@@ -1,11 +1,20 @@
-//! Atomic materialization and operator review of linked recovery conversations.
+//! Atomic materialization and effect review of linked recovery conversations.
 
 use super::*;
 use colossus_contracts::{ActorType, SessionRecoveryLink};
+use colossus_ports::RecoveryEffectReview;
 
 const LINKED: &str = "session.recovery.linked.v1";
 const HELD: &str = "session.recovery.review_required.v1";
 const REVIEWED: &str = "session.recovery.reviewed.v1";
+const VERIFIED: &str = "session.recovery.effects_verified.v1";
+
+fn verifier() -> Actor {
+    Actor {
+        actor_type: ActorType::System,
+        id: "session-recovery".into(),
+    }
+}
 
 impl EventSourcedSessionRepository {
     pub(super) fn read_recovery_continuation(
@@ -43,6 +52,7 @@ impl EventSourcedSessionRepository {
         link: &SessionRecoveryLink,
         messages: Vec<SessionMessageAppend>,
         actor: Actor,
+        effects: RecoveryEffectReview,
     ) -> Result<(), StoreError> {
         validate_session_id(&link.source_session_id)?;
         validate_session_id(&link.session_id)?;
@@ -142,13 +152,17 @@ impl EventSourcedSessionRepository {
             payload: serde_json::to_value(link)
                 .map_err(|_| StoreError::Adapter("unable to encode recovery link".into()))?,
         });
+        let (review_event, review_actor) = match effects {
+            RecoveryEffectReview::Required => (HELD, actor),
+            RecoveryEffectReview::Verified => (VERIFIED, verifier()),
+        };
         events.push(NewEvent {
             event_version: 1,
             stream_id: format!("session-recovery-review:{}", link.session_id),
             expected_stream_version: 0,
             classification: EventClassification::Domain,
-            event_type: HELD.into(),
-            actor,
+            event_type: review_event.into(),
+            actor: review_actor,
             context,
             payload: serde_json::to_value(link)
                 .map_err(|_| StoreError::Adapter("unable to encode recovery hold".into()))?,
@@ -193,8 +207,15 @@ impl EventSourcedSessionRepository {
             event.stream_version,
             event.context.session_id.as_deref(),
         ) {
-            (HELD, 1, Some(owner)) if owner == id => Ok(Some(event)),
-            (REVIEWED, 2, Some(owner)) if owner == id => Ok(None),
+            (HELD, 1, Some(owner)) if owner == id && event.actor.actor_type == ActorType::User => {
+                Ok(Some(event))
+            }
+            (REVIEWED, 2, Some(owner))
+                if owner == id && event.actor.actor_type == ActorType::User =>
+            {
+                Ok(None)
+            }
+            (VERIFIED, 1 | 2, Some(owner)) if owner == id && event.actor == verifier() => Ok(None),
             _ => Err(StoreError::Verification(
                 "invalid session recovery review history".into(),
             )),
@@ -207,6 +228,19 @@ impl EventSourcedSessionRepository {
                 "session recovery requires operator review".into(),
             ));
         }
+        self.finish_recovery_hold(id, REVIEWED, actor)
+    }
+
+    pub(super) fn verify_recovery_hold(&self, id: &str) -> Result<(), StoreError> {
+        self.finish_recovery_hold(id, VERIFIED, verifier())
+    }
+
+    fn finish_recovery_hold(
+        &self,
+        id: &str,
+        event_type: &str,
+        actor: Actor,
+    ) -> Result<(), StoreError> {
         let Some(hold) = self.recovery_hold(id)? else {
             return Ok(());
         };
@@ -215,7 +249,7 @@ impl EventSourcedSessionRepository {
             stream_id: hold.stream_id,
             expected_stream_version: hold.stream_version,
             classification: EventClassification::Domain,
-            event_type: REVIEWED.into(),
+            event_type: event_type.into(),
             actor,
             context: hold.context,
             payload: Value::Null,

@@ -1,5 +1,14 @@
 use super::*;
 
+/// Whether canonical evidence closes the interrupted tool turn's possible effects.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecoveryEffectReview {
+    /// Hold tool access until the operator reviews possible effects.
+    Required,
+    /// The runtime verified the effects from durable outcomes.
+    Verified,
+}
+
 /// Shared behavior for aggregate repositories reconstructed from events.
 pub trait AggregateRepository: Send + Sync {
     /// Load the aggregate's current JSON projection.
@@ -94,12 +103,13 @@ pub trait SessionRepository: Send + Sync {
         Ok(None)
     }
 
-    /// Create the linked continuation, copied messages and its review hold in one transaction.
+    /// Create the linked continuation, copied messages and its effect disposition atomically.
     fn create_recovery_continuation(
         &self,
         _link: &colossus_contracts::SessionRecoveryLink,
         _messages: Vec<SessionMessageAppend>,
         _actor: Actor,
+        _effects: RecoveryEffectReview,
     ) -> Result<(), StoreError> {
         Err(StoreError::Adapter(
             "session recovery is unavailable".into(),
@@ -116,6 +126,13 @@ pub trait SessionRepository: Send + Sync {
 
     /// Record explicit operator review of the potentially executed effects.
     fn review_recovery_effects(&self, _id: &str, _actor: Actor) -> Result<(), StoreError> {
+        Err(StoreError::Adapter(
+            "session recovery is unavailable".into(),
+        ))
+    }
+
+    /// Release a previous hold after the runtime verified the original recovery source.
+    fn verify_recovery_effects(&self, _id: &str) -> Result<(), StoreError> {
         Err(StoreError::Adapter(
             "session recovery is unavailable".into(),
         ))
