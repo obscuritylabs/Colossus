@@ -13,7 +13,7 @@ mod replay;
 mod signatures;
 mod workspace;
 pub(super) use lifecycle::CodeCells;
-pub use replay::{legacy_code_tools_recoverable, replay_tools_match};
+pub use replay::{legacy_code_tools_recoverable, replay_tools_match, saved_tool_interface};
 
 /// Protected continuations can carry an older wrapper for the same child ceiling.
 pub(super) fn workspace_offered(definitions: &[ModelToolDefinition]) -> bool {

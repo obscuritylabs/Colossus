@@ -122,6 +122,7 @@ pub(super) fn provider_error_code(error: &ModelProviderError) -> &'static str {
             ..
         } => failure.reason.code(),
         ModelProviderError::Configuration(_) => "provider.configuration",
+        ModelProviderError::ReplaySetupChanged(_) => "provider.replay_setup_changed",
         ModelProviderError::Recoverable { .. } => "provider.recoverable",
         ModelProviderError::HttpStatus { .. } | ModelProviderError::ResponseDiagnostic { .. } => {
             "provider.failed"
@@ -138,6 +139,7 @@ pub(super) const fn provider_error_http_status(error: &ModelProviderError) -> Op
         ModelProviderError::Rejected(failure) => failure.http_status,
         ModelProviderError::ResponseDiagnostic { diagnostic, .. } => Some(diagnostic.status),
         ModelProviderError::Configuration(_)
+        | ModelProviderError::ReplaySetupChanged(_)
         | ModelProviderError::Failed(_)
         | ModelProviderError::OutcomeUnknown(_) => None,
     }
@@ -147,6 +149,7 @@ pub(super) const fn provider_error_retry_after_ms(error: &ModelProviderError) ->
     match error {
         ModelProviderError::Recoverable { retry_after_ms, .. } => *retry_after_ms,
         ModelProviderError::Configuration(_)
+        | ModelProviderError::ReplaySetupChanged(_)
         | ModelProviderError::Rejected(_)
         | ModelProviderError::HttpStatus { .. }
         | ModelProviderError::ResponseDiagnostic { .. }

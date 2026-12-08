@@ -562,6 +562,19 @@ pub enum WorkerOperation {
         /// Inspect, apply a reviewed recovery plan, or acknowledge earlier effects.
         recovery: colossus_runtime::SessionRecoveryAction,
     },
+    /// Compare the selected terminal setup with a protected Messages replay.
+    InspectReplaySetup {
+        /// Exact durable session identity in this runtime workspace.
+        session_id: String,
+        /// Current configured model, effort, and presentation choices.
+        options: colossus_contracts::WorkflowAgentOptions,
+        /// A model explicitly selected from the terminal catalog.
+        terminal_model: Option<colossus_contracts::TerminalModelProfile>,
+        /// A saved model card with the bound provider identity.
+        saved_terminal_model: Option<Box<colossus_contracts::SavedTerminalModelRef>>,
+        /// The same current-session sandbox acknowledgement carried by Execute.
+        sandbox_boundary_acknowledgement: Option<SandboxBoundaryAcknowledgement>,
+    },
     /// Reconstruct append-only messages for one session.
     SessionMessages {
         /// Exact session identifier.

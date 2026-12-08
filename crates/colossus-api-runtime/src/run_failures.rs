@@ -109,6 +109,11 @@ fn released_provider_failure(error: &ModelProviderError) -> RunFailure {
             "the configured provider request is invalid",
             OutcomeCertainty::Known,
         ),
+        ModelProviderError::ReplaySetupChanged(_) => generic_failure(
+            "provider.replay_setup_changed",
+            "the saved Messages exchange needs its original provider route, reasoning effort and authorized tool schemas",
+            OutcomeCertainty::Known,
+        ),
         ModelProviderError::Failed(_) => generic_failure(
             "provider.failed",
             "the provider could not complete the request; check the provider and model settings",

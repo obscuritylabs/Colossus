@@ -598,6 +598,16 @@ impl ModelProvider for GatewayModelProvider {
             Some(tool_scope),
         )
     }
+    fn inspect_replay_setup(
+        &self,
+        role: &str,
+        request: &ModelRequest,
+        context: &ExecutionContext,
+        options: &colossus_contracts::WorkflowAgentOptions,
+        tool_scope: ProviderReplayToolScope<'_>,
+    ) -> Result<(), ModelProviderError> {
+        self.inspect_saved_replay_setup(role, request, context, options, tool_scope)
+    }
     fn continuation_request_overhead(
         &self,
         request: &ModelRequest,

@@ -91,6 +91,57 @@ enum Recovery {
 }
 
 impl Runtime {
+    /// Compare a local terminal's model selection with its saved Messages setup.
+    pub async fn inspect_terminal_replay_setup(
+        &self,
+        session_id: &str,
+        options: colossus_contracts::WorkflowAgentOptions,
+        terminal_model: Option<colossus_contracts::TerminalModelProfile>,
+        saved_model: Option<Box<colossus_contracts::SavedTerminalModelRef>>,
+    ) -> Result<Option<colossus_contracts::ReplaySetupChange>, RuntimeError> {
+        let model_count = usize::from(options.model_profile.is_some())
+            + usize::from(terminal_model.is_some())
+            + usize::from(saved_model.is_some());
+        if model_count > 1 {
+            return Err(RuntimeError::Config(
+                "Choose one model for replay review.".into(),
+            ));
+        }
+
+        let inspect = async {
+            self.agent
+                .inspect_terminal_replay_setup(session_id)
+                .map_err(RuntimeError::from)
+        };
+        let interface = colossus_contracts::WorkflowAgentOptions {
+            tool_interface: options.tool_interface,
+            ..Default::default()
+        };
+        self.with_model_selection(interface, async {
+            if let Some(profile) = terminal_model {
+                self.with_terminal_model_selection(
+                    "primary",
+                    session_id,
+                    &profile,
+                    options.reasoning_effort,
+                    inspect,
+                )?
+                .await
+            } else if let Some(model) = saved_model {
+                self.with_saved_terminal_model(
+                    "primary",
+                    &model,
+                    options.reasoning_effort,
+                    inspect,
+                )?
+                .await
+            } else {
+                self.with_model_selection(options, inspect).await
+            }
+        })
+        .await
+    }
+
     /// Inspect or recover a native conversation using saved data alone.
     ///
     /// Mutations require the local operator and an idle conversation. A new prompt

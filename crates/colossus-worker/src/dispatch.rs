@@ -258,6 +258,26 @@ async fn dispatch_general(
         } => Ok(serde_json::to_value(
             runtime.recover_session(&session_id, recovery)?,
         )?),
+        WorkerOperation::InspectReplaySetup {
+            session_id,
+            options,
+            terminal_model,
+            saved_terminal_model,
+            sandbox_boundary_acknowledgement,
+        } => Ok(serde_json::to_value(
+            colossus_policy::with_sandbox_boundary_acknowledgement(
+                sandbox_boundary_acknowledgement
+                    .as_ref()
+                    .map(|value| value.expose().to_owned()),
+                runtime.inspect_terminal_replay_setup(
+                    &session_id,
+                    options,
+                    terminal_model,
+                    saved_terminal_model,
+                ),
+            )
+            .await?,
+        )?),
         WorkerOperation::SessionMessages { session_id } => Ok(serde_json::to_value(
             runtime.session_messages(&session_id)?,
         )?),

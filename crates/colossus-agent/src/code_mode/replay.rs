@@ -4,6 +4,29 @@ use super::{CODE_EXEC, ModelToolDefinition, ProviderReplayToolScope, ToolInterfa
 use super::{bind_code_catalog, legacy_workspace_projection};
 use serde_json::json;
 
+/// Identify the interface used to build the saved wire tool declarations.
+pub fn saved_tool_interface(frozen: &[ModelToolDefinition]) -> Option<ToolInterface> {
+    match frozen {
+        [] => None,
+        [cell] if cell.name == CODE_EXEC => {
+            // An empty Hybrid child catalog also offers just the wrapper.
+            // The bound marker is an interface hint, not replay authorization.
+            let interface = cell
+                .description
+                .rsplit_once("\nTool interface ")
+                .and_then(|(_, binding)| binding.split_once(". Catalog binding "))
+                .map(|(interface, _)| interface);
+            Some(if interface == Some(ToolInterface::Hybrid.as_str()) {
+                ToolInterface::Hybrid
+            } else {
+                ToolInterface::CodeOnly
+            })
+        }
+        tools if tools.iter().any(|tool| tool.name == CODE_EXEC) => Some(ToolInterface::Hybrid),
+        _ => Some(ToolInterface::Direct),
+    }
+}
+
 /// Verify the frozen projection against the currently authorized tool scope.
 /// Direct replay may retain its original subset. Code Mode binds the complete
 /// child catalog, even when the provider sees only the cell wrapper.
@@ -119,4 +142,18 @@ fn previous_cell_definition(scope: ProviderReplayToolScope<'_>) -> ModelToolDefi
     };
     bind_code_catalog(&mut cell, scope.eligible, scope.interface);
     cell
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_code_catalog_preserves_its_bound_interface() {
+        for interface in [ToolInterface::Hybrid, ToolInterface::CodeOnly] {
+            let projection = super::super::project_tool_interface(&[], interface);
+            assert_eq!(projection.len(), 1);
+            assert_eq!(saved_tool_interface(&projection), Some(interface));
+        }
+    }
 }

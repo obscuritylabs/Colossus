@@ -18,12 +18,24 @@ pub(super) async fn prepare_send(
     source_id: &str,
     status: SessionRecoveryStatus,
     selection: model_selection::ModelSelection,
+    inspect_setup: impl std::future::Future<
+        Output = Result<Option<colossus_contracts::ReplaySetupChange>, String>,
+    >,
 ) -> Result<SendPreparation, String> {
     match status {
-        SessionRecoveryStatus::Healthy => Ok(SendPreparation::Ready),
+        SessionRecoveryStatus::Healthy => match inspect_setup.await? {
+            Some(change) => Ok(SendPreparation::ReplaySetupReview { change, transcript: None }),
+            None => Ok(SendPreparation::Ready),
+        },
         SessionRecoveryStatus::Settled => {
             let snapshot = recovery_snapshot(host, source_id).await?;
-            Ok(SendPreparation::Settled(snapshot.transcript))
+            match inspect_setup.await? {
+                Some(change) => Ok(SendPreparation::ReplaySetupReview {
+                    change,
+                    transcript: Some(snapshot.transcript),
+                }),
+                None => Ok(SendPreparation::Settled(snapshot.transcript)),
+            }
         }
         SessionRecoveryStatus::ReviewRequired { link } if link.session_id == source_id => {
             Ok(SendPreparation::ReviewRequired(link))

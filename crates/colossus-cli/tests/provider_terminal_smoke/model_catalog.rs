@@ -63,7 +63,7 @@ fn tui_model_catalog_embedded_exit_settles_a_dispatched_read() {
     assert!(terminal.wait_for_exit().success());
     server.join().unwrap();
 
-    let audit = goal_usage_process(binary, &config, &home)
+    let audit = protected_provider_process(binary, &config, &home)
         .env("COLOSSUS_PROVIDER_TERMINAL_API_KEY", "terminal-secret")
         .args(["audit", "show", "--limit", "200"])
         .output()
@@ -189,7 +189,7 @@ fn tui_model_catalog_saves_and_reuses_the_full_card_after_both_hosts_restart() {
             }
         });
         let worker_process = || {
-            let mut command = goal_usage_process(binary, &config, &home);
+            let mut command = protected_provider_process(binary, &config, &home);
             command.env("COLOSSUS_PROVIDER_TERMINAL_API_KEY", "terminal-secret");
             command
         };
