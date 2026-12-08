@@ -49,6 +49,7 @@ interface DropdownSelectProps {
   className?: string;
   id?: string;
   title?: string;
+  triggerLabel?: string | undefined;
   "aria-label"?: string;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
@@ -142,6 +143,7 @@ export function DropdownSelect({
   className = "",
   id,
   title,
+  triggerLabel,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
@@ -451,7 +453,9 @@ export function DropdownSelect({
               {renderOptionIcon(selectedOption)}
             </span>
           ) : null}
-          <span className="app-select-value">{selectedLabel}</span>
+          <span className="app-select-value">
+            {triggerLabel ?? selectedLabel}
+          </span>
         </span>
         <IconChevronDown
           className="app-select-chevron"

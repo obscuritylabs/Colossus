@@ -411,6 +411,7 @@ export function WorkComposer({
           />
           {onToolInterfaceChange ? (
             <ToolInterfaceSelect
+              compact
               value={toolInterface ?? ""}
               onChange={onToolInterfaceChange}
               disabled={
@@ -429,7 +430,9 @@ export function WorkComposer({
             />
           ) : null}
           {onToolInterfaceChange && toolInterfaceProfile?.unavailableReason && (
-            <small>{toolInterfaceProfile.unavailableReason}</small>
+            <small className="composer-tool-interface-note">
+              {toolInterfaceProfile.unavailableReason}
+            </small>
           )}
           {contextActions}
         </div>

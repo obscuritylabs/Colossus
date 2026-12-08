@@ -6,6 +6,8 @@
 
 #![allow(clippy::missing_errors_doc)]
 
+mod activity_statistics;
+pub use activity_statistics::*;
 mod agent_tasks;
 mod artifacts;
 mod browser_artifacts;

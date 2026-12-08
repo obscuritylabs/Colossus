@@ -1,6 +1,7 @@
 use colossus_sdk::{
     ApiErrorCode, GetRunRequest, ListRunsRequest, PLAN_CONTINUATION_CAPABILITY, PageRequest,
-    PageResponse, RunStatus, SESSION_ACTIVITY_CAPABILITY, ServerCapabilities,
+    PageResponse, RunStatus, SESSION_ACTIVITY_CAPABILITY, SESSION_ACTIVITY_STATISTICS_CAPABILITY,
+    ServerCapabilities, WORKSPACE_ACTIVITY_STATISTICS_CAPABILITY,
 };
 use colossus_worker_protocol::{WorkerSessionMap, WorkerThreadDelegateInspection};
 use futures_util::future::join_all;
@@ -2774,6 +2775,10 @@ fn desktop_capabilities(
         artifacts: advertised.contains("artifacts.read"),
         plan_continuation: advertised.contains(PLAN_CONTINUATION_CAPABILITY),
         session_activity: advertised.contains(SESSION_ACTIVITY_CAPABILITY),
+        session_activity_statistics: advertised.contains(SESSION_ACTIVITY_STATISTICS_CAPABILITY),
+        workspace_activity_statistics: selected_managed
+            && workspace_available
+            && advertised.contains(WORKSPACE_ACTIVITY_STATISTICS_CAPABILITY),
         conversation_export: advertised.contains("conversations.transcript.v1"),
         agent_inboxes: advertised.contains(colossus_sdk::AGENT_COMMUNICATION_READ_CAPABILITY),
         update_available: state.update_available(),

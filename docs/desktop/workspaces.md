@@ -34,6 +34,13 @@ Each workspace row can start a new thread, expand or collapse its threads, and o
 
 Switching workspaces closes that workspace's open local terminal sessions and changes which managed runtime receives new Work actions. A run already in progress keeps the configuration revision it accepted when it started. If you apply settings during active work, Desktop waits for that work to drain before restarting the workspace.
 
+## View lifetime activity
+
+Select a ready Managed Local workspace, open its sidebar menu, and choose
+**Workspace activity**. The totals cover sessions and runs recorded in that workspace,
+including archived threads. The dialog shows provider-reported tokens and elapsed run
+time for records with those measurements.
+
 ## Understand runtime states
 
 The workspace row and **Connections** show states such as **Ready**, **Starting**, **Restarting**, **Stopping**, **Sleeping**, or **Failed**. **Ready** means its Managed Local worker is connected; the Work header also shows whether the agent is online. If a workspace fails to start, open [Settings and diagnostics](settings.md#desktop-preferences-and-support), check the provider or local runtime status, and retry after resolving the reported issue.

@@ -37,6 +37,8 @@ pub mod scopes {
     pub const RUNS_EXECUTE: &str = "runs:execute";
     /// Read runs and released run updates.
     pub const RUNS_READ: &str = "runs:read";
+    /// Read activity statistics across the supervised local workspace history.
+    pub const WORKSPACE_ACTIVITY_READ: &str = "workspace_activity:read";
     /// Cancel runs owned by the caller.
     pub const RUNS_CONTROL: &str = "runs:control";
     /// Respond to ordinary user prompts.
@@ -353,6 +355,13 @@ impl CallerContext {
             "the authenticated application is not allowed to perform this operation",
         )
         .with_correlation_id(self.request_id.clone()))
+    }
+
+    /// Whether the supervised sidecar caller has both run and workspace read authority.
+    pub fn can_read_workspace_activity(&self) -> bool {
+        self.principal.kind() == ApplicationKind::Sidecar
+            && self.principal.has_scope(scopes::RUNS_READ)
+            && self.principal.has_scope(scopes::WORKSPACE_ACTIVITY_READ)
     }
 
     /// Enforce the authenticated role ceiling.

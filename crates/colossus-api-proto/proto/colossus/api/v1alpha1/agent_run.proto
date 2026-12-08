@@ -45,6 +45,9 @@ service AgentRunService {
   // ListSessionActivity returns caller-scoped policy-released canonical activity.
   rpc ListSessionActivity(ListSessionActivityRequest) returns (ListSessionActivityResponse);
 
+  // GetActivityStatistics returns bounded aggregate metadata, independent of Activity filters.
+  rpc GetActivityStatistics(GetActivityStatisticsRequest) returns (GetActivityStatisticsResponse);
+
   // ReadSessionTranscript reads original released conversation text at a fixed snapshot.
   rpc ReadSessionTranscript(ReadSessionTranscriptRequest) returns (ReadSessionTranscriptResponse);
 
@@ -628,6 +631,32 @@ message ListSessionActivityRequest {
   repeated SessionActivityStatus statuses = 5;
   // page contains the bounded size and opaque query-bound cursor.
   PageRequest page = 6;
+}
+
+// GetActivityStatisticsRequest selects a session or the supervised local workspace.
+message GetActivityStatisticsRequest {
+  // When present, an owned or explicitly visible run selects the session.
+  optional string source_run_id = 1;
+}
+
+// GetActivityStatisticsResponse summarizes the canonical history of the selected scope.
+message GetActivityStatisticsResponse {
+  // session_count counts durable sessions, including archived sessions.
+  uint64 session_count = 1;
+  // run_count counts canonically started agent runs.
+  uint64 run_count = 2;
+  // usage_run_count counts runs with at least one valid provider usage report.
+  uint64 usage_run_count = 3;
+  // usage_report_count counts valid provider usage reports in the scope.
+  uint64 usage_report_count = 4;
+  // Omitted when counts are unknown. A reported zero remains present.
+  TokenUsage usage = 5;
+  // timed_run_count counts completed or cancelled runs with measured elapsed time.
+  uint64 timed_run_count = 6;
+  // Sum of measured elapsed run times, including waits.
+  optional uint64 run_time_ms = 7;
+  // Whether the counters cover the observed journal head.
+  bool caught_up = 8;
 }
 
 // ListSessionActivityResponse returns newest-first curated activity.

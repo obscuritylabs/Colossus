@@ -50,6 +50,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::Instrument as _;
 use uuid::Uuid;
+mod activity_statistics;
 mod posture;
 mod prompt_predictions;
 mod sharing;
@@ -1998,6 +1999,14 @@ impl AgentRunApi for RuntimeAgentRunApi {
         self.repository.list_runs(caller, &request)
     }
 
+    async fn get_activity_statistics(
+        &self,
+        caller: &CallerContext,
+        request: colossus_api::ActivityStatisticsRequest,
+    ) -> ApiResult<colossus_api::ActivityStatistics> {
+        self.activity_statistics(caller, request)
+    }
+
     async fn list_session_activity(
         &self,
         caller: &CallerContext,
@@ -2016,7 +2025,7 @@ impl AgentRunApi for RuntimeAgentRunApi {
             return Err(missing_run(caller));
         }
         self.runtime
-            .drain_projections_bounded(256, 16)
+            .drain_session_activity_projection()
             .map_err(|error| activity_runtime_error(caller, error))?;
         let (head_sequence, _) = self
             .runtime

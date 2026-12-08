@@ -16,13 +16,20 @@ Open a thread from **Work**. Above the conversation, Desktop shows views for the
 | **Topology** | A session map of related agents and work, context, research, and outputs when those records exist. |
 | **Plans** | Durable plans released in the session, with their revision and status. Open a plan to read it or request a revision. |
 | **Snapshots** | Immutable context summaries created when model context is compacted. They do not replace canonical conversation history. |
-| **Activity** | The run timeline, including released tool activity and status changes. |
+| **Activity** | Session totals and the run timeline, including released tool activity and status changes. |
 | **Sources** | Web and workspace citations released by research across the session. Workspace citations can open the referenced file. |
 | **Resources** | A single place to open plans, sources, snapshots, artifacts, and related durable records. |
 
 [![A completed live Desktop session with Conversation, Topology, Plans, Snapshots, Activity, Sources, and Resources tabs](../assets/screenshots/desktop-conversation.png)](../assets/screenshots/desktop-conversation.png)
 
 The right-side **Thread details** tool shows the run type, status, duration, selected workspace, participants, and resource counts. Its resource links open the matching session view. Delegated agents appear when the runtime releases them for the thread.
+
+## Read session totals
+
+Open **Activity** to see the number of runs, reported input and output tokens, and
+elapsed run time, including waits. The summary shows how many runs supplied usage
+or timing data. Older records may have incomplete coverage. Desktop marks totals
+as partial while the activity index catches up.
 
 ## Review image views
 

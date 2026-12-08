@@ -1150,6 +1150,50 @@ impl AgentRunClient for GrpcAgentRunClient {
         })
     }
 
+    async fn get_activity_statistics(
+        &self,
+        request: crate::ActivityStatisticsRequest,
+    ) -> ApiResult<crate::ActivityStatistics> {
+        if let Some(run_id) = request.source_run_id.as_deref() {
+            validate_identifier(run_id)?;
+        }
+        let request = self
+            .request(proto::GetActivityStatisticsRequest {
+                source_run_id: request.source_run_id,
+            })
+            .await?;
+        let response = self
+            .client()
+            .get_activity_statistics(request)
+            .await
+            .map_err(read_error_from_status)?
+            .into_inner();
+        if response.usage_run_count > response.run_count
+            || response.usage_report_count < response.usage_run_count
+            || response.timed_run_count > response.run_count
+            || response.usage.is_some() && response.usage_report_count == 0
+            || response.run_time_ms.is_some() && response.timed_run_count == 0
+        {
+            return Err(protocol_error());
+        }
+        Ok(crate::ActivityStatistics {
+            session_count: response.session_count,
+            run_count: response.run_count,
+            usage_run_count: response.usage_run_count,
+            usage_report_count: response.usage_report_count,
+            usage: response.usage.map(|usage| colossus_api::TokenUsage {
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                total_tokens: usage.total_tokens,
+                cached_input_tokens: usage.cached_input_tokens,
+                reasoning_tokens: usage.reasoning_tokens,
+            }),
+            timed_run_count: response.timed_run_count,
+            run_time_ms: response.run_time_ms,
+            caught_up: response.caught_up,
+        })
+    }
+
     async fn list_session_activity(
         &self,
         request: ListSessionActivityRequest,

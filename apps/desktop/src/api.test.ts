@@ -62,6 +62,7 @@ import {
   listWorkspaceDirectory,
   listRuns,
   listThreads,
+  getActivityStatistics,
   listSessionActivity,
   notifyBackground,
   openTerminal,
@@ -410,6 +411,22 @@ describe("desktop API target routing", () => {
       ["archive_thread", { targetId, request: archive }],
       ["restore_thread", { targetId, request: restore }],
       ["respond_interaction", { targetId, request: respond }],
+    ]);
+  });
+
+  it("requests statistics for a proved session or the selected workspace", async () => {
+    const session = {
+      sourceRunId: "released-run",
+      discoveryProof: "opaque-discovery",
+    };
+    await getActivityStatistics("selected-target", session);
+    await getActivityStatistics("selected-target", {});
+    expect(tauri.invoke.mock.calls).toEqual([
+      [
+        "get_activity_statistics",
+        { targetId: "selected-target", request: session },
+      ],
+      ["get_activity_statistics", { targetId: "selected-target", request: {} }],
     ]);
   });
 

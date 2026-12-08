@@ -17,7 +17,9 @@ const MAX_READ_ATTEMPTS: usize = 3;
 pub(super) fn required_for_open_and_checkpoint(name: &str) -> bool {
     !matches!(
         name,
-        SESSION_CATALOG_PROJECTION | colossus_api::THREAD_CATALOG_PROJECTION
+        SESSION_CATALOG_PROJECTION
+            | colossus_api::THREAD_CATALOG_PROJECTION
+            | colossus_projection::ACTIVITY_STATISTICS_PROJECTION
     )
 }
 

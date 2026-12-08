@@ -46,6 +46,7 @@ import {
   exportDiagnostics,
   exportConversation,
   cancelConversationExport,
+  getActivityStatistics,
   getRun,
   getSessionMap,
   getThreadDelegate,
@@ -507,6 +508,10 @@ const INITIAL_DESKTOP: DesktopStatus = {
     modelSelection: FIXTURE_MODE,
     codeMode: FIXTURE_MODE && FIXTURE_QUERY.has("codeMode"),
     sessionActivity: FIXTURE_MODE,
+    sessionActivityStatistics:
+      FIXTURE_MODE && FIXTURE_QUERY.get("activityStatistics") === "1",
+    workspaceActivityStatistics:
+      FIXTURE_MODE && FIXTURE_QUERY.get("activityStatistics") === "1",
     conversationExport:
       FIXTURE_MODE && FIXTURE_QUERY.get("exportUnsupported") !== "1",
     agentInboxes: FIXTURE_MODE && FIXTURE_QUERY.get("inboxUnavailable") !== "1",
@@ -6192,6 +6197,79 @@ export default function App() {
   const selectedTarget = desktop.targets.find(
     (target) => target.targetId === desktop.selectedTargetId,
   );
+  const activityRoute = targetRoutes.current?.capture() ?? null;
+  const connectedActivityTarget =
+    connection.state === "connected" &&
+    connection.targetId === desktop.selectedTargetId
+      ? desktop.selectedTargetId
+      : null;
+  const sessionStatistics =
+    desktop.capabilities.sessionActivityStatistics === true &&
+    connectedActivityTarget !== null &&
+    activityRoute?.targetId === connectedActivityTarget
+      ? {
+          scope: `${activityRoute.targetId}:${activityRoute.generation}`,
+          load: async (sourceRunId: string) => {
+            if (FIXTURE_MODE) {
+              const statistics =
+                developmentFixtures().buildActivityStatisticsFixture(
+                  "session",
+                  connectedActivityTarget,
+                );
+              if (FIXTURE_QUERY.get("activityStatisticsIndexLag") !== "1") {
+                return statistics;
+              }
+              const now = Date.now();
+              fixtureActivityStartedAt.current ??= now;
+              return {
+                ...statistics,
+                caughtUp: now - fixtureActivityStartedAt.current >= 10_000,
+              };
+            }
+            const route = routeForKnownRun(sourceRunId);
+            if (
+              route === null ||
+              route.targetId !== activityRoute.targetId ||
+              targetRoutes.current?.isCurrent(route) !== true
+            ) {
+              throw new Error("Open this session from the selected runtime.");
+            }
+            return getActivityStatistics(route.targetId, {
+              sourceRunId,
+              ...operationDiscoveryProof(route.targetId, sourceRunId),
+            });
+          },
+        }
+      : undefined;
+  const workspaceStatistics =
+    desktop.capabilities.workspaceActivityStatistics === true &&
+    connectedActivityTarget !== null &&
+    connectedActivityTarget === desktop.selectedSpaceId &&
+    desktop.workspace !== null &&
+    (FIXTURE_MODE ||
+      (activityRoute?.kind === "managed_local" &&
+        activityRoute.targetId === connectedActivityTarget))
+      ? {
+          scope: `${connectedActivityTarget}:${activityRoute?.generation ?? 0}`,
+          load: async () => {
+            if (FIXTURE_MODE) {
+              return developmentFixtures().buildActivityStatisticsFixture(
+                "workspace",
+                connectedActivityTarget,
+              );
+            }
+            if (
+              activityRoute === null ||
+              targetRoutes.current?.isCurrent(activityRoute) !== true
+            ) {
+              throw new Error(
+                "Select this workspace before loading its totals.",
+              );
+            }
+            return getActivityStatistics(connectedActivityTarget, {});
+          },
+        }
+      : undefined;
   const alwaysOnWorkspace = alwaysOnInventory.rows?.find(
     (row) => row.spaceId === desktop.selectedSpaceId,
   );
@@ -6612,6 +6690,7 @@ export default function App() {
           surface={surface}
           connectionState={connection.state}
           capabilities={desktop.capabilities}
+          workspaceStatistics={workspaceStatistics}
           terminalEnabled={desktop.terminalEnabled}
           terminalConsentPending={desktop.terminalConsentPending === true}
           terminalAvailable={terminalAvailable}
@@ -6978,6 +7057,7 @@ export default function App() {
           sessionActivityAvailable={
             desktop.capabilities.sessionActivity === true
           }
+          sessionStatistics={sessionStatistics}
           loadSessionActivity={(request) => {
             if (FIXTURE_MODE) {
               if (FIXTURE_QUERY.get("imageViews") === "1")

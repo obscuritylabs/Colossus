@@ -1524,8 +1524,9 @@ fn connector_application_grant(
             .iter()
             .any(|tool| !primary.allowed_tools.contains(tool))
         || connector.scopes.iter().any(|scope| {
-            !(primary.scopes.contains(scope)
-                || scope == colossus_api::scopes::APPROVALS_RESPOND && has_broker)
+            scope == colossus_api::scopes::WORKSPACE_ACTIVITY_READ
+                || !(primary.scopes.contains(scope)
+                    || scope == colossus_api::scopes::APPROVALS_RESPOND && has_broker)
         })
     {
         return Err(FailureCode::InvalidBootstrap);

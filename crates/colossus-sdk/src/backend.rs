@@ -195,6 +195,14 @@ pub trait AgentRunClient: Send + Sync {
         Err(crate::thread_summaries_unavailable())
     }
 
+    /// Return canonical aggregate metadata for the authorized scope.
+    async fn get_activity_statistics(
+        &self,
+        _request: crate::ActivityStatisticsRequest,
+    ) -> ApiResult<crate::ActivityStatistics> {
+        Err(crate::client::activity_statistics_unavailable())
+    }
+
     /// Return caller-visible canonical session activity.
     async fn list_session_activity(
         &self,
@@ -511,6 +519,15 @@ impl AgentRunClient for ContextBoundAgentRunClient {
                 next_page_token: response.next_page_token.unwrap_or_default(),
             }),
         })
+    }
+
+    async fn get_activity_statistics(
+        &self,
+        request: crate::ActivityStatisticsRequest,
+    ) -> ApiResult<crate::ActivityStatistics> {
+        self.api
+            .get_activity_statistics(&self.caller, request)
+            .await
     }
 
     async fn list_session_activity(

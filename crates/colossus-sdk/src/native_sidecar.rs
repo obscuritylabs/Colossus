@@ -1578,6 +1578,17 @@ impl AgentRunClient for SwitchingAgentRunClient {
         self.current().await?.primary.list_threads(request).await
     }
 
+    async fn get_activity_statistics(
+        &self,
+        request: crate::ActivityStatisticsRequest,
+    ) -> ApiResult<crate::ActivityStatistics> {
+        self.current()
+            .await?
+            .primary
+            .get_activity_statistics(request)
+            .await
+    }
+
     async fn list_session_activity(
         &self,
         request: ListSessionActivityRequest,

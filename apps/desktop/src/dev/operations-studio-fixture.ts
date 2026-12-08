@@ -3,6 +3,7 @@ import type { ChatState, RunView } from "../state";
 import type {
   ArtifactReference,
   Interaction,
+  ActivityStatistics,
   ListSessionActivityRequest,
   Run,
   RunUpdate,
@@ -987,6 +988,54 @@ const SESSION_ACTIVITY_LIVE_FIXTURE: SessionActivity[] = [
     },
   ),
 ];
+
+export function buildActivityStatisticsFixture(
+  scope: "session" | "workspace",
+  targetId: string,
+): ActivityStatistics {
+  if (scope === "session") {
+    return {
+      sessionCount: "1",
+      runCount: "3",
+      usageRunCount: "2",
+      usageReportCount: "4",
+      usage: {
+        inputTokens: "12000",
+        outputTokens: "3256",
+        totalTokens: "15256",
+      },
+      timedRunCount: "2",
+      runTimeMs: "112000",
+      caughtUp: true,
+    };
+  }
+  if (targetId === "fixture-research") {
+    return {
+      sessionCount: "2",
+      runCount: "3",
+      usageRunCount: "0",
+      usageReportCount: "0",
+      usage: null,
+      timedRunCount: "3",
+      runTimeMs: "0",
+      caughtUp: true,
+    };
+  }
+  return {
+    sessionCount: "12",
+    runCount: "31",
+    usageRunCount: "25",
+    usageReportCount: "63",
+    usage: {
+      inputTokens: "400000",
+      outputTokens: "112000",
+      totalTokens: "512000",
+    },
+    timedRunCount: "28",
+    runTimeMs: "7635000",
+    caughtUp: true,
+  };
+}
 
 interface SessionActivityFixtureOptions {
   liveActivityCount?: number;

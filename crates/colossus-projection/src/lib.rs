@@ -29,5 +29,8 @@ pub use repositories::*;
 mod activity;
 pub use activity::*;
 
+mod activity_statistics;
+pub use activity_statistics::{ACTIVITY_STATISTICS_PROJECTION, ProjectedActivityStatistics};
+
 #[cfg(test)]
 mod tests;

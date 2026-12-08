@@ -41,6 +41,7 @@ use std::{
 use tempfile::TempDir;
 use uuid::Uuid;
 
+mod activity_statistics;
 mod always_on;
 mod communication;
 mod context_failures;
@@ -1710,6 +1711,7 @@ fn runtime_service_conformance() {
                 &fixture.runtime,
             ))
             .await;
+            activity_statistics::statistics_respect_session_and_workspace_authority().await;
         });
 }
 

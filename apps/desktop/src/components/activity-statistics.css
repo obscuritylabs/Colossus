@@ -1,0 +1,126 @@
+.activity-statistics-panel {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-panel);
+}
+
+.activity-statistics-values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.activity-statistic {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 3px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.activity-statistic dt {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+
+.activity-statistic dd {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: var(--font-size-heading-sm);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-statistic dd.is-unavailable {
+  color: var(--muted);
+  font-size: var(--font-size-body-sm);
+  font-weight: 400;
+}
+
+.activity-statistics-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  list-style: none;
+}
+
+.activity-statistics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.activity-statistics-actions p,
+.activity-statistics-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-body-sm);
+}
+
+.activity-statistics-values ~ .activity-statistics-actions {
+  margin-top: 10px;
+}
+
+.workspace-activity-dialog {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  color: var(--text);
+}
+
+.workspace-activity-dialog::backdrop {
+  background: var(--surface-overlay);
+}
+
+.workspace-activity-dialog header h3,
+.workspace-activity-dialog header p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-activity-dialog header h3 {
+  color: var(--text-strong);
+  font-size: var(--font-size-heading);
+}
+
+.workspace-activity-dialog header p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--font-size-body-sm);
+}
+
+.workspace-activity-dialog .activity-statistics-panel {
+  padding: 16px 20px;
+  border-bottom: 0;
+}
+
+.workspace-activity-dialog .activity-statistics-values {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .activity-statistics-panel {
+    padding-inline: 10px;
+  }
+
+  .activity-statistics-values {
+    gap: 4px;
+  }
+
+  .activity-statistic {
+    padding: 5px 6px;
+  }
+}

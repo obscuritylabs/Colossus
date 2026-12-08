@@ -898,6 +898,28 @@ run. Arbitrary transcript reads through the generic resource endpoint are reject
 The [Cloud workflow](../cloud/work.md#export-the-retained-conversation) retains the
 loaded-history fallback and distinguishes a started download from a saved file.
 
+### Activity statistics
+
+`AgentRunService.GetActivityStatistics` reads lifetime workspace totals or totals for
+one session. The Rust SDK exposes `client.get_activity_statistics(request).await`
+with `ActivityStatisticsRequest`. For a session,
+check discovery for `sessions.activity_statistics` and supply a visible
+`source_run_id`. The service applies the current run and session visibility rules
+under `runs:read`. For workspace totals, check for `workspace.activity_statistics`
+and omit the source run. Workspace totals include archived sessions and require the
+supervised Managed Local application's `workspace_activity:read` and `runs:read`
+grants.
+
+Token totals combine provider reports recorded on the canonical run stream.
+`usage_run_count` and `usage_report_count` describe which runs and reports
+contribute. `run_time_ms` sums recorded durations for completed or cancelled runs
+and includes waits within those runs. `timed_run_count` gives the number of measured
+runs. An absent total represents unavailable data. A recorded zero remains zero.
+
+The server bounds projection catch-up per request. When `caught_up` is false, a
+later read can include more of the recorded history. These counters are independent
+of the filters and paging used for the activity feed.
+
 ### Workflow resources
 
 The worker hosts authenticated `AutomationService` alongside chat services. The Rust

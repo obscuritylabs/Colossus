@@ -169,6 +169,7 @@ const COMMANDS: &[&str] = &[
     "read_shell_session",
     "stop_shell_session",
     "list_session_activity",
+    "get_activity_statistics",
     "list_agent_participants",
     "list_agent_messages",
     "list_asides",

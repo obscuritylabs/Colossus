@@ -387,5 +387,6 @@ pub fn default_handlers() -> Vec<Arc<dyn ProjectionHandler>> {
         Arc::new(WorkflowProjection),
         Arc::new(EffectRecoveryProjection),
         Arc::new(SessionActivityProjection),
+        Arc::new(crate::activity_statistics::ActivityStatisticsProjection),
     ]
 }
