@@ -273,6 +273,7 @@ fn setup_lines(change: &ReplaySetupChange) -> Vec<Line<'static>> {
         Some(ToolInterface::Direct) => "Direct",
         Some(ToolInterface::Hybrid) => "Hybrid",
         Some(ToolInterface::CodeOnly) => "Code-only",
+        Some(ToolInterface::WorkspaceOnly) => "Workspace-only",
         None => "Unknown",
     };
     let mut lines = vec![Line::from("Enter or Esc · Back to draft")];

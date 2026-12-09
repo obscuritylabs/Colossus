@@ -534,7 +534,7 @@ const INITIAL_DESKTOP: DesktopStatus = {
             allowedInterfaces:
               FIXTURE_QUERY.get("codeMode") === "restricted"
                 ? ["direct", "hybrid"]
-                : ["direct", "hybrid", "code_only"],
+                : ["direct", "hybrid", "code_only", "workspace_only"],
           },
         ]
       : [],
@@ -1262,6 +1262,7 @@ export default function App() {
       ? desktop.modelToolCalls?.[modelSelection.modelProfile]
       : undefined,
     desktop.capabilities.codeMode === true,
+    mode === "execute" && planRevision === null,
   );
   const toolInterface =
     toolInterfaceChoice?.key === selectionKey &&
@@ -2932,7 +2933,8 @@ export default function App() {
           const retryToolInterface =
             desktopRef.current.capabilities.codeMode === true ||
             run.toolInterface === "hybrid" ||
-            run.toolInterface === "code_only"
+            run.toolInterface === "code_only" ||
+            run.toolInterface === "workspace_only"
               ? (run.toolInterface ?? request.toolInterface)
               : request.toolInterface;
           providerRetryRequests.current.rememberAccepted(
@@ -3032,7 +3034,8 @@ export default function App() {
     const retryToolInterface =
       desktopRef.current.capabilities.codeMode === true ||
       source.toolInterface === "hybrid" ||
-      source.toolInterface === "code_only"
+      source.toolInterface === "code_only" ||
+      source.toolInterface === "workspace_only"
         ? source.toolInterface
         : undefined;
     const request = providerRetryRequests.current.prepare(

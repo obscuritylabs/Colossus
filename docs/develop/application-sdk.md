@@ -658,7 +658,8 @@ entry. When a configured model override reports `tool_calls: true`, use the role
 `tool_calls` field means the peer supplied no model-specific evidence.
 An explicitly permitted Direct choice can recover a role whose configured
 default requires unavailable evaluator access.
-All four SDKs accept `direct`, `hybrid` and `code_only` on run creation.
+All four SDKs accept `direct`, `hybrid`, `code_only`, and `workspace_only` on
+run creation. Operators explicitly add `workspace_only` to the allowed interfaces.
 On gRPC an explicit choice uses `CreateRunWithToolInterface`. A worker that
 lacks this RPC rejects the request, including during a rolling downgrade.
 Omitting the selector uses `CreateRun` and retains legacy idempotency.

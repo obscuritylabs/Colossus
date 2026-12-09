@@ -10,8 +10,9 @@ const workspace = Object.freeze({
     },
     importFile: (from, to, mode = "create") => tools.call("@colossus/workspace.importFile", { from, to, mode }),
     exportFile: (from, to, mode = "create") => tools.call("@colossus/workspace.exportFile", { from, to, mode }),
+    ...(typeof input === "string" ? {} : { inputs: Object.freeze(input.inputs) }),
 });
-if (typeof input !== "string") return await workspace.exec(input);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const body = new AsyncFunction("workspace", "tools", "load", "store", '"use strict";\n' + input);
+const source = typeof input === "string" ? input : input.code;
+const body = new AsyncFunction("workspace", "tools", "load", "store", '"use strict";\n' + source);
 return await body(workspace, tools, load, store);

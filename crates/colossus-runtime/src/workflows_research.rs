@@ -152,6 +152,11 @@ impl Runtime {
         context: ResearchRunContext,
     ) -> Result<ResearchRun, RuntimeError> {
         let interface = self.resolve_tool_interface("research_worker", context.tool_interface);
+        if interface == ToolInterface::WorkspaceOnly {
+            return Err(RuntimeError::Config(
+                "Research uses registered tools; select a different tool interface".into(),
+            ));
+        }
         if !self.allowed_tool_interfaces().contains(&interface) {
             return Err(RuntimeError::Config(
                 "the operator has disabled the requested research tool interface".into(),

@@ -584,10 +584,12 @@ export class WorkController {
             (entry) => entry.profile === selection.modelProfile,
           )?.toolCalls,
       supportsCapability(client.info.capabilities, "tools.code_mode.v1"),
+      mode === "execute",
     );
     if (!canUseToolInterface(profile, toolInterface))
       throw new UserError(
-        "The connected worker cannot honor this tool interface for the selected agent.",
+        profile?.unavailableReason ||
+          "The connected worker cannot honor this tool interface for the selected agent.",
       );
     if (
       mode === "goal" &&

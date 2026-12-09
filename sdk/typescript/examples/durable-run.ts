@@ -65,7 +65,7 @@ export async function runPrompt(
   prompt: string,
   options: {
     readonly mode?: RunMode;
-    readonly toolInterface?: "direct" | "hybrid" | "code_only";
+    readonly toolInterface?: "direct" | "hybrid" | "code_only" | "workspace_only";
     readonly goalMaxIterations?: number;
     readonly maxTurns?: number;
     readonly signal?: AbortSignal;

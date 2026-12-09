@@ -211,6 +211,12 @@ impl AgentService {
                 "requested tool interface is disabled by the deployment".into(),
             ));
         }
+        if interface == colossus_contracts::ToolInterface::WorkspaceOnly && plan_target.is_some() {
+            return Err(AgentError::Configuration(
+                "Plan mode requires registered plan tools; select a different tool interface"
+                    .into(),
+            ));
+        }
         if interface != colossus_contracts::ToolInterface::Direct && !self.code_mode_available() {
             return Err(AgentError::Configuration(
                 "requested code tool interface requires an isolated evaluator on this placement"
@@ -328,7 +334,8 @@ impl AgentService {
         // later browser handoff cannot infer it from a tool that has not run yet.
         let mut definitions = model_definitions(self.tools.as_ref());
         definitions.retain(|definition| {
-            (definition.name != "image.view" || route.capabilities.image_inputs)
+            crate::code_mode::permits_registered_effect(interface, &definition.name)
+                && (definition.name != "image.view" || route.capabilities.image_inputs)
                 && (scope.goal_id.is_some()
                     || !matches!(definition.name.as_str(), "goal.show" | "goal.update"))
                 && (scope.subagent_id.is_none() || definition.name != "agent.delegate")
@@ -465,6 +472,7 @@ impl AgentService {
         // that exceeds the budget must not poison the canonical conversation.
         let mut prospective_messages = messages.clone();
         prospective_messages.push(user_message.clone());
+        let mut prospective_tools = Vec::new();
         let mut prospective = ModelRequest {
             instructions: String::new(),
             messages: prospective_messages,
@@ -482,7 +490,8 @@ impl AgentService {
                 prospective.instructions =
                     crate::code_mode::model_instructions(&instructions, interface, !tools_paused);
                 if !tools_paused {
-                    prospective.tools = self.project_run_tools(&definitions, interface, &context);
+                    prospective_tools = self.project_run_tools(&definitions, interface, &context);
+                    prospective.tools = crate::code_mode::replay_declarations(&prospective_tools);
                 }
                 self.provider.continuation_request_with_tool_scope(
                     role,
@@ -505,7 +514,7 @@ impl AgentService {
         if let Some(continuation) = continuation {
             if let ProviderContinuationRequest::Exact { request, .. } = &continuation {
                 crate::code_mode::check_replay_tools(
-                    &prospective.tools,
+                    &prospective_tools,
                     &request.tools,
                     prospective_scope,
                 )?;
@@ -691,7 +700,7 @@ impl AgentService {
                         &ModelRequest {
                             instructions: tool_instructions.clone(),
                             messages: messages.clone(),
-                            tools: turn_definitions.clone(),
+                            tools: crate::code_mode::replay_declarations(&turn_definitions),
                             max_output_tokens: None,
                         },
                         &context,
@@ -738,6 +747,20 @@ impl AgentService {
                     turn_eligible.clear();
                     (std::mem::take(&mut observation_source), None)
                 } else {
+                    // Give fresh requests the compact workspace recipe. Exact and
+                    // legacy replay selection above use their original instructions.
+                    if let Some(workspace_instructions) =
+                        crate::code_mode::isolated_workspace_instructions(
+                            &instructions,
+                            interface,
+                            crate::code_mode::offered_workspace(&turn_definitions, || {
+                                self.workspace_target(&context)
+                            }),
+                            &turn_eligible,
+                        )
+                    {
+                        turn_instructions = workspace_instructions;
+                    }
                     if recovered_plan_was_written && let Some(plan) = &written_plan {
                         turn_instructions.push_str(&format!(
                             "\n\n[Colossus interrupted Plan recovery]\nThis run resumes the original Plan operation. Canonical Draft plan {} at revision {} already satisfies that operation's one required write. This recovery instruction supersedes any earlier mandatory plan.create or plan.update requirement for this run. Do not create or update a plan again in this run. Finish the response for this persisted Draft, using read-only inspection only if needed.",
@@ -1748,6 +1771,7 @@ impl AgentService {
                                     &turn_eligible,
                                     control.expect("run owns a control"),
                                     crate::code_mode::CodeCellRun {
+                                        interface,
                                         workspace,
                                         dispatch_call_id: &call.call_id,
                                         budget: &mut call_budget,

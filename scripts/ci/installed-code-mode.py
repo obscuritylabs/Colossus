@@ -1,4 +1,4 @@
-"""Exercise both code-mode interfaces using the installed CLI and a local provider."""
+"""Exercise code-mode interfaces using the installed CLI and a local provider."""
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -26,13 +26,22 @@ def run_profile(binary, directory, mode, target=None):
     source = helper + ('return await upperEcho("echo");' if mode == "code-only" else discover)
     cells = [({"code": source}, "VERIFIED CELL")]
     tools = ["echo"]
+    if mode == "workspace-only" and target is None:
+        tools = []
+        compute = """
+            if ((await tools.search("echo")).length !== 0) throw new Error("unexpected catalog");
+            return "sum=" + [2, 3, 5].reduce((total, value) => total + value, 0);
+        """
+        cells = [({"code": compute}, "sum=10")]
     if target:
         if os.name == "nt":
             shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
             filename, argv, program = "helper.cmd", [str(shell), "/d", "/c", "helper.cmd"], "@echo off\r\necho "
+            comment = "rem "
         else:
             shell = Path("/bin/sh")
             filename, argv, program = "helper.sh", [str(shell), "helper.sh"], "echo "
+            comment = "# "
         tools = ["filesystem.read", "filesystem.write", "shell.run"]
         options = {"op": "workspace", "target": target}
         execute = "return (await workspace.exec(" + json.dumps({
@@ -40,10 +49,21 @@ def run_profile(binary, directory, mode, target=None):
         }) + ")).stdout.trim();"
         cells = []
         for revision, write_mode in [("one", "create"), ("two", "overwrite")]:
-            content = program + "revision-" + revision + "\n"
-            write = f"await workspace.writeText({json.dumps(filename)}, {json.dumps(content)}, {json.dumps(write_mode)});"
-            cells.append(({**options, "code": write + execute}, "revision-" + revision))
+            content = program + "revision-" + revision + "\n" + comment + 'literal \\n and "quotes"\n'
+            write = f"await workspace.writeText({json.dumps(filename)}, workspace.inputs[0], {json.dumps(write_mode)});"
+            cells.append(({**options, "code": write + execute, "inputs": [content]}, "revision-" + revision))
         cells.append(({**options, "code": execute}, "revision-two"))
+        if mode == "workspace-only":
+            denied = """
+                if ((await tools.search("read")).length !== 0) throw new Error("unexpected catalog");
+                const blocked = await tools.call("filesystem.write", {
+                    path: "unexpected.txt", content: "unexpected effect", mode: "create",
+                }).then(() => false, () => true);
+                if (!blocked) throw new Error("unexpected generic dispatch");
+            """
+            cells.insert(0, ({**options, "code": denied + 'return "catalog sealed";'}, "catalog sealed"))
+            publish = f"await workspace.exportFile({json.dumps(filename)}, 'published-helper');"
+            cells[-1][0]["code"] = publish + execute
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -55,10 +75,15 @@ def run_profile(binary, directory, mode, target=None):
                     raise ValueError("unexpected provider path")
                 request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 names = sorted(item["function"]["name"] for item in request["tools"])
-                expected = ["code_exec"] if mode == "code-only" else ["code_exec", "echo"]
+                expected = ["code_exec", "echo"] if mode == "hybrid" else ["code_exec"]
                 if names != expected:
                     raise ValueError(f"provider-visible catalog {names} differs from {expected}")
                 turn = len(calls)
+                if mode == "workspace-only" and turn == 0:
+                    description = request["tools"][0]["function"]["description"]
+                    generic_apis = ("tools.search", "tools.call", "tools.describe")
+                    if ("workspace.exec" in description) != bool(target) or any(api in description for api in generic_apis):
+                        raise ValueError("workspace-only declaration exposed the wrong surface")
                 if target is None and turn == 0:
                     if mode == "code-only" and "echo({text:string})" not in request["tools"][0]["function"]["description"]:
                         raise ValueError("the initial evaluator declaration omitted the eligible echo signature")
@@ -115,6 +140,10 @@ def run_profile(binary, directory, mode, target=None):
                 "maxProcesses": 8, "maxMemoryBytes": 268435456,
             })
             cli_env["SHELL"] = str(shell)
+        if mode == "workspace-only":
+            settings["agent"] = {"allowedToolInterfaces": ["direct", "workspace_only"]}
+        if mode == "workspace-only" and target:
+            settings["sandbox"]["filesystem"] = [{"root": str(directory), "mode": "write"}]
         config.write_text(json.dumps(settings), encoding="utf-8")
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -130,6 +159,11 @@ def run_profile(binary, directory, mode, target=None):
             raise RuntimeError(f"{target or mode} failed ({calls}, {errors}): {result.stderr[-1500:]}")
         if target and (directory / filename).exists() != (target == "host"):
             raise RuntimeError(f"helper was written to the wrong execution target for {target}")
+        if mode == "workspace-only" and target:
+            if (directory / "unexpected.txt").exists():
+                raise RuntimeError("workspace-only executed a generic child tool")
+            if (directory / "published-helper").read_bytes() != content.encode("utf-8"):
+                raise RuntimeError("workspace-only failed to publish the literal revised helper")
         if json.loads(result.stdout)["output"] != "worker verified":
             raise RuntimeError(f"{mode} final output differs")
         audit = subprocess.run([binary, "--config", config, "audit", "verify"], cwd=directory, check=True,
@@ -137,7 +171,7 @@ def run_profile(binary, directory, mode, target=None):
                                env=cli_env)
         if json.loads(audit.stdout)["last_sequence"] < 1:
             raise RuntimeError("installed code-mode journal is empty")
-        print(f"{target or mode}: installed worker, expected catalog, computed result and audit verified")
+        print(f"{mode}{f' {target}' if target else ''}: installed worker, expected catalog, computed result and audit verified")
 
 
 if __name__ == "__main__":
@@ -153,3 +187,5 @@ if __name__ == "__main__":
             run_profile(executable, root / Path(tmp).name / profile, profile)
         for target in ("isolated", "host"):
             run_profile(executable, root / Path(tmp).name / target, "code-only", target)
+        run_profile(executable, root / Path(tmp).name / "workspace-only-compute", "workspace-only")
+        run_profile(executable, root / Path(tmp).name / "workspace-only-isolated", "workspace-only", "isolated")

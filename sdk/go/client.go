@@ -81,7 +81,7 @@ func Dial(
 					return status.Error(codes.InvalidArgument, "invalid create run request")
 				}
 				if request.ToolInterface != nil && request.GetToolInterface() != "direct" {
-					if value := request.GetToolInterface(); value != "hybrid" && value != "code_only" {
+					if value := request.GetToolInterface(); value != "hybrid" && value != "code_only" && value != "workspace_only" {
 						return status.Error(codes.InvalidArgument, "unknown tool interface")
 					}
 					if !codeModeSupported.Load() {

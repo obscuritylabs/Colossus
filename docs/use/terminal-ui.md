@@ -79,7 +79,7 @@ Enter a slash command in the composer. These are useful starting points:
 | `/session show` | The current session |
 | `/resume` | Searchable past sessions |
 | `/model` | Browse and select configured, saved, and discovered models |
-| `/tool-interface` | Show the effective profile and allowed choices for this conversation. Use `/tool-interface hybrid`, `/tool-interface code-only`, or `/tool-interface direct` to select one. Use `/tool-interface default` to restore the configured default. |
+| `/tool-interface` | Show the effective profile and allowed choices for this conversation. Select a configured mode with `/tool-interface direct`, `/tool-interface hybrid`, `/tool-interface code-only`, or `/tool-interface workspace-only`. Use `/tool-interface default` to restore the configured default. |
 | `/effort` | Choose the next turn's reasoning effort |
 | `/context status` | Current context budget and snapshot |
 | `/tools` | Tools available to the agent |
@@ -90,8 +90,10 @@ Enter a slash command in the composer. These are useful starting points:
 When an Anthropic Messages tool exchange is still open, Colossus can continue
 with its saved tool interface if the provider setup and current permissions
 verify it. The next independent turn uses the interface selected for the
-conversation. If the setup needs review, the Recovery popup shows which settings
-differ. Enter or Esc returns the message and attachments to the draft.
+conversation. If the saved and selected interfaces differ and either is
+Workspace-only, select the saved interface to finish the exchange or start a
+new conversation. The Recovery popup shows which settings differ. Enter or Esc
+returns the message and attachments to the draft.
 
 Type `/` to complete commands. Type `@` at a skill token to choose an active plugin
 skill. The line runner also accepts `/tool-interface` when input is piped,

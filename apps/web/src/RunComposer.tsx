@@ -269,6 +269,8 @@ export function RunComposer({
     reportedInterfaceProfile,
     overrideModel ? overrideModel.tool_calls === true : undefined,
     codeAvailable,
+    mode === "execute" &&
+      (!planContinuation?.strategy || planContinuation.strategy === "direct"),
   );
   const allowedInterfaces =
     codeAvailable || directAvailable
@@ -714,7 +716,8 @@ export function RunComposer({
             defaultInterface={interfaceProfile?.defaultInterface}
             unavailableReason={
               (missingModelProof && missingModelReason) ||
-              (!allowedInterfaces.some((value) => value !== "direct") &&
+              ((interfaceBlocked ||
+                !allowedInterfaces.some((value) => value !== "direct")) &&
                 interfaceProfile?.unavailableReason) ||
               (!allowedInterfaces.length
                 ? "The runtime has not advertised any tool interface overrides for this agent."

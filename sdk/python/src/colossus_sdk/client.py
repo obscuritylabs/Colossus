@@ -62,7 +62,7 @@ class AgentRuns:
         """Create a run once; the SDK does not retry this effectful call."""
 
         if request.HasField("tool_interface") and request.tool_interface != "direct":
-            if request.tool_interface not in {"hybrid", "code_only"}:
+            if request.tool_interface not in {"hybrid", "code_only", "workspace_only"}:
                 raise ValueError("unknown tool interface")
             if not self._code_mode_supported:
                 raise ValueError("the connected target does not support code mode")

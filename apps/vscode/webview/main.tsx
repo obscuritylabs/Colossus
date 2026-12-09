@@ -124,6 +124,7 @@ function selectedInterfaceProfile() {
           (entry) => entry.profile === view?.modelSelection.modelProfile,
         )?.toolCalls,
     !!view && supportsCapability(view.capabilities, "tools.code_mode.v1"),
+    mode.value === "execute",
   );
 }
 function canSend() {

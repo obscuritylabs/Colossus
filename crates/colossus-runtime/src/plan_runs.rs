@@ -236,6 +236,9 @@ impl Runtime {
         observer: &mut dyn RunEventObserver,
         control: &RunControl,
     ) -> Result<PlanExecutionOutcome, RuntimeError> {
+        if matches!(strategy, PlanExecutionStrategy::Goal { .. }) {
+            self.require_goal_tool_interface(role)?;
+        }
         let captured = self.capture_agent_instructions("")?;
         self.execute_plan_stream_controlled_with_run_id(
             role,
@@ -275,6 +278,9 @@ impl Runtime {
         observer: &mut dyn RunEventObserver,
         control: &RunControl,
     ) -> Result<PlanExecutionOutcome, RuntimeError> {
+        if matches!(strategy, PlanExecutionStrategy::Goal { .. }) {
+            self.require_goal_tool_interface(role)?;
+        }
         self.native_session_lifecycle
             .during(
                 expected_session_id,

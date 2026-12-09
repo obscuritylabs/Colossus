@@ -48,6 +48,7 @@ impl Workload {
             ToolInterface::Direct => false,
             ToolInterface::Hybrid => matches!(self, Self::Pagination | Self::ConditionalWrite(_)),
             ToolInterface::CodeOnly => true,
+            ToolInterface::WorkspaceOnly => unreachable!("this suite measures the tool catalog"),
         }
     }
 
@@ -250,6 +251,7 @@ fn check_catalog(request: &Value, interface: ToolInterface) {
         ToolInterface::Direct => assert!(offers("filesystem_read") && !offers("code_exec")),
         ToolInterface::Hybrid => assert!(offers("filesystem_read") && offers("code_exec")),
         ToolInterface::CodeOnly => only_cell_tool(request),
+        ToolInterface::WorkspaceOnly => unreachable!("this suite measures the tool catalog"),
     }
 }
 
@@ -425,7 +427,7 @@ fn record_code_mode_beta_measurements() {
         Workload::ConditionalWrite(true),
         Workload::ConditionalWrite(false),
     ] {
-        for interface in ToolInterface::ALL {
+        for interface in ToolInterface::DEFAULT_ALLOWED {
             let samples = (0..sample_count)
                 .map(|_| run_sample(&binary, workload, interface))
                 .collect::<Vec<_>>();

@@ -16,15 +16,46 @@ pub fn saved_tool_interface(frozen: &[ModelToolDefinition]) -> Option<ToolInterf
                 .rsplit_once("\nTool interface ")
                 .and_then(|(_, binding)| binding.split_once(". Catalog binding "))
                 .map(|(interface, _)| interface);
-            Some(if interface == Some(ToolInterface::Hybrid.as_str()) {
-                ToolInterface::Hybrid
-            } else {
-                ToolInterface::CodeOnly
+            Some(match interface.and_then(|value| value.parse().ok()) {
+                Some(ToolInterface::Hybrid) => ToolInterface::Hybrid,
+                Some(ToolInterface::WorkspaceOnly) => ToolInterface::WorkspaceOnly,
+                _ => ToolInterface::CodeOnly,
             })
         }
         tools if tools.iter().any(|tool| tool.name == CODE_EXEC) => Some(ToolInterface::Hybrid),
         _ => Some(ToolInterface::Direct),
     }
+}
+
+/// Reconstruct the declaration used by old continuations that retain only a hash.
+pub(crate) fn replay_declarations(definitions: &[ModelToolDefinition]) -> Vec<ModelToolDefinition> {
+    let mut declarations = definitions.to_vec();
+    if let Some(cell) = declarations.iter_mut().find(|tool| tool.name == CODE_EXEC)
+        && let Some(properties) = cell
+            .input_schema
+            .get_mut("properties")
+            .and_then(serde_json::Value::as_object_mut)
+    {
+        properties.remove("inputs");
+    }
+    declarations
+}
+
+fn scoped_projection(
+    tools: &[ModelToolDefinition],
+    scope: ProviderReplayToolScope<'_>,
+) -> Option<(Vec<ModelToolDefinition>, Vec<ModelToolDefinition>)> {
+    [
+        None,
+        Some(super::CodeWorkspaceTarget::Isolated),
+        Some(super::CodeWorkspaceTarget::Host),
+    ]
+    .into_iter()
+    .find_map(|target| {
+        let current = super::project_for_target(scope.eligible, scope.interface, || target);
+        let previous = replay_declarations(&current);
+        (tools == current || tools == previous).then_some((current, previous))
+    })
 }
 
 /// Verify the frozen projection against the currently authorized tool scope.
@@ -43,18 +74,18 @@ pub fn replay_tools_match(
     }
     // Invocation intersects the previous dual-target declaration with today's
     // placement. A change between two single-target declarations needs a new turn.
-    let exact = [
-        None,
-        Some(super::CodeWorkspaceTarget::Isolated),
-        Some(super::CodeWorkspaceTarget::Host),
-    ]
-    .into_iter()
-    .any(|target| current == super::project_for_target(scope.eligible, scope.interface, || target));
+    let scoped = scoped_projection(current, scope);
+    let same_placement = scoped
+        .as_ref()
+        .is_some_and(|(latest, previous)| frozen == latest || frozen == previous);
+    if scope.interface == ToolInterface::WorkspaceOnly {
+        return same_placement;
+    }
     let old = |tools: &[ModelToolDefinition]| {
         tools == legacy_workspace_projection(scope.eligible, scope.interface)
             || previous_projection_matches(tools, scope)
     };
-    (exact || old(current)) && (current == frozen || old(frozen))
+    same_placement || ((scoped.is_some() || old(current)) && old(frozen))
 }
 
 /// Verify an old tool projection during local settlement of completed effects.
@@ -77,7 +108,7 @@ pub fn legacy_code_tools_recoverable(
         {
             visible_children
         }
-        ToolInterface::CodeOnly => registered,
+        ToolInterface::CodeOnly | ToolInterface::WorkspaceOnly => registered,
         _ => return false,
     };
     let scope = ProviderReplayToolScope {
@@ -85,15 +116,10 @@ pub fn legacy_code_tools_recoverable(
         eligible,
     };
     // Modern declarations can also need strict reconstruction at settlement.
-    [
-        None,
-        Some(super::CodeWorkspaceTarget::Isolated),
-        Some(super::CodeWorkspaceTarget::Host),
-    ]
-    .into_iter()
-    .any(|target| frozen == super::project_for_target(eligible, interface, || target))
-        || frozen == legacy_workspace_projection(eligible, interface)
-        || previous_projection_matches(frozen, scope)
+    scoped_projection(frozen, scope).is_some()
+        || (interface != ToolInterface::WorkspaceOnly
+            && (frozen == legacy_workspace_projection(eligible, interface)
+                || previous_projection_matches(frozen, scope)))
 }
 
 fn previous_projection_matches(
@@ -150,7 +176,11 @@ mod tests {
 
     #[test]
     fn empty_code_catalog_preserves_its_bound_interface() {
-        for interface in [ToolInterface::Hybrid, ToolInterface::CodeOnly] {
+        for interface in [
+            ToolInterface::Hybrid,
+            ToolInterface::CodeOnly,
+            ToolInterface::WorkspaceOnly,
+        ] {
             let projection = super::super::project_tool_interface(&[], interface);
             assert_eq!(projection.len(), 1);
             assert_eq!(saved_tool_interface(&projection), Some(interface));

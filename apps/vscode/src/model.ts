@@ -404,7 +404,12 @@ export function supportsModelSelection(
 }
 export type WorkMode = "plan" | "execute" | "goal" | "research";
 export function isToolInterface(value: unknown): value is ToolInterface {
-  return value === "direct" || value === "hybrid" || value === "code_only";
+  return (
+    value === "direct" ||
+    value === "hybrid" ||
+    value === "code_only" ||
+    value === "workspace_only"
+  );
 }
 export function supportsCapability(
   capabilities: readonly CapabilityView[],

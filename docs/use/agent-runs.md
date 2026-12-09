@@ -49,6 +49,7 @@ configurations use direct tools.
 | `direct` | The eligible tools on this turn |
 | `hybrid` | The eligible tools and a JavaScript evaluator named `code.exec` |
 | `code-only` | One evaluator with discovery and calls inside the cell |
+| `workspace-only` | One evaluator with the workspace operations allowed by the run's grants |
 
 ```bash
 colossus run --tool-interface code-only "Read the changelog and list the three newest changes."
@@ -99,29 +100,52 @@ the entire selection before invoking its approved retrieval tools and releasing
 evidence. Planning the search, extracting findings and synthesizing citations
 use their existing tool-free routes.
 
-The API and configuration spell the strict profile `code_only`. For example,
-the following agent settings make it available as a per-run choice and set
-hybrid for one configured role.
+The API and configuration spell these profiles `code_only` and `workspace_only`.
+The following settings allow Workspace-only for individual runs and set Hybrid
+as the primary role's default.
 
 ```yaml
 agent:
   toolInterface: direct
-  allowedToolInterfaces: [direct, hybrid, code_only]
+  allowedToolInterfaces: [direct, hybrid, code_only, workspace_only]
   roleToolInterfaces:
     primary: hybrid
 ```
 
 Clients discover the permitted choices for the selected role from the connected
-runtime. A provider route must support tool calls, and a placement must have a
-working restricted evaluator before it can run a hybrid or code-only task.
+runtime. Code execution requires a provider route with tool-call support and a
+placement with a working restricted evaluator.
 If your access profile pins individual actions, allow `code.output.release`
 so the runtime can return the cell's result under its disclosure policy.
+
+### Use code with workspace operations only
+
+```bash
+colossus run --tool-interface workspace-only "Update the helper and run its tests."
+```
+
+In Workspace-only, the registered tool catalog is empty. The cell definition
+lists the available `workspace` operations directly. File and process grants
+authorize those operations through the runtime's policy, approval, and audit
+checks. The model can batch workspace reads, edits, commands, and publication in
+one cell. A placement without workspace access offers JavaScript computation and
+bounded run-local values. Use another interface for Plan drafting and revision,
+Research, and Goal runs, including when executing a Plan with the Goal strategy.
+These modes depend on registered tools.
 
 ### Write a helper and run it again
 
 The `code.exec` declaration advertises the `workspace` operation when the
 execution owner can run commands with the caller's shell grant. A native
 sandbox offers an isolated directory on the machine running the agent.
+A single command can use `{op:"workspace", argv, justification}` directly.
+Use a JavaScript cell for compound work, such as importing inputs, running
+checks, and publishing verified changes before returning a short result.
+Pass generated file text in the optional `inputs` array. For example, a cell
+can write its first text input with
+`await workspace.writeText("helper.js", workspace.inputs[0], "create")`.
+The array accepts up to 16 strings totaling 64 KiB of UTF-8 text. A call with
+text inputs can use up to 96 KiB of JSON for its complete arguments.
 A host-only placement requires an explicit `"target":"host"` on every call.
 The isolated directory's files survive foreground commands and
 later cells in the same live run. Interpreters and external programs must be

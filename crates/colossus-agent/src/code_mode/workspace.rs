@@ -6,11 +6,51 @@ use colossus_tools::WorkspaceCellRequest;
 // The same driver works with both current and earlier hosted evaluators. The
 // separately bounded input preserves the evaluator's full 64 KiB source limit.
 pub(super) const DRIVER: &str = include_str!("workspace.js");
-const PREFIX: &str = "@colossus/workspace.";
+pub(super) const PREFIX: &str = "@colossus/workspace.";
 const STREAM_PREVIEW_BYTES: usize = 4096;
 
 pub(super) fn available(eligible: &[ModelToolDefinition]) -> bool {
     eligible.iter().any(|tool| tool.name == "shell.run")
+}
+
+pub(super) fn backing_tool(name: &str) -> bool {
+    matches!(name, "shell.run" | "filesystem.read" | "filesystem.write")
+}
+
+pub(super) fn advertise_only(
+    cell: &mut ModelToolDefinition,
+    eligible: &[ModelToolDefinition],
+    target: CodeWorkspaceTarget,
+) {
+    colossus_tools::add_scoped_workspace_schema(cell, target);
+    cell.description.push_str(concat!(
+        " Use {op:'workspace',code:'...'} for workspace operations. ",
+        "Run commands with await workspace.exec({argv:[executable,...args],justification:'reason'}) ",
+        "or supply command instead of argv. The result has stdout, stderr, exit_code, and truncated. ",
+        "Run related edits, checks, and publication in one cell when possible and return a compact result."
+    ));
+    let read = eligible.iter().any(|tool| tool.name == "filesystem.read");
+    let write = eligible.iter().any(|tool| tool.name == "filesystem.write");
+    if read {
+        cell.description
+            .push_str(" Use await workspace.readText(path) for bounded UTF-8 files.");
+    }
+    if write {
+        cell.description.push_str(
+            " Use await workspace.writeText(path,content,mode) with create, overwrite, or append.",
+        );
+    }
+    if read && write {
+        cell.description.push_str(" Use await workspace.importFile(projectPath,workspacePath,mode) and await workspace.exportFile(workspacePath,projectPath,mode) with create or overwrite to transfer files.");
+    }
+    match target {
+        CodeWorkspaceTarget::Isolated => cell.description.push_str(
+            " Isolated workspace files persist for this run. Export files to keep them for later runs. Commands run offline unless network:true requests configured destinations.",
+        ),
+        CodeWorkspaceTarget::Host => cell.description.push_str(
+            " Include target:'host' in every workspace call. Paths resolve from the selected project.",
+        ),
+    }
 }
 
 pub(super) struct WorkspaceState {
@@ -18,11 +58,31 @@ pub(super) struct WorkspaceState {
     input: Option<Value>,
 }
 
+impl WorkspaceState {
+    pub(super) fn for_command(target: CodeWorkspaceTarget) -> Self {
+        Self {
+            target,
+            input: None,
+        }
+    }
+}
+
+pub(super) fn command(arguments: Value) -> CodeModeOperation {
+    CodeModeOperation::Call {
+        name: "@colossus/workspace.exec".into(),
+        arguments,
+    }
+}
+
 impl From<WorkspaceCellRequest> for WorkspaceState {
     fn from(request: WorkspaceCellRequest) -> Self {
+        let input = match request.inputs {
+            Some(inputs) => json!({"code": request.input, "inputs": inputs}),
+            None => request.input,
+        };
         Self {
             target: request.target,
-            input: Some(request.input),
+            input: Some(input),
         }
     }
 }
@@ -81,6 +141,11 @@ impl CellBroker<'_, '_> {
         arguments: Value,
     ) -> Result<Value, ToolError> {
         let Some(operation) = name.strip_prefix(PREFIX) else {
+            if self.run.interface == ToolInterface::WorkspaceOnly {
+                return Err(ToolError::Unknown(
+                    "registered tools are unavailable in workspace-only mode".into(),
+                ));
+            }
             if self.progress.workspace.is_some() && name.starts_with("shell.") {
                 return Err(invalid(
                     "use workspace.exec for foreground workspace processes",

@@ -10,6 +10,18 @@ pub(super) struct GoalRunAuthority<'a> {
 }
 
 impl Runtime {
+    pub(super) fn require_goal_tool_interface(&self, role: &str) -> Result<(), RuntimeError> {
+        if self.resolve_tool_interface(role, colossus_agent::current_tool_interface())
+            == colossus_contracts::ToolInterface::WorkspaceOnly
+        {
+            return Err(RuntimeError::Config(
+                "Goal mode requires registered goal tools; select a different tool interface"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Resume the remaining iteration budget of one active durable Goal.
     pub async fn resume_goal_stream_controlled(
         &self,
@@ -19,6 +31,7 @@ impl Runtime {
         observer: &mut dyn RunEventObserver,
         control: &RunControl,
     ) -> Result<GoalRunOutcome, RuntimeError> {
+        self.require_goal_tool_interface(role)?;
         self.native_session_lifecycle
             .during(
                 expected_session_id,
@@ -236,6 +249,7 @@ impl Runtime {
         observer: &mut dyn RunEventObserver,
         control: &RunControl,
     ) -> Result<GoalRunOutcome, RuntimeError> {
+        self.require_goal_tool_interface(role)?;
         self.native_session_lifecycle
             .during(
                 session_id,
@@ -303,6 +317,7 @@ impl Runtime {
         max_iterations: u16,
         source_plan_id: Option<&str>,
     ) -> Result<GoalRunResult, RuntimeError> {
+        self.require_goal_tool_interface(role)?;
         self.native_session_lifecycle.during(session_id, Box::pin(async {
         if !(1..=50).contains(&max_iterations) {
             return Err(RuntimeError::Config(

@@ -156,7 +156,7 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             tool_interface: colossus_contracts::ToolInterface::Direct,
-            allowed_tool_interfaces: colossus_contracts::ToolInterface::ALL.to_vec(),
+            allowed_tool_interfaces: colossus_contracts::ToolInterface::DEFAULT_ALLOWED.to_vec(),
             role_tool_interfaces: BTreeMap::new(),
             max_turns: DEFAULT_MAX_TURNS,
         }

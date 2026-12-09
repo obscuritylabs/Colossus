@@ -1733,7 +1733,7 @@ type CreateRunRequest struct {
 	// reasoning_effort is none, minimal, low, medium, high, xhigh, max, or ultra.
 	// Omission uses the configured model's default. Research uses its own model roles.
 	ReasoningEffort *string `protobuf:"bytes,16,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
-	// Requested tool surface: direct, hybrid, or code_only.
+	// Requested tool surface: direct, hybrid, code_only, or workspace_only.
 	ToolInterface *string `protobuf:"bytes,17,opt,name=tool_interface,json=toolInterface,proto3,oneof" json:"tool_interface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

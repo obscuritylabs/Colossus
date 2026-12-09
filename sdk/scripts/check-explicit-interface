@@ -27,11 +27,11 @@ PY
 )
 cd "$fixture"
 export COLOSSUS_HOME="$fixture/home"
-for pair in go:code_only python:hybrid typescript:code_only rust:hybrid; do
+for pair in go:code_only python:hybrid typescript:code_only rust:hybrid go:workspace_only python:workspace_only typescript:workspace_only rust:workspace_only; do
     client=${pair%:*}
     interface=${pair#*:}
     # Echo is local and deterministic. Each client receives only the evaluator grant.
-    echo "{\"schemaVersion\":3,\"storage\":{\"path\":\"$client.redb\",\"keys\":{\"kind\":\"none\"}}}" > "$client.json"
+    echo "{\"schemaVersion\":3,\"storage\":{\"path\":\"$client-$interface.redb\",\"keys\":{\"kind\":\"none\"}},\"agent\":{\"allowedToolInterfaces\":[\"direct\",\"hybrid\",\"code_only\",\"workspace_only\"]}}" > "$client.json"
     result=$("$host" "$client.json" "$client" --tool-interface "$interface" "SDK_INTERFACE_OK")
     test "$result" = SDK_INTERFACE_OK
     echo "$client created, watched and read back a $interface run"
