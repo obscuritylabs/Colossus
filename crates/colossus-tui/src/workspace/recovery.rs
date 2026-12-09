@@ -47,6 +47,20 @@ impl Workspace {
                     None,
                 )
             }
+            crate::SendPreparation::ReplaySetupReview { change, transcript } => {
+                let mut epoch = 0;
+                if let Some(transcript) = transcript {
+                    source.replace_transcript_page(transcript);
+                    epoch = source.transcript_epoch;
+                }
+                source.activity = Some("waiting for replay setup review".into());
+                RecoveryReview::open_setup(source, change, (Box::new(request), control));
+                self.epoch = self.epoch.max(epoch);
+                if !was_focused {
+                    self.unread.entry(source_id.into()).or_insert(1);
+                }
+                return;
+            }
             crate::SendPreparation::ReviewRequired(link) => (None, Some(link)),
             crate::SendPreparation::Linked {
                 snapshot,

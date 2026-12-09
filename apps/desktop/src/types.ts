@@ -349,6 +349,8 @@ export interface DesktopCapabilities {
   artifacts: boolean;
   planContinuation: boolean;
   sessionActivity?: boolean;
+  sessionActivityStatistics?: boolean;
+  workspaceActivityStatistics?: boolean;
   conversationExport?: boolean;
   agentInboxes?: boolean;
   updateAvailable: boolean;
@@ -1283,6 +1285,26 @@ export interface SessionActivity {
   sourceEventTypes: string[];
   firstSequence: number;
   lastSequence: number;
+}
+
+export interface ActivityStatisticsRequest {
+  sourceRunId?: string;
+  discoveryProof?: string;
+}
+
+export interface ActivityStatistics {
+  sessionCount: string;
+  runCount: string;
+  usageRunCount: string;
+  usageReportCount: string;
+  usage: {
+    inputTokens: string;
+    outputTokens: string;
+    totalTokens: string;
+  } | null;
+  timedRunCount: string;
+  runTimeMs: string | null;
+  caughtUp: boolean;
 }
 
 export interface ListSessionActivityRequest {

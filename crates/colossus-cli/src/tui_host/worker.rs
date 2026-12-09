@@ -2481,7 +2481,22 @@ impl InteractiveHost for WorkerInteractiveHost {
             .await?,
         )
         .map_err(|error| error.to_string())?;
-        session_recovery::prepare_send(self, session_id, status, selection).await
+        let (terminal_model, saved_terminal_model) = match selection.terminal.as_ref() {
+            Some((TerminalSelection::Discovered(profile), _)) => (Some(profile.clone()), None),
+            Some((TerminalSelection::Saved(model), _)) => (None, Some(Box::new(model.clone()))),
+            None => (None, None),
+        };
+        let inspect = self.value(WorkerOperation::InspectReplaySetup {
+            session_id: session_id.clone(),
+            options: selection.options.clone(),
+            terminal_model,
+            saved_terminal_model,
+            sandbox_boundary_acknowledgement: self.sandbox_boundary_acknowledgement(session_id)?,
+        });
+        session_recovery::prepare_send(self, session_id, status, selection, async {
+            serde_json::from_value(inspect.await?).map_err(|error| error.to_string())
+        })
+        .await
     }
 
     async fn run_turn(

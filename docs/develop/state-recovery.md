@@ -131,6 +131,11 @@ The private checkpoint retains the prepared request with image artifact referenc
 never resolved image bytes. Same-session continuation keeps that exact prefix and
 appends human guidance without retrieving a new memory prefix or archiving its tool
 observations. Route, tool, canonical-history and snapshot bindings remain checked.
+A local operator's Execute turn may use the saved interface for that run when the
+current route and effort match and the deployment and authorized tool catalog can
+recreate the frozen projection. The TUI checks the setup before admitting the
+draft and displays changes when review is required. Run admission verifies
+canonical history, snapshot bindings, and tool authority again.
 Protected journals retain both admitted and settled candidates across restart;
 keyless custody remains bounded process memory. When a keyless runtime has lost its
 checkpoint, an ordinary Execute continuation with a valid committed transcript can

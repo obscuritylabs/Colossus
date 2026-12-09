@@ -5060,6 +5060,24 @@ p {
   max-width: 100%;
 }
 
+.composer-context > .tool-interface-select--compact {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.tool-interface-select--compact .app-select-trigger {
+  min-height: var(--control-height-compact);
+  color: var(--text);
+  font-size: var(--font-size-body-sm);
+}
+
+.composer-tool-interface-note {
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+}
+
 .composer-git-control {
   display: inline-flex;
   min-width: 0;

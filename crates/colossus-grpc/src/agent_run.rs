@@ -624,6 +624,50 @@ impl AgentRunService for AgentRunServiceAdapter {
         result
     }
 
+    async fn get_activity_statistics(
+        &self,
+        request: Request<colossus_api_proto::v1alpha1::GetActivityStatisticsRequest>,
+    ) -> Result<Response<colossus_api_proto::v1alpha1::GetActivityStatisticsResponse>, Status> {
+        let caller = caller_context(&request)?.clone();
+        let span = public_rpc_span(&request, &caller, "GetActivityStatistics");
+        let result = async {
+            let source_run_id = request.into_inner().source_run_id;
+            if let Some(run_id) = source_run_id.as_deref() {
+                validate_identifier(&caller, "source_run_id", run_id)?;
+            }
+            let statistics = self
+                .api
+                .get_activity_statistics(
+                    &caller,
+                    colossus_api::ActivityStatisticsRequest { source_run_id },
+                )
+                .await
+                .map_err(api_status)?;
+            Ok(Response::new(
+                colossus_api_proto::v1alpha1::GetActivityStatisticsResponse {
+                    session_count: statistics.session_count,
+                    run_count: statistics.run_count,
+                    usage_run_count: statistics.usage_run_count,
+                    usage_report_count: statistics.usage_report_count,
+                    usage: statistics.usage.map(|usage| TokenUsage {
+                        input_tokens: usage.input_tokens,
+                        output_tokens: usage.output_tokens,
+                        total_tokens: usage.total_tokens,
+                        cached_input_tokens: usage.cached_input_tokens,
+                        reasoning_tokens: usage.reasoning_tokens,
+                    }),
+                    timed_run_count: statistics.timed_run_count,
+                    run_time_ms: statistics.run_time_ms,
+                    caught_up: statistics.caught_up,
+                },
+            ))
+        }
+        .instrument(span.clone())
+        .await;
+        record_rpc_result(&span, &result);
+        result
+    }
+
     async fn list_session_activity(
         &self,
         request: Request<ListSessionActivityRequest>,

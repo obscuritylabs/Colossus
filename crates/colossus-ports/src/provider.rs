@@ -163,6 +163,17 @@ pub trait ModelProvider: Send + Sync {
     ) -> Result<Option<ProviderContinuationRequest>, ModelProviderError> {
         self.continuation_request_with_options(role, request, context, options, allow_tool_evidence)
     }
+    /// Check a saved replay setup without restoring state or preparing a provider request.
+    fn inspect_replay_setup(
+        &self,
+        _role: &str,
+        _request: &ModelRequest,
+        _context: &ExecutionContext,
+        _options: &colossus_contracts::WorkflowAgentOptions,
+        _tool_scope: ProviderReplayToolScope<'_>,
+    ) -> Result<(), ModelProviderError> {
+        Ok(())
+    }
     /// Conservatively budget private continuation bytes absent from this exact request.
     /// Implementations may exclude duplicated canonical metadata only after verifying
     /// the selected private state. Persisted state sizes and token reservations stay

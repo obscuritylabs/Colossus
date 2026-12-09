@@ -2,6 +2,7 @@ import {
   IconActivity,
   IconAlertCircle,
   IconArchive,
+  IconChartBar,
   IconCheck,
   IconChevronDown,
   IconClock,
@@ -47,6 +48,7 @@ import {
   normalizeThreadName,
 } from "../thread-names";
 import type {
+  ActivityStatistics,
   AlwaysOnProfile,
   ConnectionState,
   DesktopCapabilities,
@@ -56,6 +58,7 @@ import type {
 } from "../types";
 import { isThreadForkDraft } from "../thread-fork";
 import { VirtualThreadList } from "./VirtualThreadList";
+import { WorkspaceActivityDialog } from "./ActivityStatistics";
 const ThreadActionsMenu = lazy(() =>
   import("./ThreadActionsMenu").then((module) => ({
     default: module.ThreadActionsMenu,
@@ -83,6 +86,8 @@ interface WorkSidebarProps {
   surface: WorkspaceSurface;
   connectionState: ConnectionState;
   capabilities: DesktopCapabilities;
+  workspaceStatistics?:
+    { scope: string; load: () => Promise<ActivityStatistics> } | undefined;
   terminalEnabled: boolean;
   terminalConsentPending?: boolean;
   terminalAvailable: boolean;
@@ -190,6 +195,7 @@ export function WorkSidebar({
   surface,
   connectionState,
   capabilities,
+  workspaceStatistics,
   terminalEnabled,
   terminalConsentPending = false,
   terminalAvailable,
@@ -251,6 +257,10 @@ export function WorkSidebar({
 }: WorkSidebarProps) {
   const sidebarRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const workspaceMenuTrigger = useRef<HTMLElement>(null);
+  const [workspaceActivityScope, setWorkspaceActivityScope] = useState<
+    string | null
+  >(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const focusSearchWhenOpened = useRef(false);
   const sidebarResizeRef = useRef<{
@@ -519,6 +529,7 @@ export function WorkSidebar({
       }
     }, 180);
     function onDrawerKeyDown(event: globalThis.KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onDrawerClose();
@@ -713,6 +724,7 @@ export function WorkSidebar({
               }}
             >
               <summary
+                ref={workspaceMenuTrigger}
                 aria-label="Manage Workspaces"
                 title="Manage Workspaces"
                 role="button"
@@ -746,6 +758,24 @@ export function WorkSidebar({
                     <span className="space-library-label">
                       Current Workspace
                     </span>
+                    {workspaceStatistics ? (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          setWorkspaceActivityScope(workspaceStatistics.scope);
+                        }}
+                      >
+                        <IconChartBar
+                          size={15}
+                          stroke={1.8}
+                          aria-hidden="true"
+                        />
+                        Workspace activity
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={actionsDisabled}
@@ -834,6 +864,17 @@ export function WorkSidebar({
             </details>
           }
         />
+
+        {selectedSpace &&
+        workspaceStatistics &&
+        workspaceActivityScope === workspaceStatistics.scope ? (
+          <WorkspaceActivityDialog
+            workspaceName={selectedSpace.displayName}
+            load={workspaceStatistics.load}
+            returnFocus={workspaceMenuTrigger.current}
+            onClose={() => setWorkspaceActivityScope(null)}
+          />
+        ) : null}
 
         {spaceActionFeedback !== null ? (
           <p

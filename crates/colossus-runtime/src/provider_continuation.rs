@@ -1,5 +1,7 @@
 use super::*;
-use colossus_contracts::{ProviderContinuation, ProviderContinuationPlan, ReasoningEffort};
+use colossus_contracts::{
+    ProviderContinuation, ProviderContinuationPlan, ReasoningEffort, ReplaySetupChange,
+};
 use colossus_ports::{ProviderContinuationRequest, ProviderReplayToolScope};
 use colossus_provider::{ProviderFeature, ProviderFeatureRejection};
 
@@ -7,6 +9,22 @@ fn fingerprint(value: &impl Serialize) -> Result<String, ModelProviderError> {
     serde_json::to_vec(value)
         .map(|bytes| hex::encode(Sha256::digest(bytes)))
         .map_err(|_| ModelProviderError::Configuration("unable to bind provider state".into()))
+}
+
+fn replay_route_changed(
+    state: &ProviderContinuation,
+    requested_interface: Option<colossus_contracts::ToolInterface>,
+) -> ModelProviderError {
+    ModelProviderError::ReplaySetupChanged(ReplaySetupChange {
+        saved_interface: state
+            .replay_request
+            .as_ref()
+            .and_then(|saved| colossus_agent::saved_tool_interface(&saved.tools)),
+        requested_interface,
+        route_changed: true,
+        tools_changed: false,
+        saved_interface_unavailable: false,
+    })
 }
 
 pub(super) fn projection_prefix_changed(
@@ -271,7 +289,7 @@ impl GatewayModelProvider {
                             "unable to inspect retired provider replay".into(),
                         )
                     })?);
-                if state.is_some_and(|state| state.view.replay)
+                if let Some(state) = state.filter(|state| state.view.replay)
                     && self
                         .sessions
                         .list_messages(session)
@@ -281,9 +299,9 @@ impl GatewayModelProvider {
                         .find(|record| record.message.role == ModelMessageRole::Assistant)
                         .is_some_and(|record| !record.message.tool_calls.is_empty())
                 {
-                    return Err(ModelProviderError::Configuration(
-                        "Messages continuation requires its original provider protocol and route"
-                            .into(),
+                    return Err(replay_route_changed(
+                        &state,
+                        tool_scope.map(|scope| scope.interface),
                     ));
                 }
             }
@@ -361,13 +379,13 @@ impl GatewayModelProvider {
             return Err(ModelProviderError::Configuration("Messages replay no longer matches canonical session history or its context snapshot".into()));
         }
         let (mut replay, protected_count) = if let Some(saved) = &state.replay_request {
-            if state.route_binding != self.route_binding(&resolved, route.reasoning_effort)?
-                || state.plan.binding
-                    != self.request_binding(&resolved, route.reasoning_effort, saved)?
-                || !colossus_agent::replay_tools_match(&request.tools, &saved.tools, tool_scope)
-            {
-                return Err(ModelProviderError::Configuration("Messages continuation requires its original provider route, reasoning effort and authorized tool schemas".into()));
-            }
+            self.check_saved_setup(
+                &state,
+                &resolved,
+                route.reasoning_effort,
+                &request.tools,
+                tool_scope,
+            )?;
             let mut replay = saved.clone();
             replay.messages.push(state.assistant.clone());
             let protected_count = replay.messages.len();
@@ -453,6 +471,117 @@ impl GatewayModelProvider {
             request: replay,
             plan: Box::new(plan),
         }))
+    }
+
+    pub(super) fn inspect_saved_replay_setup(
+        &self,
+        role: &str,
+        request: &ModelRequest,
+        context: &ExecutionContext,
+        options: &colossus_contracts::WorkflowAgentOptions,
+        tool_scope: ProviderReplayToolScope<'_>,
+    ) -> Result<(), ModelProviderError> {
+        let Some(session) = &context.session_id else {
+            return Ok(());
+        };
+        let current = self
+            .continuations
+            .load(session)
+            .map_err(|error| ModelProviderError::Failed(error.to_string()))?;
+        let state = match current {
+            Some(state) => Some(state),
+            None => self
+                .continuations
+                .retired_replay(session)
+                .map_err(|error| ModelProviderError::Failed(error.to_string()))?,
+        };
+        let Some(state) = state.filter(|state| state.view.replay) else {
+            return Ok(());
+        };
+        let epoch = self
+            .snapshots
+            .activation_epoch(session)
+            .map_err(|error| ModelProviderError::Failed(error.to_string()))?;
+        if state.plan.session_id != *session || state.plan.snapshot_epoch != epoch {
+            return Ok(());
+        }
+
+        // Only inspect the newest assistant message. The actual admission path
+        // separately verifies complete history, pending effects, and frozen bytes.
+        let mut before = None;
+        let mut assistant_found = false;
+        for _ in 0..8 {
+            let Ok(page) = self
+                .sessions
+                .list_messages_page(session, before, 32, 1024 * 1024)
+            else {
+                // A bounded preview may omit older or oversized records.
+                // Let admission check the canonical history independently.
+                return Ok(());
+            };
+            if let Some(message) = page
+                .messages
+                .iter()
+                .rev()
+                .find(|row| row.message.role == ModelMessageRole::Assistant)
+            {
+                if message.message != state.assistant || message.message.tool_calls.is_empty() {
+                    return Ok(());
+                }
+                assistant_found = true;
+                break;
+            }
+            let Some(older) = page.before_sequence.filter(|_| page.has_more) else {
+                return Ok(());
+            };
+            before = Some(older);
+        }
+        if !assistant_found {
+            return Ok(());
+        }
+
+        let resolved = self.resolve_workflow_model(role, options)?;
+        if resolved.provider().profile().kind != colossus_provider::ProviderKind::AnthropicMessages
+        {
+            return Err(replay_route_changed(&state, Some(tool_scope.interface)));
+        }
+        if state.replay_request.is_none() {
+            return Ok(());
+        }
+        let route = self.route_with_options(role, options)?;
+        self.check_saved_setup(
+            &state,
+            &resolved,
+            route.reasoning_effort,
+            &request.tools,
+            Some(tool_scope),
+        )
+    }
+
+    fn check_saved_setup(
+        &self,
+        state: &ProviderContinuation,
+        resolved: &colossus_provider::ResolvedModel,
+        effort: Option<ReasoningEffort>,
+        tools: &[colossus_contracts::ModelToolDefinition],
+        tool_scope: Option<ProviderReplayToolScope<'_>>,
+    ) -> Result<(), ModelProviderError> {
+        let Some(saved) = &state.replay_request else {
+            return Ok(());
+        };
+        let route_changed = state.route_binding != self.route_binding(resolved, effort)?
+            || state.plan.binding != self.request_binding(resolved, effort, saved)?;
+        let tools_changed = !colossus_agent::replay_tools_match(tools, &saved.tools, tool_scope);
+        if route_changed || tools_changed {
+            return Err(ModelProviderError::ReplaySetupChanged(ReplaySetupChange {
+                saved_interface: colossus_agent::saved_tool_interface(&saved.tools),
+                requested_interface: tool_scope.map(|scope| scope.interface),
+                route_changed,
+                tools_changed,
+                saved_interface_unavailable: false,
+            }));
+        }
+        Ok(())
     }
 
     pub(super) fn replay_request_overhead(
@@ -693,8 +822,6 @@ impl GatewayModelProvider {
                             && tool.input_schema == code.input_schema
                             && tool.description.starts_with(&code.description))
                 });
-            // This only settles observed effects. Any later provider dispatch
-            // must revalidate the frozen catalog against the new run's scope.
             if state.route_binding != route_binding
                 || state.plan.binding != request_binding
                 || (!current_projection

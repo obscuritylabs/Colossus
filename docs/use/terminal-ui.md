@@ -87,6 +87,12 @@ Enter a slash command in the composer. These are useful starting points:
 | `/permissions` | Choose approval handling |
 | `/theme` | Theme previews and selection |
 
+When an Anthropic Messages tool exchange is still open, Colossus can continue
+with its saved tool interface if the provider setup and current permissions
+verify it. The next independent turn uses the interface selected for the
+conversation. If the setup needs review, the Recovery popup shows which settings
+differ. Enter or Esc returns the message and attachments to the draft.
+
 Type `/` to complete commands. Type `@` at a skill token to choose an active plugin
 skill. The line runner also accepts `/tool-interface` when input is piped,
 including through an authenticated worker. Its selection follows the active

@@ -233,6 +233,25 @@ impl Colossus {
         self.backend.agent_runs().list_threads(request).await
     }
 
+    /// Read authorized canonical statistics independently of the Activity feed.
+    pub async fn get_activity_statistics(
+        &self,
+        request: crate::ActivityStatisticsRequest,
+    ) -> ApiResult<crate::ActivityStatistics> {
+        let capability = if request.source_run_id.is_some() {
+            crate::SESSION_ACTIVITY_STATISTICS_CAPABILITY
+        } else {
+            crate::WORKSPACE_ACTIVITY_STATISTICS_CAPABILITY
+        };
+        if !self.backend.capabilities().contains(capability) {
+            return Err(activity_statistics_unavailable());
+        }
+        self.backend
+            .agent_runs()
+            .get_activity_statistics(request)
+            .await
+    }
+
     /// List canonical, policy-released activity for a caller-owned session.
     pub async fn list_session_activity(
         &self,
@@ -365,6 +384,13 @@ fn plan_continuation_unavailable() -> ApiError {
     ApiError::failed_precondition(
         ApiErrorReason::InvalidRunTransition,
         "the connected runtime did not advertise typed Plan continuation",
+    )
+}
+
+pub(crate) fn activity_statistics_unavailable() -> ApiError {
+    ApiError::failed_precondition(
+        ApiErrorReason::InvalidRunTransition,
+        "the connected backend does not support activity statistics",
     )
 }
 

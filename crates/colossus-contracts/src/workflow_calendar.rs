@@ -52,6 +52,22 @@ impl std::str::FromStr for ToolInterface {
     }
 }
 
+/// Display-safe differences that prevent exact replay of a released Messages exchange.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaySetupChange {
+    /// Tool interface inferred from the saved provider request, when available.
+    pub saved_interface: Option<ToolInterface>,
+    /// Interface selected for the new turn, when known by the caller.
+    pub requested_interface: Option<ToolInterface>,
+    /// The saved provider route or reasoning effort could not be verified.
+    pub route_changed: bool,
+    /// The saved tool declarations do not match the currently authorized projection.
+    pub tools_changed: bool,
+    /// The saved interface is disabled or unavailable on the current placement.
+    pub saved_interface_unavailable: bool,
+}
+
 /// Caller-visible tool interfaces allowed on one placement for a logical role.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

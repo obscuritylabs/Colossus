@@ -1,15 +1,16 @@
 use colossus_sdk::{
-    ApiError, ApiErrorCode, ApprovalInteraction, ApprovalRisk, ArchiveThreadRequest,
-    ArtifactPurpose, ArtifactReference, ArtifactState, CancelRunRequest, CreateRunRequest,
-    FieldViolation, GetRunRequest, IdempotencyKey, InputContentPart, Interaction,
-    InteractionAnswer, InteractionContent, InteractionKind, InteractionStatus, ListRunsRequest,
-    ListSessionActivityRequest, MessageContentPart, MessageRole, OutcomeCertainty, PageRequest,
-    PlanExecutionStrategy, PlanRunAction, PlanStatus, PromptAnswer, PromptChoice, ResearchDepth,
-    ResearchSourceKind, RespondInteractionRequest, RestoreThreadRequest, Run, RunBranch,
-    RunBranchContextMode, RunCancellation, RunFailure, RunMode, RunResult, RunStatus, RunTerminal,
-    RunUpdate, RunUpdateKind, SdkError, SessionActivity, SessionActivityContent,
-    SessionActivityKind, SessionActivityLane, SessionActivityStatus, SessionMessage, TokenUsage,
-    ToolActivity, ToolActivityState, ToolInterface, WatchRunRequest,
+    ActivityStatistics, ActivityStatisticsRequest, ApiError, ApiErrorCode, ApprovalInteraction,
+    ApprovalRisk, ArchiveThreadRequest, ArtifactPurpose, ArtifactReference, ArtifactState,
+    CancelRunRequest, CreateRunRequest, FieldViolation, GetRunRequest, IdempotencyKey,
+    InputContentPart, Interaction, InteractionAnswer, InteractionContent, InteractionKind,
+    InteractionStatus, ListRunsRequest, ListSessionActivityRequest, MessageContentPart,
+    MessageRole, OutcomeCertainty, PageRequest, PlanExecutionStrategy, PlanRunAction, PlanStatus,
+    PromptAnswer, PromptChoice, ResearchDepth, ResearchSourceKind, RespondInteractionRequest,
+    RestoreThreadRequest, Run, RunBranch, RunBranchContextMode, RunCancellation, RunFailure,
+    RunMode, RunResult, RunStatus, RunTerminal, RunUpdate, RunUpdateKind, SdkError,
+    SessionActivity, SessionActivityContent, SessionActivityKind, SessionActivityLane,
+    SessionActivityStatus, SessionMessage, TokenUsage, ToolActivity, ToolActivityState,
+    ToolInterface, WatchRunRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1813,6 +1814,72 @@ impl ListRunsInput {
             }),
             include_archived: self.include_archived,
         })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ActivityStatisticsInput {
+    source_run_id: Option<String>,
+    pub(crate) discovery_proof: Option<String>,
+}
+
+impl ActivityStatisticsInput {
+    pub(crate) fn into_sdk(self) -> Result<ActivityStatisticsRequest, CommandErrorDto> {
+        validate_optional_receipt(self.discovery_proof.as_deref())?;
+        if let Some(run_id) = &self.source_run_id {
+            validate_identifier(run_id, "sourceRunId")?;
+        } else if self.discovery_proof.is_some() {
+            return Err(CommandErrorDto::invalid(
+                "discoveryProof",
+                "A conversation receipt requires its source run.",
+            ));
+        }
+        Ok(ActivityStatisticsRequest {
+            source_run_id: self.source_run_id,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
+struct ActivityUsageDto {
+    input_tokens: String,
+    output_tokens: String,
+    total_tokens: String,
+}
+
+/// Aggregated counters cross the JavaScript boundary as exact decimal strings.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActivityStatisticsDto {
+    session_count: String,
+    run_count: String,
+    usage_run_count: String,
+    usage_report_count: String,
+    usage: Option<ActivityUsageDto>,
+    timed_run_count: String,
+    run_time_ms: Option<String>,
+    caught_up: bool,
+}
+
+impl From<ActivityStatistics> for ActivityStatisticsDto {
+    fn from(value: ActivityStatistics) -> Self {
+        Self {
+            session_count: value.session_count.to_string(),
+            run_count: value.run_count.to_string(),
+            usage_run_count: value.usage_run_count.to_string(),
+            usage_report_count: value.usage_report_count.to_string(),
+            usage: value.usage.map(|usage| ActivityUsageDto {
+                input_tokens: usage.input_tokens.to_string(),
+                output_tokens: usage.output_tokens.to_string(),
+                total_tokens: usage.total_tokens.to_string(),
+            }),
+            timed_run_count: value.timed_run_count.to_string(),
+            run_time_ms: value.run_time_ms.map(|duration| duration.to_string()),
+            caught_up: value.caught_up,
+        }
     }
 }
 

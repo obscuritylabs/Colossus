@@ -399,6 +399,8 @@ pub(crate) struct DesktopCapabilitiesDto {
     pub(crate) artifacts: bool,
     pub(crate) plan_continuation: bool,
     pub(crate) session_activity: bool,
+    pub(crate) session_activity_statistics: bool,
+    pub(crate) workspace_activity_statistics: bool,
     pub(crate) conversation_export: bool,
     pub(crate) agent_inboxes: bool,
     pub(crate) update_available: bool,

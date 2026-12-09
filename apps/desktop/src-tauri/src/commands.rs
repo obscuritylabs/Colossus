@@ -16,10 +16,11 @@ use crate::{
     desktop_dto::CODE_MODE_CAPABILITY,
     desktop_settings::{AsideSetting, SettingsStore},
     dto::{
-        ArtifactContentDto, ArtifactReferenceDto, AsideDto, CancelRunInput, CommandErrorDto,
-        CreateRunInput, GetRunDto, GetRunInput, InteractionDto, ListAsidesInput, ListRunsDto,
-        ListRunsInput, ListSessionActivityDto, ListSessionActivityInput, RespondInteractionInput,
-        RunDto, ThreadLifecycleDto, ThreadLifecycleInput, WatchEventDto, WatchRunInput,
+        ActivityStatisticsDto, ActivityStatisticsInput, ArtifactContentDto, ArtifactReferenceDto,
+        AsideDto, CancelRunInput, CommandErrorDto, CreateRunInput, GetRunDto, GetRunInput,
+        InteractionDto, ListAsidesInput, ListRunsDto, ListRunsInput, ListSessionActivityDto,
+        ListSessionActivityInput, RespondInteractionInput, RunDto, ThreadLifecycleDto,
+        ThreadLifecycleInput, WatchEventDto, WatchRunInput,
     },
     run_list::Listing,
     space_search,
@@ -512,6 +513,36 @@ async fn list_history(
         runs,
         next_page_token: response.next_page_token.unwrap_or_default(),
     })
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub(crate) async fn get_activity_statistics(
+    state: State<'_, AppState>,
+    target_id: String,
+    request: ActivityStatisticsInput,
+) -> Result<ActivityStatisticsDto, CommandErrorDto> {
+    let discovery_proof = request.discovery_proof.clone();
+    let request = request.into_sdk()?;
+    let target = target(&state, &target_id).await?;
+    let _unary_slot = unary_slot(&target.target)?;
+    let result = if let Some(run_id) = request.source_run_id.as_deref() {
+        let source =
+            require_run_binding_with_proof(&state, &target, run_id, discovery_proof).await?;
+        let reader = target
+            .target
+            .conversation_reader(source)
+            .map_err(CommandErrorDto::from_api)?;
+        reader.get_activity_statistics(request).await
+    } else {
+        if target.target.consent != TargetConsentContext::ManagedLocal {
+            return Err(CommandErrorDto::invalid(
+                "targetId",
+                "Lifetime statistics require a Managed Local workspace.",
+            ));
+        }
+        target.target.client.get_activity_statistics(request).await
+    };
+    result.map(Into::into).map_err(CommandErrorDto::from_api)
 }
 
 #[tauri::command(rename_all = "camelCase")]

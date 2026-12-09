@@ -13,6 +13,9 @@ mod terminal_support;
 #[path = "provider_terminal_smoke/model_catalog.rs"]
 mod model_catalog;
 
+#[path = "provider_terminal_smoke/anthropic_recovery.rs"]
+mod anthropic_recovery;
+
 use process_support::tempdir;
 use serde_json::{Value, json};
 use std::{
@@ -2446,14 +2449,14 @@ data: [DONE]
     }
 }
 
-fn goal_usage_process(
+fn protected_provider_process(
     binary: &Path,
     config: &Path,
     home: &process_support::IsolatedUserHome,
 ) -> Command {
     let mut command = Command::new(binary);
     command
-        .current_dir(config.parent().expect("goal usage workspace"))
+        .current_dir(config.parent().expect("provider test workspace"))
         .arg("--config")
         .arg(config)
         .env("HOME", home.path())
@@ -2532,7 +2535,7 @@ data: [DONE]
             )
             .expect("write goal config");
             let mut worker = with_worker.then(|| {
-                let process = goal_usage_process(binary, &config, &home)
+                let process = protected_provider_process(binary, &config, &home)
                     .arg("worker")
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -2541,7 +2544,7 @@ data: [DONE]
                 let worker = ChildGuard(process);
                 let deadline = Instant::now() + Duration::from_secs(10);
                 loop {
-                    if goal_usage_process(binary, &config, &home)
+                    if protected_provider_process(binary, &config, &home)
                         .args(["worker", "--status"])
                         .output()
                         .expect("goal worker status")
@@ -2660,7 +2663,7 @@ data: [DONE]
             drop(terminal);
             if let Some(worker) = worker.as_mut() {
                 assert!(
-                    goal_usage_process(binary, &config, &home)
+                    protected_provider_process(binary, &config, &home)
                         .args(["worker", "--shutdown"])
                         .output()
                         .expect("shutdown goal worker")
@@ -2669,7 +2672,7 @@ data: [DONE]
                 );
                 wait_for_exit(&mut worker.0);
             }
-            let goals = goal_usage_process(binary, &config, &home)
+            let goals = protected_provider_process(binary, &config, &home)
                 .args(["goals", "list"])
                 .output()
                 .expect("list completed goals");

@@ -137,7 +137,7 @@ impl ProjectionHandler for SessionActivityProjection {
 
 /// Read bounded newest-first pages without rescanning the canonical journal.
 pub struct ProjectedSessionActivityReader {
-    store: Arc<dyn ProjectionStore>,
+    pub(super) store: Arc<dyn ProjectionStore>,
 }
 
 impl ProjectedSessionActivityReader {

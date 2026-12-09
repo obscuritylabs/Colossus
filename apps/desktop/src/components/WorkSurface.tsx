@@ -76,6 +76,7 @@ import { PlanDetailsPanel } from "./PlanDetailsPanel";
 import { RunTimeline } from "./RunTimeline";
 import type { ImagePreviewLoader } from "../viewed-images";
 import { SessionActivityView } from "./SessionActivity";
+import type { SessionStatisticsSource } from "./ActivityStatistics";
 import { ResearchSourcesPanel } from "./ResearchSourcesPanel";
 import { SessionMapDetailsPanel } from "./SessionMapDetailsPanel";
 import {
@@ -169,6 +170,7 @@ interface WorkSurfaceProps {
   onSessionWorkspaceViewChange?: (view: SessionWorkspaceView) => void;
   agentInbox?: Omit<AgentInboxProps, "rootRunId">;
   sessionActivityAvailable?: boolean;
+  sessionStatistics?: SessionStatisticsSource | undefined;
   loadSessionActivity?: (
     request: ListSessionActivityRequest,
   ) => Promise<SessionActivityPage>;
@@ -266,6 +268,7 @@ export function WorkSurface({
   onSessionWorkspaceViewChange = IGNORE_SESSION_WORKSPACE_VIEW,
   agentInbox,
   sessionActivityAvailable = false,
+  sessionStatistics,
   loadSessionActivity = async () => ({
     activities: [],
     nextPageToken: "",
@@ -1400,6 +1403,7 @@ export function WorkSurface({
                   onLoadViewedImage={onLoadViewedImage}
                   sourceRunId={view.run.runId}
                   available={sessionActivityAvailable}
+                  statistics={sessionStatistics}
                   loadPage={loadSessionActivity}
                 />
               ) : sessionWorkspaceView === "inboxes" ? (

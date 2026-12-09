@@ -94,11 +94,13 @@ pub use colossus_api::{
     SubmitAgentTaskMessageRequest, WatchAgentMessagesRequest,
 };
 pub use colossus_api::{
-    ApiError, ApiErrorCode, ApiErrorReason, ApiResult, ApiScope, FieldViolation, IdempotencyKey,
-    OutcomeCertainty as ApiOutcomeCertainty, PLAN_CONTINUATION_CAPABILITY, PolicyApprovalMode,
-    PolicyFinding, PolicyFindingSeverity, PolicyModelLabel, PolicyProvenance, PolicySandboxBackend,
-    PolicyTelemetry, PolicyTelemetryProvenance, RuntimePolicyPosture, SESSION_ACTIVITY_CAPABILITY,
-    SetWorkspaceSharingRequest, WorkspaceSharingState, scopes,
+    ActivityStatistics, ActivityStatisticsRequest, ApiError, ApiErrorCode, ApiErrorReason,
+    ApiResult, ApiScope, FieldViolation, IdempotencyKey, OutcomeCertainty as ApiOutcomeCertainty,
+    PLAN_CONTINUATION_CAPABILITY, PolicyApprovalMode, PolicyFinding, PolicyFindingSeverity,
+    PolicyModelLabel, PolicyProvenance, PolicySandboxBackend, PolicyTelemetry,
+    PolicyTelemetryProvenance, RuntimePolicyPosture, SESSION_ACTIVITY_CAPABILITY,
+    SESSION_ACTIVITY_STATISTICS_CAPABILITY, SetWorkspaceSharingRequest,
+    WORKSPACE_ACTIVITY_STATISTICS_CAPABILITY, WorkspaceSharingState, scopes,
 };
 #[cfg(all(feature = "sidecar", target_os = "macos"))]
 pub use colossus_darwin_process::{

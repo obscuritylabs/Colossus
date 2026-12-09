@@ -18,6 +18,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
+mod activity_statistics;
 mod batching;
 
 #[derive(Default)]
@@ -220,7 +221,7 @@ fn active_and_passive_projection_checkpoints_commit_together() {
 
     let report = worker.run_once(8).expect("projection run");
 
-    assert_eq!(report.applied, 6);
+    assert_eq!(report.applied, 7);
     assert!(report.projections.iter().all(|status| status.position == 1));
     assert_eq!(store.direct_applies.load(Ordering::Relaxed), 0);
     let grouped = store.grouped_applies.lock().expect("grouped applies");
@@ -236,7 +237,8 @@ fn active_and_passive_projection_checkpoints_commit_together() {
             "memory-v1",
             "workflows-v1",
             "effects-recovery-v1",
-            "session-activity-v5"
+            "session-activity-v5",
+            "activity-statistics-v1",
         ]
     );
 }
@@ -262,7 +264,7 @@ fn aligned_projections_share_one_verified_journal_page() {
 
     let report = worker.run_once(8).expect("projection run");
 
-    assert_eq!(report.applied, 48);
+    assert_eq!(report.applied, 56);
     assert_eq!(journal.projection_reads.load(Ordering::Relaxed), 1);
     assert_eq!(journal.global_reads.load(Ordering::Relaxed), 1);
 }
@@ -386,7 +388,7 @@ fn lag_catches_up_idempotently_and_rebuilds() {
             .iter()
             .all(|item| item.lag == 1)
     );
-    assert_eq!(worker.drain(8, 8).expect("drain").applied, 6);
+    assert_eq!(worker.drain(8, 8).expect("drain").applied, 7);
     assert_eq!(worker.run_once(8).expect("rerun").applied, 0);
     assert_eq!(
         store

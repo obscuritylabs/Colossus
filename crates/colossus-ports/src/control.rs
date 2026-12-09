@@ -132,6 +132,11 @@ pub enum StoreError {
 /// Provider-turn failure classification preserved across the application port.
 #[derive(Debug, Error)]
 pub enum ModelProviderError {
+    /// A protected Messages continuation cannot use the selected setup.
+    #[error(
+        "Messages continuation requires its original provider route, reasoning effort and authorized tool schemas"
+    )]
+    ReplaySetupChanged(colossus_contracts::ReplaySetupChange),
     /// Provider reported a safe, categorized terminal rejection.
     #[error(transparent)]
     Rejected(colossus_contracts::ProviderFailure),

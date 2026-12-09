@@ -147,6 +147,13 @@ pub enum SendPreparation {
     Ready,
     /// Continue in the selected conversation after restoring a verified tool turn.
     Settled(SessionMessagePage),
+    /// Show which saved settings prevent replay before the prompt enters a run.
+    ReplaySetupReview {
+        /// Safe diagnostics without exposing saved messages or credentials.
+        change: colossus_contracts::ReplaySetupChange,
+        /// Updated transcript, when an interrupted tool turn was just settled.
+        transcript: Option<SessionMessagePage>,
+    },
     /// Ask the operator how to proceed in the current linked conversation.
     ReviewRequired(SessionRecoveryLink),
     /// Install the linked conversation before running the submitted prompt.

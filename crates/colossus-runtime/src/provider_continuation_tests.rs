@@ -507,7 +507,7 @@ mod replay_admission {
                     &options,
                     true,
                 ),
-                Err(ModelProviderError::Configuration(_))
+                Err(ModelProviderError::ReplaySetupChanged(change)) if change.route_changed
             ));
             assert_eq!(
                 fixture
@@ -539,17 +539,35 @@ mod replay_admission {
             } else {
                 narrowed.tools.clear();
             }
-            assert!(
-                fixture
-                    .provider
-                    .continuation_request_with_options(
-                        "primary",
-                        &narrowed,
-                        &fixture.context,
-                        &Default::default(),
-                        true,
-                    )
-                    .is_err()
+            assert!(matches!(
+                fixture.provider.continuation_request_with_options(
+                    "primary",
+                    &narrowed,
+                    &fixture.context,
+                    &Default::default(),
+                    true,
+                ),
+                Err(ModelProviderError::ReplaySetupChanged(change)) if change.tools_changed
+            ));
+            let Err(ModelProviderError::ReplaySetupChanged(change)) =
+                fixture.provider.inspect_replay_setup(
+                    "primary",
+                    &narrowed,
+                    &fixture.context,
+                    &Default::default(),
+                    ProviderReplayToolScope {
+                        interface: colossus_contracts::ToolInterface::Direct,
+                        eligible: &narrowed.tools,
+                    },
+                )
+            else {
+                panic!("expected a tool-schema review");
+            };
+            assert!(change.tools_changed);
+            assert!(!change.route_changed);
+            assert_eq!(
+                change.saved_interface,
+                Some(colossus_contracts::ToolInterface::Direct)
             );
         }
         let ProviderContinuationRequest::Exact {
@@ -732,7 +750,7 @@ mod replay_admission {
             }
             assert!(matches!(
                 select(&current, &eligible[..1]),
-                Err(ModelProviderError::Configuration(message)) if message.contains("authorized tool schemas")
+                Err(ModelProviderError::ReplaySetupChanged(change)) if change.tools_changed && !change.route_changed
             ));
         }
     }
@@ -785,7 +803,7 @@ mod replay_admission {
             };
             assert!(matches!(
                 result,
-                Err(ModelProviderError::Configuration(message)) if message.contains("authorized tool schemas")
+                Err(ModelProviderError::ReplaySetupChanged(change)) if change.tools_changed && !change.route_changed
             ));
             assert_eq!(checkpoint(), before);
             assert_eq!(
@@ -1053,6 +1071,43 @@ mod replay_admission {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn legacy_replay_previews_a_changed_provider_protocol() {
+        let fixture = fixture();
+        let mut state = fixture
+            .provider
+            .continuations
+            .load("replay-session")
+            .unwrap()
+            .unwrap();
+        state.replay_request = None;
+        state.route_binding.clear();
+        fixture
+            .provider
+            .continuations
+            .save(state, &fixture.context)
+            .unwrap();
+        let result = fixture.provider.inspect_replay_setup(
+            "primary",
+            &fixture.request,
+            &fixture.context,
+            &WorkflowAgentOptions {
+                model_profile: Some("chat".into()),
+                ..Default::default()
+            },
+            ProviderReplayToolScope {
+                interface: ToolInterface::Direct,
+                eligible: &fixture.request.tools,
+            },
+        );
+        let Err(ModelProviderError::ReplaySetupChanged(change)) = result else {
+            panic!("expected a provider-route review for legacy replay");
+        };
+        assert!(change.route_changed);
+        assert_eq!(change.saved_interface, None);
+        assert_eq!(change.requested_interface, Some(ToolInterface::Direct));
     }
 
     #[test]

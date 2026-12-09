@@ -57,13 +57,13 @@ test("each queued and immediate run captures its own tool interface", async ({
   });
   const queue = page.getByRole("region", { name: "Next up", exact: true });
   const effective = page.locator(".run-tool-interface");
-  await expect(selector).toContainText("Agent default");
+  await expect(selector).toContainText("Default");
   await selector.press("Enter");
   await page.getByRole("option", { name: "Code only", exact: true }).click();
   await prompt.fill("Queue one run with Code only");
   await page.getByRole("button", { name: "Add message to Next up" }).click();
   await expect(queue).toContainText("Code only");
-  await expect(selector).toContainText("Agent default");
+  await expect(selector).toContainText("Default");
 
   await selector.click();
   await page
@@ -75,12 +75,12 @@ test("each queued and immediate run captures its own tool interface", async ({
   await queue.getByRole("button", { name: "Resume queue" }).click();
   await expect(queue).toHaveCount(0);
   await expect(effective).toContainText("Code only");
-  await expect(selector).toContainText("Direct tools and code");
+  await expect(selector).toContainText("Tools · Hybrid");
 
   await prompt.fill("Use a different interface for the next run");
   await page.getByRole("button", { name: "Send prompt", exact: true }).click();
   await expect(effective).toContainText("Direct tools and code");
-  await expect(selector).toContainText("Agent default");
+  await expect(selector).toContainText("Default");
 });
 
 test("tool interface choices follow the runtime's role preferences", async ({
@@ -91,7 +91,10 @@ test("tool interface choices follow the runtime's role preferences", async ({
     name: "Tool interface",
     exact: true,
   });
-  await expect(selector).toContainText("Agent default · Direct tools and code");
+  await expect(selector).toContainText("Default · Hybrid");
+  await expect(selector).toHaveAccessibleDescription(
+    /Agent default · Direct tools and code/,
+  );
   await selector.press("Enter");
   await expect(
     page.getByRole("option", { name: "Direct tools", exact: true }),
@@ -102,6 +105,61 @@ test("tool interface choices follow the runtime's role preferences", async ({
 
   await page.goto("/?fixture=interaction-question&codeMode=missing-profiles");
   await expect(selector).toBeDisabled();
+});
+
+test("the compact tool interface control fits and preserves keyboard selection at Large text", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "colossus.desktop.appearance.v1",
+      JSON.stringify({
+        colorTheme: "dark",
+        darkPalette: "hacker",
+        textSize: "large",
+      }),
+    );
+  });
+  await page.goto("/?fixture=interaction-question&codeMode=restricted");
+  const selector = page.getByRole("combobox", { name: "Tool interface" });
+  await expect(selector).toContainText("Default · Hybrid");
+  await expect
+    .poll(() =>
+      selector.evaluate((element) => {
+        const header = element.closest(".composer-header")!;
+        const model = header.querySelector(
+          ".composer-model-controls, .composer-model-chip",
+        );
+        if (model === null) return false;
+        const trigger = element.getBoundingClientRect();
+        const modelRect = model.getBoundingClientRect();
+        return (
+          trigger.width < header.clientWidth / 3 &&
+          trigger.top < modelRect.bottom &&
+          modelRect.top < trigger.bottom
+        );
+      }),
+    )
+    .toBe(true);
+  await page.screenshot({
+    path: "output/playwright/compact-tool-interface.png",
+  });
+
+  await selector.press("Enter");
+  const fullDefault = page.getByRole("option", {
+    name: "Agent default · Direct tools and code",
+    exact: true,
+  });
+  await expect(fullDefault).toBeVisible();
+  await selector.press("Escape");
+  await expect(fullDefault).toHaveCount(0);
+  await expect(selector).toBeFocused();
+  await selector.press("Enter");
+  await selector.press("ArrowDown");
+  await selector.press("Enter");
+  await expect(selector).toContainText("Tools · Direct");
+  await expect(selector).toHaveAccessibleDescription("Direct tools");
+  await expect(selector).toBeFocused();
 });
 
 test("Stop remains available for an oversized draft and reduced motion disables its glow animation", async ({

@@ -401,6 +401,82 @@ async fn send_recovery_shows_settled_history_before_the_new_prompt() {
 }
 
 #[tokio::test]
+async fn replay_setup_popup_keeps_the_message_in_a_compact_terminal() {
+    use colossus_contracts::{ReplaySetupChange, ToolInterface};
+    use ratatui::backend::TestBackend;
+
+    let mode = ScreenMode::Inline;
+    let (mut workspace, _) = Workspace::new(mode, TuiState::from_snapshot(source("source")));
+    let (sent, mut actual) = mpsc::unbounded_channel();
+    let host = Arc::new(RecoveryHost {
+        sent,
+        ready: tokio::sync::Semaphore::new(0),
+        reject: false,
+        settle: false,
+        review: None,
+    });
+    let control = RunControl::default();
+    workspace.operation = Some(OperationKind::PreparingSend);
+    workspace.control = Some(control.clone());
+    let image = crate::tests::image_reference(0);
+    workspace.receive_send_preparation(
+        "source",
+        InteractiveRunRequest {
+            session_id: "source".into(),
+            submitted_input: Some("exact draft".into()),
+            recovery_model: None,
+            prompt: "expanded".into(),
+            images: vec![image.clone()],
+            mode: colossus_contracts::AgentRunMode::Execute,
+            explicit_skills: Vec::new(),
+            sticky_skills: Vec::new(),
+            include_provider_response_diagnostics: false,
+        },
+        control,
+        Ok(SendPreparation::ReplaySetupReview {
+            change: ReplaySetupChange {
+                saved_interface: Some(ToolInterface::Hybrid),
+                requested_interface: Some(ToolInterface::CodeOnly),
+                route_changed: true,
+                tools_changed: true,
+                saved_interface_unavailable: false,
+            },
+            transcript: None,
+        }),
+        host.clone(),
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
+    terminal
+        .draw(|frame| crate::render::render(frame, &mut workspace, 0, mode))
+        .unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(Cell::symbol)
+        .collect::<String>();
+    assert!(rendered.contains("Back to draft"));
+    assert!(rendered.contains("Provider route or reasoning changed"));
+    assert!(rendered.contains("Hybrid"));
+    assert!(!text(&workspace).contains("exact draft"));
+    assert!(actual.try_recv().is_err());
+
+    let sender = workspace.sender();
+    crate::app::handle_key(
+        &mut workspace,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        host,
+        sender,
+        mode,
+    );
+    assert_eq!(workspace.draft(), "exact draft");
+    assert_eq!(workspace.pending_images, vec![image]);
+    assert!(actual.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn recovery_popup_waits_for_a_choice_and_keeps_the_message_on_error_or_escape() {
     use ratatui::backend::TestBackend;
 

@@ -1866,6 +1866,18 @@ pub trait AgentRunApi: Send + Sync {
         ))
     }
 
+    /// Read canonical aggregate metadata for an authorized session or workspace.
+    async fn get_activity_statistics(
+        &self,
+        _caller: &CallerContext,
+        _request: crate::ActivityStatisticsRequest,
+    ) -> ApiResult<crate::ActivityStatistics> {
+        Err(ApiError::failed_precondition(
+            ApiErrorReason::InvalidRunTransition,
+            "the connected backend does not support activity statistics",
+        ))
+    }
+
     /// Replay updates after an exclusive cursor and then tail live updates.
     async fn watch_run(
         &self,

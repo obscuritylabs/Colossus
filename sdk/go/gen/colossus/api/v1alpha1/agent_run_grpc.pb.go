@@ -30,6 +30,7 @@ const (
 	AgentRunService_ListRuns_FullMethodName                   = "/colossus.api.v1alpha1.AgentRunService/ListRuns"
 	AgentRunService_ListThreads_FullMethodName                = "/colossus.api.v1alpha1.AgentRunService/ListThreads"
 	AgentRunService_ListSessionActivity_FullMethodName        = "/colossus.api.v1alpha1.AgentRunService/ListSessionActivity"
+	AgentRunService_GetActivityStatistics_FullMethodName      = "/colossus.api.v1alpha1.AgentRunService/GetActivityStatistics"
 	AgentRunService_ReadSessionTranscript_FullMethodName      = "/colossus.api.v1alpha1.AgentRunService/ReadSessionTranscript"
 	AgentRunService_WatchRun_FullMethodName                   = "/colossus.api.v1alpha1.AgentRunService/WatchRun"
 	AgentRunService_CancelRun_FullMethodName                  = "/colossus.api.v1alpha1.AgentRunService/CancelRun"
@@ -70,6 +71,8 @@ type AgentRunServiceClient interface {
 	ListThreads(ctx context.Context, in *ListThreadsRequest, opts ...grpc.CallOption) (*ListThreadsResponse, error)
 	// ListSessionActivity returns caller-scoped policy-released canonical activity.
 	ListSessionActivity(ctx context.Context, in *ListSessionActivityRequest, opts ...grpc.CallOption) (*ListSessionActivityResponse, error)
+	// GetActivityStatistics returns bounded aggregate metadata, independent of Activity filters.
+	GetActivityStatistics(ctx context.Context, in *GetActivityStatisticsRequest, opts ...grpc.CallOption) (*GetActivityStatisticsResponse, error)
 	// ReadSessionTranscript reads original released conversation text at a fixed snapshot.
 	ReadSessionTranscript(ctx context.Context, in *ReadSessionTranscriptRequest, opts ...grpc.CallOption) (*ReadSessionTranscriptResponse, error)
 	// WatchRun replays updates after an exclusive cursor and then tails live updates.
@@ -208,6 +211,16 @@ func (c *agentRunServiceClient) ListSessionActivity(ctx context.Context, in *Lis
 	return out, nil
 }
 
+func (c *agentRunServiceClient) GetActivityStatistics(ctx context.Context, in *GetActivityStatisticsRequest, opts ...grpc.CallOption) (*GetActivityStatisticsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetActivityStatisticsResponse)
+	err := c.cc.Invoke(ctx, AgentRunService_GetActivityStatistics_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentRunServiceClient) ReadSessionTranscript(ctx context.Context, in *ReadSessionTranscriptRequest, opts ...grpc.CallOption) (*ReadSessionTranscriptResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadSessionTranscriptResponse)
@@ -336,6 +349,8 @@ type AgentRunServiceServer interface {
 	ListThreads(context.Context, *ListThreadsRequest) (*ListThreadsResponse, error)
 	// ListSessionActivity returns caller-scoped policy-released canonical activity.
 	ListSessionActivity(context.Context, *ListSessionActivityRequest) (*ListSessionActivityResponse, error)
+	// GetActivityStatistics returns bounded aggregate metadata, independent of Activity filters.
+	GetActivityStatistics(context.Context, *GetActivityStatisticsRequest) (*GetActivityStatisticsResponse, error)
 	// ReadSessionTranscript reads original released conversation text at a fixed snapshot.
 	ReadSessionTranscript(context.Context, *ReadSessionTranscriptRequest) (*ReadSessionTranscriptResponse, error)
 	// WatchRun replays updates after an exclusive cursor and then tails live updates.
@@ -396,6 +411,9 @@ func (UnimplementedAgentRunServiceServer) ListThreads(context.Context, *ListThre
 }
 func (UnimplementedAgentRunServiceServer) ListSessionActivity(context.Context, *ListSessionActivityRequest) (*ListSessionActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSessionActivity not implemented")
+}
+func (UnimplementedAgentRunServiceServer) GetActivityStatistics(context.Context, *GetActivityStatisticsRequest) (*GetActivityStatisticsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetActivityStatistics not implemented")
 }
 func (UnimplementedAgentRunServiceServer) ReadSessionTranscript(context.Context, *ReadSessionTranscriptRequest) (*ReadSessionTranscriptResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadSessionTranscript not implemented")
@@ -643,6 +661,24 @@ func _AgentRunService_ListSessionActivity_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentRunService_GetActivityStatistics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetActivityStatisticsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentRunServiceServer).GetActivityStatistics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentRunService_GetActivityStatistics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentRunServiceServer).GetActivityStatistics(ctx, req.(*GetActivityStatisticsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentRunService_ReadSessionTranscript_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReadSessionTranscriptRequest)
 	if err := dec(in); err != nil {
@@ -848,6 +884,10 @@ var AgentRunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListSessionActivity",
 			Handler:    _AgentRunService_ListSessionActivity_Handler,
+		},
+		{
+			MethodName: "GetActivityStatistics",
+			Handler:    _AgentRunService_GetActivityStatistics_Handler,
 		},
 		{
 			MethodName: "ReadSessionTranscript",

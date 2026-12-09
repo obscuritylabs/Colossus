@@ -49,6 +49,10 @@ import type {
   SessionActivityPage,
   SessionActivityStatus,
 } from "../types";
+import {
+  ActivityStatisticsPanel,
+  type SessionStatisticsSource,
+} from "./ActivityStatistics";
 
 const ViewedImageGallery = lazy(() =>
   import("./ViewedImageActivity").then((module) => ({
@@ -69,6 +73,7 @@ interface SessionActivityViewProps {
   onLoadViewedImage?: ImagePreviewLoader | undefined;
   sourceRunId: string;
   available: boolean;
+  statistics?: SessionStatisticsSource | undefined;
   loadPage: (
     request: ListSessionActivityRequest,
   ) => Promise<SessionActivityPage>;
@@ -1047,6 +1052,7 @@ function ActivityInspector({
 export function SessionActivityView({
   sourceRunId,
   available,
+  statistics,
   loadPage,
   onLoadViewedImage,
 }: SessionActivityViewProps) {
@@ -1424,6 +1430,14 @@ export function SessionActivityView({
             Retry now
           </button>
         </div>
+      ) : null}
+
+      {statistics ? (
+        <ActivityStatisticsPanel
+          key={`${statistics.scope}:${sourceRunId}`}
+          load={() => statistics.load(sourceRunId)}
+          live={live}
+        />
       ) : null}
 
       <div className="activity-timeline-shell">

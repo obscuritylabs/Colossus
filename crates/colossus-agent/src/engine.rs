@@ -465,30 +465,44 @@ impl AgentService {
         // that exceeds the budget must not poison the canonical conversation.
         let mut prospective_messages = messages.clone();
         prospective_messages.push(user_message.clone());
-        let tool_instructions =
-            crate::code_mode::model_instructions(&instructions, interface, !tools_paused);
-        let prospective = ModelRequest {
-            instructions: tool_instructions.clone(),
+        let mut prospective = ModelRequest {
+            instructions: String::new(),
             messages: prospective_messages,
-            tools: if tools_paused {
-                Vec::new()
-            } else {
-                self.project_run_tools(&definitions, interface, &context)
-            },
+            tools: Vec::new(),
             max_output_tokens: None,
         };
+        let (interface, continuation) = self.select_replay_interface(
+            interface,
+            allow_tool_evidence
+                && !tools_paused
+                && route.capabilities.tool_calls
+                && initiator.actor_type == ActorType::User
+                && scope.allowed_tools.is_none(),
+            |interface| {
+                prospective.instructions =
+                    crate::code_mode::model_instructions(&instructions, interface, !tools_paused);
+                if !tools_paused {
+                    prospective.tools = self.project_run_tools(&definitions, interface, &context);
+                }
+                self.provider.continuation_request_with_tool_scope(
+                    role,
+                    &prospective,
+                    &context,
+                    &scope.agent_options,
+                    allow_tool_evidence,
+                    ProviderReplayToolScope {
+                        interface,
+                        eligible: &definitions,
+                    },
+                )
+            },
+        )?;
+        let tool_instructions = prospective.instructions.clone();
         let prospective_scope = ProviderReplayToolScope {
             interface,
             eligible: &definitions,
         };
-        if let Some(continuation) = self.provider.continuation_request_with_tool_scope(
-            role,
-            &prospective,
-            &context,
-            &scope.agent_options,
-            allow_tool_evidence,
-            prospective_scope,
-        )? {
+        if let Some(continuation) = continuation {
             if let ProviderContinuationRequest::Exact { request, .. } = &continuation {
                 crate::code_mode::check_replay_tools(
                     &prospective.tools,

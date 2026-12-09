@@ -1924,7 +1924,21 @@ impl InteractiveHost for EmbeddedInteractiveHost {
                 colossus_runtime::SessionRecoveryAction::PrepareSend {},
             )
             .map_err(|error| error.to_string())?;
-        session_recovery::prepare_send(self, session_id, status, selection).await
+        let (terminal_model, saved_model) = match selection.terminal.as_ref() {
+            Some((TerminalSelection::Discovered(profile), _)) => (Some(profile.clone()), None),
+            Some((TerminalSelection::Saved(model), _)) => (None, Some(Box::new(model.clone()))),
+            None => (None, None),
+        };
+        let inspect = self.runtime.inspect_terminal_replay_setup(
+            session_id,
+            selection.options.clone(),
+            terminal_model,
+            saved_model,
+        );
+        session_recovery::prepare_send(self, session_id, status, selection, async {
+            inspect.await.map_err(|error| error.to_string())
+        })
+        .await
     }
 
     async fn run_turn(

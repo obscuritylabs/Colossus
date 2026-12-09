@@ -204,6 +204,14 @@ impl SystemService for SystemServiceAdapter {
             (colossus_api::NEXT_PROMPT_CAPABILITY, scopes::RUNS_EXECUTE),
             (SESSION_ACTIVITY_CAPABILITY, scopes::RUNS_READ),
             (
+                colossus_api::SESSION_ACTIVITY_STATISTICS_CAPABILITY,
+                scopes::RUNS_READ,
+            ),
+            (
+                colossus_api::WORKSPACE_ACTIVITY_STATISTICS_CAPABILITY,
+                scopes::WORKSPACE_ACTIVITY_READ,
+            ),
+            (
                 colossus_api::SESSION_TRANSCRIPT_CAPABILITY,
                 scopes::RUNS_READ,
             ),
@@ -226,6 +234,9 @@ impl SystemService for SystemServiceAdapter {
                         .is_some_and(|runs| runs.supports_code_mode())
                         && caller.require_tool("code.exec").is_ok()))
                 && (name != "runtime.policy_posture.v1" || self.policy_posture)
+                && (name != colossus_api::WORKSPACE_ACTIVITY_STATISTICS_CAPABILITY
+                    || (self.metadata.deployment_mode == DeploymentMode::Sidecar
+                        && caller.can_read_workspace_activity()))
                 && (name != colossus_api::SESSION_TRANSCRIPT_CAPABILITY || self.session_transcript)
                 && (name != colossus_api::THREAD_SUMMARIES_CAPABILITY || self.thread_summaries)
                 && (name != colossus_api::NEXT_PROMPT_CAPABILITY

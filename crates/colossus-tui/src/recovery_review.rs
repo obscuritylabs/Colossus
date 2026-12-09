@@ -1,12 +1,17 @@
-//! Operator decision for a linked conversation with an outstanding effects hold.
+//! Operator review of a recovered conversation before it enters a provider turn.
 
 use super::*;
-use colossus_contracts::SessionRecoveryLink;
+use colossus_contracts::{ReplaySetupChange, SessionRecoveryLink, ToolInterface};
 use state::{OperationKind, Overlay, TuiState};
 use workspace_view::WorkspaceAction;
 
+enum RecoveryReason {
+    Effects(SessionRecoveryLink),
+    Setup(ReplaySetupChange),
+}
+
 pub(super) struct RecoveryReview {
-    pub(super) link: SessionRecoveryLink,
+    reason: RecoveryReason,
     pub(super) send: Option<(Box<InteractiveRunRequest>, RunControl)>,
     restore_tools: bool,
 }
@@ -18,8 +23,20 @@ impl RecoveryReview {
         send: Option<(Box<InteractiveRunRequest>, RunControl)>,
     ) {
         state.overlay = Some(Overlay::RecoveryReview(Box::new(Self {
-            link,
+            reason: RecoveryReason::Effects(link),
             send,
+            restore_tools: false,
+        })));
+    }
+
+    pub(super) fn open_setup(
+        state: &mut TuiState,
+        change: ReplaySetupChange,
+        send: (Box<InteractiveRunRequest>, RunControl),
+    ) {
+        state.overlay = Some(Overlay::RecoveryReview(Box::new(Self {
+            reason: RecoveryReason::Setup(change),
+            send: Some(send),
             restore_tools: false,
         })));
     }
@@ -34,14 +51,18 @@ pub(super) fn key(
     let Some(Overlay::RecoveryReview(review)) = state.overlay.as_mut() else {
         return;
     };
+    let RecoveryReason::Effects(link) = &review.reason else {
+        if matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
+            state.cancel_overlay();
+        }
+        return;
+    };
     match key.code {
         KeyCode::Up | KeyCode::Down | KeyCode::Tab => review.restore_tools = !review.restore_tools,
         KeyCode::Home => review.restore_tools = false,
         KeyCode::End => review.restore_tools = true,
         KeyCode::Char('o' | 'O') => {
-            state.workspace_action = Some(WorkspaceAction::Switch(
-                review.link.source_session_id.clone(),
-            ));
+            state.workspace_action = Some(WorkspaceAction::Switch(link.source_session_id.clone()));
         }
         KeyCode::Esc => {
             state.cancel_overlay();
@@ -50,7 +71,10 @@ pub(super) fn key(
             let Some(Overlay::RecoveryReview(review)) = state.overlay.take() else {
                 unreachable!("recovery review overlay");
             };
-            let target = review.link.session_id;
+            let RecoveryReason::Effects(link) = review.reason else {
+                unreachable!("effects review")
+            };
+            let target = link.session_id;
             if target != state.session_id {
                 dismiss_send(
                     state,
@@ -188,6 +212,10 @@ pub(super) fn area(available: Rect) -> Rect {
 }
 
 pub(super) fn lines(review: &RecoveryReview) -> Vec<Line<'static>> {
+    let link = match &review.reason {
+        RecoveryReason::Effects(link) => link,
+        RecoveryReason::Setup(change) => return setup_lines(change),
+    };
     let choice = |text: &'static str, selected| {
         if selected {
             Line::from(Span::styled(
@@ -214,9 +242,9 @@ pub(super) fn lines(review: &RecoveryReview) -> Vec<Line<'static>> {
         Line::from("↑/↓ then Enter · O original · Esc"),
         Line::from("Colossus could not verify every tool outcome."),
         Line::from(cancel),
-        Line::from(format!("Original: {}", review.link.source_session_id)),
+        Line::from(format!("Original: {}", link.source_session_id)),
     ];
-    let evidence = &review.link.evidence;
+    let evidence = &link.evidence;
     let calls = evidence
         .calls
         .iter()
@@ -237,5 +265,34 @@ pub(super) fn lines(review: &RecoveryReview) -> Vec<Line<'static>> {
             calls.join(", ")
         )));
     }
+    lines
+}
+
+fn setup_lines(change: &ReplaySetupChange) -> Vec<Line<'static>> {
+    let interface = |choice| match choice {
+        Some(ToolInterface::Direct) => "Direct",
+        Some(ToolInterface::Hybrid) => "Hybrid",
+        Some(ToolInterface::CodeOnly) => "Code-only",
+        None => "Unknown",
+    };
+    let mut lines = vec![Line::from("Enter or Esc · Back to draft")];
+    if change.route_changed {
+        lines.push(Line::from("Provider route or reasoning changed."));
+    }
+    if change.tools_changed || change.saved_interface != change.requested_interface {
+        lines.push(Line::from(format!(
+            "Tools: {} → {}",
+            interface(change.saved_interface),
+            interface(change.requested_interface)
+        )));
+    }
+    if change.saved_interface_unavailable {
+        lines.push(Line::from("Saved tool interface is unavailable."));
+    } else if change.tools_changed {
+        lines.push(Line::from("Saved tool schemas could not be verified."));
+    }
+    lines.push(Line::from(
+        "Restore the saved setup or start a new conversation.",
+    ));
     lines
 }

@@ -452,6 +452,8 @@ import type {
   DesktopUpdateCheck,
   GetRunRequest,
   Interaction,
+  ActivityStatistics,
+  ActivityStatisticsRequest,
   ListSessionActivityRequest,
   ListRunsRequest,
   ManagedCredentialKind,
@@ -1141,6 +1143,13 @@ export function listThreads(
   request: Omit<ListRunsRequest, "sessionId">,
 ): Promise<RunPage> {
   return call("list_threads", { targetId, request });
+}
+
+export function getActivityStatistics(
+  targetId: string,
+  request: ActivityStatisticsRequest,
+): Promise<ActivityStatistics> {
+  return call("get_activity_statistics", { targetId, request });
 }
 
 export function listSessionActivity(

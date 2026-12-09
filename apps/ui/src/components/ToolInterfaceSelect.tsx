@@ -1,9 +1,16 @@
+import { useId } from "react";
 import { DropdownSelect } from "./DropdownSelect";
 import {
   isToolInterface,
   toolInterfaceLabel,
   type ToolInterface,
 } from "../lib/tool-interface";
+
+const compactLabels: Record<ToolInterface, string> = {
+  direct: "Direct",
+  hybrid: "Hybrid",
+  code_only: "Code only",
+};
 
 export function ToolInterfaceSelect({
   value,
@@ -12,6 +19,7 @@ export function ToolInterfaceSelect({
   allowedInterfaces,
   defaultInterface,
   unavailableReason,
+  compact = false,
 }: {
   value: ToolInterface | "";
   onChange: (value: ToolInterface | "") => void;
@@ -19,37 +27,54 @@ export function ToolInterfaceSelect({
   allowedInterfaces?: readonly ToolInterface[] | undefined;
   defaultInterface?: ToolInterface | undefined;
   unavailableReason?: string | undefined;
+  compact?: boolean;
 }) {
+  const descriptionId = useId();
+  const defaultLabel = defaultInterface
+    ? `Agent default · ${toolInterfaceLabel(defaultInterface)}`
+    : "Agent default";
+  const compactLabel = value
+    ? `Tools · ${compactLabels[value]}`
+    : defaultInterface
+      ? `Default · ${compactLabels[defaultInterface]}`
+      : "Tools · Default";
   return (
-    <DropdownSelect
-      aria-label="Tool interface"
-      title={
-        unavailableReason || "Choose which tools the model sees for this run"
-      }
-      value={value}
-      disabled={disabled}
-      onChange={({ target }) => {
-        if (target.value === "" || isToolInterface(target.value))
-          onChange(target.value);
-      }}
-    >
-      <option value="">
-        {defaultInterface
-          ? `Agent default · ${toolInterfaceLabel(defaultInterface)}`
-          : "Agent default"}
-      </option>
-      {(["direct", "hybrid", "code_only"] as const).map((profile) => (
-        <option
-          key={profile}
-          value={profile}
-          disabled={
-            allowedInterfaces !== undefined &&
-            !allowedInterfaces.includes(profile)
-          }
-        >
-          {toolInterfaceLabel(profile)}
-        </option>
-      ))}
-    </DropdownSelect>
+    <>
+      <DropdownSelect
+        className={compact ? "tool-interface-select--compact" : ""}
+        aria-label="Tool interface"
+        {...(compact ? { "aria-describedby": descriptionId } : {})}
+        title={
+          unavailableReason || "Choose which tools the model sees for this run"
+        }
+        triggerLabel={compact ? compactLabel : undefined}
+        value={value}
+        disabled={disabled}
+        onChange={({ target }) => {
+          if (target.value === "" || isToolInterface(target.value))
+            onChange(target.value);
+        }}
+      >
+        <option value="">{defaultLabel}</option>
+        {(["direct", "hybrid", "code_only"] as const).map((profile) => (
+          <option
+            key={profile}
+            value={profile}
+            disabled={
+              allowedInterfaces !== undefined &&
+              !allowedInterfaces.includes(profile)
+            }
+          >
+            {toolInterfaceLabel(profile)}
+          </option>
+        ))}
+      </DropdownSelect>
+      {compact ? (
+        <span id={descriptionId} className="sr-only">
+          {value ? toolInterfaceLabel(value) : defaultLabel}
+          {unavailableReason ? `. ${unavailableReason}` : null}
+        </span>
+      ) : null}
+    </>
   );
 }
