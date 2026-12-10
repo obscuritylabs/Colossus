@@ -6,10 +6,12 @@ export async function installDesktopExtrasFixture(page: Page) {
     const callbacks = new Map<number, (value: unknown) => void>();
     const listeners = new Map<string, number[]>();
     let next = 1;
+    let attachmentNumber = 0;
     const fixture = {
       calls: [] as { command: string; args: Record<string, unknown> }[],
       revision: 0,
       delayAttach: false,
+      resolveAttach: null as (() => void) | null,
       rejectAttach: null as ((message: string) => void) | null,
       preferences: {
         schemaVersion: 1,
@@ -144,13 +146,12 @@ export async function installDesktopExtrasFixture(page: Page) {
             delete fixture.captures[args.captureId as string];
             return;
           }
-          if (command === "attach_appshot" && fixture.delayAttach) {
-            return new Promise((_, reject) => {
-              fixture.rejectAttach = (message) => reject({ message });
-            });
+          if (command === "choose_run_attachment") {
+            const id = `fixture-file-${++attachmentNumber}`;
+            return artifact(id, `${id}.txt`, "text/plain");
           }
-          if (command === "attach_appshot")
-            return [
+          if (command === "attach_appshot") {
+            const parts = [
               artifact(
                 "fixture-appshot-image",
                 "owned-capture.png",
@@ -166,6 +167,14 @@ export async function installDesktopExtrasFixture(page: Page) {
                   ]
                 : []),
             ];
+            if (fixture.delayAttach) {
+              return new Promise((resolve, reject) => {
+                fixture.resolveAttach = () => resolve(parts);
+                fixture.rejectAttach = (message) => reject({ message });
+              });
+            }
+            return parts;
+          }
           if (command === "list_setup_packages") return [];
           if (command === "get_managed_configuration") {
             const modulePath = "/src/components/ManagedSettingsPane.tsx";
@@ -196,20 +205,25 @@ export async function installDesktopExtrasFixture(page: Page) {
   });
 }
 
-export async function emitAppshot(page: Page, id: string, ready = true) {
+export async function emitAppshot(
+  page: Page,
+  id: string,
+  ready = true,
+  text?: string | null,
+) {
   await page.evaluate(
-    ({ id, ready }) => {
+    ({ id, ready, text }) => {
       const fixture = (
         window as unknown as {
           desktopExtrasFixture: {
-            capture(id: string): void;
+            capture(id: string, text?: string | null): void;
             emit(event: string, payload: string): void;
           };
         }
       ).desktopExtrasFixture;
-      fixture.capture(id);
+      fixture.capture(id, text);
       if (ready) fixture.emit("appshot-ready", id);
     },
-    { id, ready },
+    { id, ready, text },
   );
 }

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@colossus/ui";
 import type { AppshotPreview as Preview } from "../desktop-extras";
+import type { RuntimeTarget } from "../types";
 import "./desktop-extras.css";
 
 export function AppshotPreview({
   capture,
   busy,
   canAttach,
+  uploadTarget,
+  remainingAttachmentSlots,
   error,
   onAttach,
   onDiscard,
@@ -14,12 +17,15 @@ export function AppshotPreview({
   capture: Preview;
   busy: boolean;
   canAttach: boolean;
+  uploadTarget: Pick<RuntimeTarget, "label" | "kind"> | undefined;
+  remainingAttachmentSlots: number;
   error: string;
   onAttach: (includeText: boolean) => void;
   onDiscard: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [includeText, setIncludeText] = useState(capture.text !== null);
+  const fitsDraft = remainingAttachmentSlots >= (includeText ? 2 : 1);
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) {
@@ -81,13 +87,28 @@ export function AppshotPreview({
           </label>
         )}
         <p>
-          The capture is added to this chat’s draft. Review your message before
-          sending.
+          {uploadTarget ? (
+            <>
+              Attach uploads to <strong>{uploadTarget.label}</strong> (
+              {uploadTarget.kind === "managed_local" ? "local" : "external"}{" "}
+              runtime) and adds the capture to this draft. Send submits the
+              draft to the model.
+            </>
+          ) : (
+            "Select a chat runtime to attach this capture."
+          )}
         </p>
+        {!fitsDraft && (
+          <p role="status">
+            {remainingAttachmentSlots === 1
+              ? "One attachment slot remains. Clear Include captured text to attach the screenshot."
+              : "This draft is full. Discard this App Shot and remove an attachment to make room."}
+          </p>
+        )}
         {error && <p role="alert">{error}</p>}
         <Button
           type="button"
-          disabled={!canAttach || busy}
+          disabled={!canAttach || busy || !uploadTarget || !fitsDraft}
           onClick={() => onAttach(includeText)}
         >
           {busy ? "Attaching…" : "Attach to current draft"}

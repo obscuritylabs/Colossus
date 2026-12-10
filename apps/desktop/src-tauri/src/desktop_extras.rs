@@ -114,7 +114,7 @@ pub(crate) struct ExtrasState {
     active_capture: Mutex<Option<String>>,
     revision: AtomicU64,
     confirmation_pending: Arc<AtomicBool>,
-    shortcut_error: Mutex<Option<String>>,
+    settings_error: Mutex<Option<String>>,
     status: Mutex<Option<PetStatus>>,
 }
 #[derive(Serialize)]
@@ -202,22 +202,19 @@ pub(crate) fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
     let value = if let Ok(value) = load() {
         value
     } else {
-        *app.state::<ExtrasState>().shortcut_error.lock().map_err(|_|"Desktop preferences are busy")?=Some("Desktop feature preferences could not be loaded. App Shots and the companion remain off; save these settings to recover.".into());
+        *app.state::<ExtrasState>().settings_error.lock().map_err(|_|"Desktop preferences are busy")?=Some("Desktop feature preferences could not be loaded. App Shots and the companion remain off; save these settings to recover.".into());
         ExtrasPreferences::default()
     };
     *app.state::<ExtrasState>()
         .preferences
         .lock()
         .map_err(|_| "Desktop preferences are busy")? = value.clone();
-    if let Err(message) = capture::register(app, None, &value) {
-        *app.state::<ExtrasState>()
-            .shortcut_error
-            .lock()
-            .map_err(|_| "Desktop preferences are busy")? = Some(message.message);
-    }
+    // A startup conflict keeps the saved shortcut editable and is reported from
+    // the native registration state when the renderer reads preferences.
+    let _ = capture::register(app, None, &value);
     if pet::apply(app, &value).is_err() {
         *app.state::<ExtrasState>()
-            .shortcut_error
+            .settings_error
             .lock()
             .map_err(|_| "Desktop preferences are busy")? =
             Some("The companion could not open. You can retry from Desktop settings.".into());
@@ -238,16 +235,12 @@ pub(crate) fn desktop_features_context(
         .preferences
         .lock()
         .map_err(|_| error("Feature preferences are busy."))?;
-    Ok(ExtrasContext {
-        revision: state.revision.load(Ordering::Acquire),
-        preferences: preferences.clone(),
-        appshots_available: cfg!(windows),
-        shortcut_error: state
-            .shortcut_error
-            .lock()
-            .map_err(|_| error("Shortcut status is unavailable."))?
-            .clone(),
-    })
+    feature_context(
+        &state,
+        state.revision.load(Ordering::Acquire),
+        preferences.clone(),
+        capture::shortcut_warning(window.app_handle(), &preferences),
+    )
 }
 #[allow(
     clippy::needless_pass_by_value,
@@ -317,6 +310,7 @@ fn commit_preferences(
         state,
         revision,
         preferences.clone(),
+        capture::shortcut_warning(app, &preferences),
         pet::apply(app, &preferences),
     )?;
     // Readers see the committed preferences and their actual native apply status.
@@ -328,17 +322,36 @@ fn committed_context(
     state: &ExtrasState,
     revision: u64,
     preferences: ExtrasPreferences,
+    shortcut_warning: Option<&str>,
     applied: Result<(), CommandErrorDto>,
 ) -> Result<ExtrasContext, CommandErrorDto> {
-    let shortcut_error = applied.err().map(|_| {
+    let settings_error = applied.err().map(|_| {
         "Settings were saved, but the companion could not update. Toggle Show mini hacker off and on to retry."
             .to_owned()
     });
-    state
-        .shortcut_error
+    *state
+        .settings_error
         .lock()
-        .map_err(|_| error("Shortcut status is unavailable."))?
-        .clone_from(&shortcut_error);
+        .map_err(|_| error("Desktop feature status is unavailable."))? = settings_error;
+    feature_context(state, revision, preferences, shortcut_warning)
+}
+
+fn feature_context(
+    state: &ExtrasState,
+    revision: u64,
+    preferences: ExtrasPreferences,
+    shortcut_warning: Option<&str>,
+) -> Result<ExtrasContext, CommandErrorDto> {
+    let settings_error = state
+        .settings_error
+        .lock()
+        .map_err(|_| error("Desktop feature status is unavailable."))?
+        .clone();
+    let shortcut_error = match (shortcut_warning, settings_error) {
+        (Some(shortcut), Some(settings)) => Some(format!("{shortcut} {settings}")),
+        (Some(shortcut), None) => Some(shortcut.to_owned()),
+        (None, settings) => settings,
+    };
     Ok(ExtrasContext {
         revision,
         preferences,
@@ -412,7 +425,7 @@ async fn confirm_appshots(app: AppHandle, state: &ExtrasState) -> Result<bool, C
         use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons};
         let _guard = guard;
         app.dialog()
-            .message("Enable App Shots? The shortcut captures the active app window and available visible text into a local preview. Nothing is attached or sent until you choose Attach and Send. Password-marked text fields are excluded.")
+            .message("Enable App Shots? The shortcut captures the active app window and available visible text into a local preview. Attach uploads the screenshot and any selected text to your current runtime, which may be remote. Send submits the draft to the model. Password-marked fields are excluded from captured text. Review the screenshot for sensitive content.")
             .title("Colossus App Shots")
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()

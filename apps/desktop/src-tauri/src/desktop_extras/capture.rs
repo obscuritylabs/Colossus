@@ -4,6 +4,53 @@ use colossus_sdk::{ArtifactPurpose, IdempotencyKey, UploadArtifactRequest};
 use sha2::{Digest as _, Sha256};
 use tauri::Emitter as _;
 
+#[cfg(any(windows, test))]
+pub(super) const SHORTCUT_UNAVAILABLE: &str =
+    "That shortcut is unavailable or is already used by another app. Choose a different shortcut.";
+
+#[cfg(any(windows, test))]
+pub(super) fn update_shortcut(
+    previous: Option<&str>,
+    requested: Option<&str>,
+    is_registered: impl FnOnce(&str) -> bool,
+    unregister: impl FnOnce(&str) -> Result<(), CommandErrorDto>,
+    bind: impl Fn(&str) -> Result<(), CommandErrorDto>,
+) -> Result<(), CommandErrorDto> {
+    if previous == requested {
+        return Ok(());
+    }
+    let owned = previous.filter(|shortcut| is_registered(shortcut));
+    if let Some(shortcut) = owned {
+        unregister(shortcut)?;
+    }
+    if let Some(shortcut) = requested
+        && let Err(failure) = bind(shortcut)
+    {
+        if let Some(shortcut) = owned {
+            let _ = bind(shortcut);
+        }
+        return Err(failure);
+    }
+    Ok(())
+}
+
+pub(super) fn shortcut_warning(app: &AppHandle, value: &ExtrasPreferences) -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
+        (value.appshots_enabled
+            && !app
+                .global_shortcut()
+                .is_registered(value.appshot_shortcut.as_str()))
+        .then_some(SHORTCUT_UNAVAILABLE)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, value);
+        None
+    }
+}
+
 #[cfg_attr(
     not(windows),
     expect(
@@ -19,41 +66,29 @@ pub(super) fn register(
     #[cfg(windows)]
     {
         use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, ShortcutState};
-        if old.is_some_and(|p| {
-            p.appshots_enabled == value.appshots_enabled
-                && p.appshot_shortcut == value.appshot_shortcut
-        }) {
-            return Ok(());
-        }
-        if let Some(previous) = old.filter(|p| p.appshots_enabled) {
-            app.global_shortcut()
-                .unregister(previous.appshot_shortcut.as_str())
-                .map_err(|_| error("The previous App Shot shortcut could not be released."))?;
-        }
-        if value.appshots_enabled
-            && app
-                .global_shortcut()
-                .on_shortcut(value.appshot_shortcut.as_str(), |app, _, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        start(app);
-                    }
-                })
-                .is_err()
-        {
-            if let Some(previous) = old.filter(|p| p.appshots_enabled) {
-                let _ = app.global_shortcut().on_shortcut(
-                    previous.appshot_shortcut.as_str(),
-                    |app, _, event| {
+        let shortcuts = app.global_shortcut();
+        update_shortcut(
+            old.filter(|p| p.appshots_enabled)
+                .map(|p| p.appshot_shortcut.as_str()),
+            value
+                .appshots_enabled
+                .then_some(value.appshot_shortcut.as_str()),
+            |shortcut| shortcuts.is_registered(shortcut),
+            |shortcut| {
+                shortcuts
+                    .unregister(shortcut)
+                    .map_err(|_| error("The previous App Shot shortcut could not be released."))
+            },
+            |shortcut| {
+                shortcuts
+                    .on_shortcut(shortcut, |app, _, event| {
                         if event.state() == ShortcutState::Pressed {
                             start(app);
                         }
-                    },
-                );
-            }
-            return Err(error(
-                "That shortcut is unavailable or is already used by another app. Choose a different shortcut.",
-            ));
-        }
+                    })
+                    .map_err(|_| error(SHORTCUT_UNAVAILABLE))
+            },
+        )?;
     }
     #[cfg(not(windows))]
     let _ = (app, old, value);

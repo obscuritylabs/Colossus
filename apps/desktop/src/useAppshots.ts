@@ -9,6 +9,12 @@ import {
 import type { AppshotPreview } from "./desktop-extras";
 import type { ArtifactReference } from "./types";
 
+type CaptureRequest = { id: string; destination: string };
+type AttachmentRequest = {
+  capture: CaptureRequest;
+  previewError: string | null;
+};
+
 export function useAppshots(
   destinationKey: string,
   targetId: string | null,
@@ -19,14 +25,15 @@ export function useAppshots(
   const [busy, setBusy] = useState(false);
   const current = useRef({ destinationKey, targetId, onAttach });
   current.current = { destinationKey, targetId, onAttach };
-  const started = useRef<{ id: string; destination: string } | null>(null);
+  const started = useRef<CaptureRequest | null>(null);
+  const attaching = useRef<AttachmentRequest | null>(null);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let closed = false;
     const subscriptions = [
       listen<string>("appshot-started", (event) => {
         if (closed) return;
-        if (started.current)
+        if (started.current && started.current !== attaching.current?.capture)
           void discardAppshot(started.current.id).catch(() => {});
         setPreview(null);
         started.current = {
@@ -73,8 +80,16 @@ export function useAppshots(
             request?.id === event.payload.captureId &&
             request.destination === current.current.destinationKey
           ) {
+            const message = event.payload.message.slice(0, 512);
+            const upload = attaching.current;
+            if (upload?.capture === request) {
+              // The preview can expire after the native upload has started.
+              // Let that upload decide whether the expiry affects the draft.
+              upload.previewError = message;
+              return;
+            }
             setPreview(null);
-            setError(event.payload.message.slice(0, 512));
+            setError(message);
           }
         },
       ),
@@ -84,6 +99,7 @@ export function useAppshots(
       if (started.current)
         void discardAppshot(started.current.id).catch(() => {});
       started.current = null;
+      attaching.current = null;
       for (const subscription of subscriptions)
         void subscription.then(
           (unlisten) => unlisten(),
@@ -92,6 +108,8 @@ export function useAppshots(
     };
   }, []);
   useEffect(() => {
+    if (attaching.current?.capture.destination !== destinationKey)
+      attaching.current = null;
     if (
       started.current !== null &&
       started.current.destination !== destinationKey
@@ -119,9 +137,12 @@ export function useAppshots(
       preview.captureId !== request.id ||
       snapshot.targetId === null ||
       request.destination !== snapshot.destinationKey ||
-      busy
+      busy ||
+      attaching.current !== null
     )
       return;
+    const upload: AttachmentRequest = { capture: request, previewError: null };
+    attaching.current = upload;
     setBusy(true);
     setError("");
     try {
@@ -131,20 +152,25 @@ export function useAppshots(
         includeText,
       );
       if (
-        current.current.destinationKey === snapshot.destinationKey &&
-        started.current === request
+        attaching.current === upload &&
+        current.current.destinationKey === snapshot.destinationKey
       ) {
         current.current.onAttach(parts);
-        setPreview(null);
-        started.current = null;
+        if (started.current === request) {
+          setPreview(null);
+          started.current = null;
+        }
       }
     } catch (failure) {
       if (
         current.current.destinationKey === snapshot.destinationKey &&
         started.current === request
-      )
-        setError(featureError(failure));
+      ) {
+        if (upload.previewError !== null) setPreview(null);
+        setError(upload.previewError ?? featureError(failure));
+      }
     } finally {
+      attaching.current = null;
       setBusy(false);
     }
   }

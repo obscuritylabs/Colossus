@@ -259,7 +259,11 @@ import type {
   TerminalKind,
   ThreadDelegateInspection,
 } from "./types";
-import { USE_CONFIGURED_MAX_TURNS, isTerminalStatus } from "./types";
+import {
+  MAX_DRAFT_ATTACHMENTS,
+  USE_CONFIGURED_MAX_TURNS,
+  isTerminalStatus,
+} from "./types";
 import {
   canContinuePlanFromRun,
   selectSessionPlans,
@@ -4003,7 +4007,8 @@ export default function App() {
     if (
       route === null ||
       targetRoutes.current?.isCurrent(route) !== true ||
-      attachmentBusy
+      attachmentBusy ||
+      appshots.busy
     ) {
       return;
     }
@@ -4018,7 +4023,7 @@ export default function App() {
         setAttachments((current) =>
           current.some((item) => item.artifactId === attachment.artifactId)
             ? current
-            : [...current, attachment].slice(0, 16),
+            : [...current, attachment].slice(0, MAX_DRAFT_ATTACHMENTS),
         );
       }
     } catch (error: unknown) {
@@ -6545,7 +6550,7 @@ export default function App() {
       queuedMessages={activeQueuedMessages}
       attachmentsAvailable={desktop.capabilities.attachments && mode !== "goal"}
       attachments={attachments}
-      attachmentBusy={attachmentBusy}
+      attachmentBusy={attachmentBusy || appshots.busy}
       error={composerError}
       onPromptChange={(nextPrompt, intent) => {
         setDraft((current) => editComposerDraft(current, nextPrompt, intent));
@@ -6646,12 +6651,13 @@ export default function App() {
           key={appshots.preview.captureId}
           capture={appshots.preview}
           busy={appshots.busy}
+          uploadTarget={selectedTarget}
+          remainingAttachmentSlots={MAX_DRAFT_ATTACHMENTS - attachments.length}
           canAttach={
             canCompose &&
             desktop.capabilities.attachments &&
             mode !== "goal" &&
             !attachmentBusy &&
-            attachments.length <= 14 &&
             !submitting
           }
           error={appshots.error}

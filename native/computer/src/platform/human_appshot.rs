@@ -277,22 +277,26 @@ pub(crate) fn entry() -> Result<(), Error> {
             super::capture::png(&request.window, &request.context, MAX_PNG, MAX_PIXELS)
                 .map(|png| (None, png))
         }
-        ReadKind::Text => {
-            super::semantics::snapshot(&request.window, &request.context, 256).map(|nodes| {
-                let mut text = String::new();
-                for node in nodes {
-                    if node.is_password || node.name.trim().is_empty() {
-                        continue;
-                    }
-                    let line = format!("{}: {}\n", node.role, node.name);
-                    if text.len() + line.len() > MAX_TEXT {
-                        break;
-                    }
-                    text.push_str(&line);
+        ReadKind::Text => super::semantics::snapshot(
+            &request.window,
+            &request.context,
+            256,
+            super::semantics::SnapshotScope::VisibleOnly,
+        )
+        .map(|nodes| {
+            let mut text = String::new();
+            for node in nodes {
+                if node.is_password || node.name.trim().is_empty() {
+                    continue;
                 }
-                ((!text.is_empty()).then_some(text), Vec::new())
-            })
-        }
+                let line = format!("{}: {}\n", node.role, node.name);
+                if text.len() + line.len() > MAX_TEXT {
+                    break;
+                }
+                text.push_str(&line);
+            }
+            ((!text.is_empty()).then_some(text), Vec::new())
+        }),
     };
     request.window.revalidate(&request.context)?;
     let (result, png) = match result {

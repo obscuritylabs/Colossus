@@ -56,10 +56,16 @@ pub(crate) fn protected_focus(
     Ok(protected)
 }
 
+pub(crate) enum SnapshotScope {
+    Window,
+    VisibleOnly,
+}
+
 pub(crate) fn snapshot(
     window: &Window,
     context: &TrustedComputerContext,
     max_nodes: u16,
+    scope: SnapshotScope,
 ) -> Result<Vec<ComputerNode>, Error> {
     window.revalidate(context)?;
     let automation = automation()?;
@@ -72,6 +78,16 @@ pub(crate) fn snapshot(
     while let Some((element, depth)) = queue.pop_front() {
         if result.len() >= usize::from(max_nodes) {
             break;
+        }
+        // UIA can retain scrolled-out or collapsed controls inside the outer
+        // window's geometry. App Shots must skip those subtrees before reading names.
+        if matches!(scope, SnapshotScope::VisibleOnly) && {
+            // SAFETY: query-only visibility on this worker's retained native element.
+            unsafe { element.CurrentIsOffscreen() }
+                .map_err(failed)?
+                .as_bool()
+        } {
+            continue;
         }
         if let Some(node) = node(&element, window)? {
             result.push(node);

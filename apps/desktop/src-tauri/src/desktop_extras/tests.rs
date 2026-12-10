@@ -90,6 +90,50 @@ fn default_capture_shortcut_uses_the_native_plugin_grammar() {
     );
 }
 
+#[test]
+fn startup_shortcut_conflict_can_be_disabled_or_rebound() {
+    let previous = Some("Control+Alt+S");
+    for requested in [None, Some("Control+Alt+H")] {
+        let bound = std::cell::Cell::new(false);
+        capture::update_shortcut(
+            previous,
+            requested,
+            |_| false,
+            |_| panic!("cannot release a shortcut Colossus never registered"),
+            |shortcut| {
+                assert_eq!(Some(shortcut), requested);
+                bound.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(bound.get(), requested.is_some());
+    }
+}
+
+#[test]
+fn saving_companion_settings_preserves_the_shortcut_conflict_warning() {
+    let state = ExtrasState::default();
+    let preferences = ExtrasPreferences {
+        appshots_enabled: true,
+        pet_enabled: true,
+        ..ExtrasPreferences::default()
+    };
+    let context = committed_context(
+        &state,
+        1,
+        preferences,
+        Some(capture::SHORTCUT_UNAVAILABLE),
+        Ok(()),
+    )
+    .unwrap();
+    assert!(context.preferences.appshots_enabled);
+    assert_eq!(
+        context.shortcut_error.as_deref(),
+        Some(capture::SHORTCUT_UNAVAILABLE)
+    );
+}
+
 #[tokio::test]
 async fn native_hide_can_acquire_preferences_during_confirmation_and_stales_save() {
     let state = ExtrasState::default();
@@ -181,6 +225,7 @@ fn committed_companion_failure_keeps_saved_preferences_and_reports_recovery() {
         &state,
         1,
         preferences,
+        None,
         Err(error("untrusted diagnostic must not escape")),
     )
     .unwrap();
@@ -191,15 +236,21 @@ fn committed_companion_failure_keeps_saved_preferences_and_reports_recovery() {
     assert!(status.contains("Toggle Show mini hacker"));
     assert!(!status.contains("untrusted diagnostic"));
     assert_eq!(
-        state.shortcut_error.lock().unwrap().as_deref(),
+        state.settings_error.lock().unwrap().as_deref(),
         Some(status)
     );
     assert!(state.preferences.lock().unwrap().pet_enabled);
     assert_eq!(state.revision.load(Ordering::Acquire), 1);
-    let recovered =
-        committed_context(&state, 1, state.preferences.lock().unwrap().clone(), Ok(())).unwrap();
+    let recovered = committed_context(
+        &state,
+        1,
+        state.preferences.lock().unwrap().clone(),
+        None,
+        Ok(()),
+    )
+    .unwrap();
     assert!(recovered.shortcut_error.is_none());
-    assert!(state.shortcut_error.lock().unwrap().is_none());
+    assert!(state.settings_error.lock().unwrap().is_none());
 }
 
 #[test]

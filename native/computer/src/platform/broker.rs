@@ -67,10 +67,13 @@ pub(crate) fn entry() -> Result<(), Error> {
             #[cfg(feature = "native-test-driver")]
             eprintln!("COMPUTER_NATIVE_READ phase=started");
             let result = match query {
-                ReadQuery::Snapshot { max_nodes } => {
-                    super::semantics::snapshot(window, &bootstrap.context, *max_nodes)
-                        .map(|nodes| (Reply::Nodes(nodes), Vec::new()))
-                }
+                ReadQuery::Snapshot { max_nodes } => super::semantics::snapshot(
+                    window,
+                    &bootstrap.context,
+                    *max_nodes,
+                    super::semantics::SnapshotScope::Window,
+                )
+                .map(|nodes| (Reply::Nodes(nodes), Vec::new())),
                 ReadQuery::Screenshot {
                     max_bytes,
                     max_pixels,

@@ -52,6 +52,7 @@
 }
 .appshot-preview p {
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .appshot-preview-body {
   padding: 16px;
