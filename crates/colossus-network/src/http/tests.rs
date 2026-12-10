@@ -1,4 +1,7 @@
-use super::{PinnedHttpClientError, non_public_network_address, resolve_destinations};
+use super::{
+    MAX_PINNED_ADDRESSES, PinnedHttpClientError, non_public_network_address, resolve_destinations,
+    select_destinations,
+};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 #[test]
@@ -71,4 +74,39 @@ async fn reserved_ipv4_numeric_resolution_requires_non_public_authority() {
             "{host}"
         );
     }
+}
+#[test]
+fn dns_selection_keeps_unique_candidates_in_family_order() {
+    let ipv4 = "8.8.8.8:443".parse().expect("IPv4");
+    let alternate_ipv4 = "9.9.9.9:443".parse().expect("IPv4 alternate");
+    let ipv6 = "[2606:4700:4700::1111]:443".parse().expect("IPv6");
+    let alternate_ipv6 = "[2001:4860:4860::8888]:443"
+        .parse()
+        .expect("IPv6 alternate");
+    let repeated = [ipv6, alternate_ipv6, ipv4, alternate_ipv4];
+    let extra_ipv4 = "1.1.1.1:443".parse().expect("extra IPv4");
+    let addresses = repeated.into_iter().cycle().take(64).chain([extra_ipv4]);
+    assert_eq!(
+        select_destinations(addresses, false),
+        [ipv4, alternate_ipv4, extra_ipv4, ipv6, alternate_ipv6]
+    );
+}
+
+#[test]
+fn dns_selection_bounds_candidates_and_prefers_ipv4() {
+    let ipv6 = (1..=32).map(|suffix| {
+        format!("[2606:4700:4700::{suffix:x}]:443")
+            .parse()
+            .expect("IPv6")
+    });
+    let ipv4 = "1.1.1.1:443".parse().expect("IPv4");
+    let selected = select_destinations(ipv6.clone().chain([ipv4]), false);
+    assert_eq!(selected.len(), MAX_PINNED_ADDRESSES);
+    assert_eq!(selected[0], ipv4);
+    assert!(
+        selected
+            .into_iter()
+            .skip(1)
+            .eq(ipv6.take(MAX_PINNED_ADDRESSES - 1))
+    );
 }

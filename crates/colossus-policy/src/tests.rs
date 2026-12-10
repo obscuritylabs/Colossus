@@ -3096,6 +3096,27 @@ fn default_post_effect_policy_input_limit_covers_encoded_max_output() {
     ));
 }
 
+#[tokio::test]
+async fn network_decisions_require_post_effect_release() {
+    let action = "network.http";
+    let request = network_request(action, serde_json::json!({"method": "GET"}));
+    let mut decision = BuiltInPolicy::offline_default()
+        .with_action(action, DecisionOutcome::Allow)
+        .with_network_destination("https://example.test")
+        .decide(&request)
+        .await
+        .expect("decision");
+    let kernel = SafetyKernel::new([action.into()]);
+    kernel
+        .validate_decision(&request, &decision)
+        .expect("release obligation accepted");
+    decision.obligations.require_post_effect = false;
+    assert!(matches!(
+        kernel.validate_decision(&request, &decision),
+        Err(GatewayError::Safety(message)) if message.contains("post-effect authorization")
+    ));
+}
+
 fn one_shot_opa(response: serde_json::Value) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("OPA test listener");
     let address = listener.local_addr().expect("OPA test address");

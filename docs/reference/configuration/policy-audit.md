@@ -52,6 +52,12 @@ the runtime boundary is acknowledged `danger_full_access`. The runtime never cha
 returned declared obligation into ambient authority merely because its configured
 boundary is permissive.
 
+For `network.http`, including `web.fetch`, `docs.fetch`, and CLI `network get`,
+an allowed pre-effect decision must set `obligations.require_post_effect: true`.
+The response body is released only after a separate post-effect allow decision.
+The runtime withholds the body if it exceeds the release decision's output limit
+or that decision requires redaction.
+
 ## Audit exporters
 
 `audit.exporter.kind` is `disabled` by default. A directory exporter uses:

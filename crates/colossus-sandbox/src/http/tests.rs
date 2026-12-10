@@ -330,7 +330,8 @@ fn adapter_rejects_a_redirect_limit_above_the_hard_ceiling() {
 #[tokio::test]
 async fn head_redirects_preserve_the_method() {
     let server = fixture(|_| vec![redirect(303, "/final"), ok("not downloaded")]).await;
-    let (gateway, _) = gateway(policy(&[&server.origin]));
+    let (gateway, _) =
+        gateway(policy(&[&server.origin]).with_limits(5000, 4, 1, 64 * 1024 * 1024, 1));
     let mut request = get(&server.origin);
     request.content["method"] = json!("HEAD");
     let result = gateway
@@ -348,17 +349,104 @@ async fn oversized_initial_urls_fail_before_connecting() {
     let target = TcpListener::bind(("127.0.0.1", 0)).await.expect("target");
     let origin = format!("http://{}", target.local_addr().expect("address"));
     let (gateway, _) = gateway(policy(&[&origin]));
-    let request = get(&format!("{origin}/{}", "x".repeat(8192)));
-    let error = gateway
-        .execute(request, &HttpExecutor::new())
-        .await
-        .expect_err("bounded URL");
-    assert!(error.to_string().contains("URL exceeds 8192 bytes"));
+    for path in ["x".repeat(8192), "é".repeat(1400)] {
+        let request = get(&format!("{origin}/{path}"));
+        let error = gateway
+            .execute(request, &HttpExecutor::new())
+            .await
+            .expect_err("bounded URL");
+        assert!(error.to_string().contains("URL exceeds 8192 bytes"));
+    }
     assert!(
         tokio::time::timeout(Duration::from_millis(25), target.accept())
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn malformed_request_fields_are_rejected_before_connecting() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("listen");
+    let origin = format!("http://{}", listener.local_addr().expect("address"));
+    let (gateway, _) = gateway(policy(&[&origin]));
+    for (field, value, expected) in [
+        ("method", json!(1), "HTTP method"),
+        ("headers", json!([]), "HTTP headers"),
+        ("body_base64", Value::Null, "HTTP request body"),
+    ] {
+        let mut request = get(&origin);
+        request.content[field] = value;
+        let error = gateway
+            .execute(request, &HttpExecutor::new())
+            .await
+            .expect_err("invalid field");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn disconnected_write_is_journaled_as_an_unknown_outcome() {
+    for method in ["PUT", "GET"] {
+        let server = fixture(|_| vec![String::new()]).await;
+        let (gateway, journal) = gateway(policy(&[&server.origin]));
+        let mut request = get(&server.origin);
+        request.content["method"] = json!(method);
+        if method == "GET" {
+            request.content["body_base64"] = json!(BASE64.encode("fixture"));
+        }
+        let error = gateway
+            .execute(request, &HttpExecutor::new())
+            .await
+            .expect_err("disconnected request");
+        assert!(matches!(
+            error,
+            colossus_policy::GatewayError::OutcomeUnknown(_)
+        ));
+        let requests = server.task.await.expect("server");
+        assert!(requests[0].starts_with(&format!("{method} ")));
+        let events = journal.read_global(1, 100).expect("events");
+        assert_eq!(
+            events.last().expect("terminal event").event_type,
+            "effect.outcome_unknown.v1"
+        );
+    }
+}
+
+#[tokio::test]
+async fn known_oversized_body_is_rejected_before_waiting_for_bytes() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("listen");
+    let origin = format!("http://{}", listener.local_addr().expect("address"));
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        read_headers(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n")
+            .await
+            .expect("response headers");
+        // Keep the connection open until the client closes it.
+        let mut byte = [0];
+        let _ = stream.read(&mut byte).await;
+    });
+    let (gateway, _) = gateway(policy(&[&origin]).with_limits(1000, 4, 1, 64 * 1024 * 1024, 1));
+    let error = gateway
+        .execute(get(&origin), &HttpExecutor::new())
+        .await
+        .expect_err("oversized body");
+    assert!(
+        error
+            .to_string()
+            .contains("HTTP response exceeds the permitted bound"),
+        "{error}"
+    );
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .expect("client closed the response")
+        .expect("server");
 }
 
 #[tokio::test]
@@ -428,15 +516,59 @@ async fn the_gateway_deadline_bounds_the_whole_redirect_chain() {
     );
 }
 
-struct PostDeny(BuiltInPolicy);
+const PRIVATE_RESPONSE: &str = "private landing page";
+
+enum ReleasePolicy {
+    Deny,
+    Narrow,
+    Redact,
+    Unavailable,
+}
+
+struct PostPolicy(BuiltInPolicy, ReleasePolicy);
+
+struct DestinationReleasePolicy {
+    policy: BuiltInPolicy,
+    final_url: String,
+}
 
 #[async_trait]
-impl PolicyDecisionPoint for PostDeny {
+impl PolicyDecisionPoint for DestinationReleasePolicy {
+    async fn decide(&self, request: &EffectRequest) -> Result<PolicyDecision, PolicyError> {
+        let mut decision = self.policy.decide(request).await?;
+        if request.phase == EffectPhase::PostEffect && request.resource != self.final_url {
+            decision.outcome = DecisionOutcome::Deny;
+        }
+        Ok(decision)
+    }
+
+    async fn doctor(&self) -> Result<Value, PolicyError> {
+        self.policy.doctor().await
+    }
+}
+
+#[async_trait]
+impl PolicyDecisionPoint for PostPolicy {
     async fn decide(&self, request: &EffectRequest) -> Result<PolicyDecision, PolicyError> {
         let mut decision = self.0.decide(request).await?;
         if request.phase == EffectPhase::PostEffect {
-            decision.outcome = DecisionOutcome::Deny;
-            decision.reason = "redirect body denied".into();
+            decision.reason = PRIVATE_RESPONSE.into();
+            decision.decision_id = PRIVATE_RESPONSE.into();
+            decision.policy_revision = PRIVATE_RESPONSE.into();
+            decision
+                .obligations
+                .audit_labels
+                .insert("fixture".into(), PRIVATE_RESPONSE.into());
+            match self.1 {
+                ReleasePolicy::Deny => decision.outcome = DecisionOutcome::Deny,
+                ReleasePolicy::Narrow => decision.obligations.max_output_bytes = 4,
+                ReleasePolicy::Redact => {
+                    decision.obligations.required_redactions = vec!["/content_base64".into()]
+                }
+                ReleasePolicy::Unavailable => {
+                    return Err(PolicyError::Unavailable(PRIVATE_RESPONSE.into()));
+                }
+            }
         }
         Ok(decision)
     }
@@ -449,10 +581,18 @@ impl PolicyDecisionPoint for PostDeny {
 #[tokio::test]
 async fn redirected_body_keeps_output_bounds_and_post_effect_policy() {
     for post_deny in [false, true] {
-        let server = fixture(|_| vec![redirect(302, "/final"), ok("private landing page")]).await;
+        let server = fixture(|_| {
+            let final_response = if post_deny {
+                ok(PRIVATE_RESPONSE)
+            } else {
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n".into()
+            };
+            vec![redirect(302, "/final"), final_response]
+        })
+        .await;
         let policy = policy(&[&server.origin]);
         let (gateway, journal) = if post_deny {
-            gateway(PostDeny(policy))
+            gateway(PostPolicy(policy, ReleasePolicy::Deny))
         } else {
             gateway(policy.with_limits(5000, 4, 1, 64 * 1024 * 1024, 1))
         };
@@ -462,7 +602,7 @@ async fn redirected_body_keeps_output_bounds_and_post_effect_policy() {
             .expect_err("no release");
         assert!(!error.to_string().contains("private landing page"));
         assert!(error.to_string().contains(if post_deny {
-            "redirect body denied"
+            "HTTP response was denied by policy"
         } else {
             "permitted bound"
         }));
@@ -474,6 +614,145 @@ async fn redirected_body_keeps_output_bounds_and_post_effect_policy() {
         );
         server.task.await.expect("server");
     }
+}
+
+#[tokio::test]
+async fn final_body_requires_valid_release_obligations() {
+    for (obligation, expected) in [
+        (ReleasePolicy::Deny, "HTTP response was denied by policy"),
+        (
+            ReleasePolicy::Narrow,
+            "HTTP response exceeded the release policy limit",
+        ),
+        (ReleasePolicy::Redact, "HTTP response requires redaction"),
+        (
+            ReleasePolicy::Unavailable,
+            "HTTP response release policy unavailable",
+        ),
+    ] {
+        let server = fixture(|_| vec![ok(PRIVATE_RESPONSE)]).await;
+        let (gateway, journal) = gateway(PostPolicy(policy(&[&server.origin]), obligation));
+        let error = gateway
+            .execute(get(&server.origin), &HttpExecutor::new())
+            .await
+            .expect_err("release blocked");
+        assert!(error.to_string().contains(expected), "{error}");
+        assert!(!error.to_string().contains(PRIVATE_RESPONSE));
+        let events = journal.read_global(1, 100).expect("events");
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.event_type == "effect.completed.v1")
+        );
+        for event in events {
+            let payload = journal.decrypt_payload(&event).expect("event payload");
+            assert!(!payload.to_string().contains(PRIVATE_RESPONSE));
+        }
+        server.task.await.expect("server");
+    }
+}
+
+#[tokio::test]
+async fn release_policy_and_audit_bind_the_final_cross_origin_url() {
+    let destination = fixture(|_| vec![ok("landing page")]).await;
+    let final_path = format!("{}/finish", destination.origin);
+    let final_url = format!("{final_path}?state=private-redirect-value");
+    let source = fixture(|_| vec![redirect(302, &format!("{final_url}#ignored"))]).await;
+    let initial_path = format!("{}/start", source.origin);
+    let initial_url = format!("{initial_path}?view=full#top");
+    let (gateway, journal) = gateway(DestinationReleasePolicy {
+        policy: policy(&[&source.origin, &destination.origin]),
+        final_url: final_url.clone(),
+    });
+    let response = gateway
+        .execute(get(&initial_url), &HttpExecutor::new())
+        .await
+        .expect("release requires the actual final URL");
+    assert_eq!(response.bytes, b"landing page");
+    let events = journal.read_global(1, 100).expect("events");
+    let release = events
+        .iter()
+        .find(|event| event.event_type == "effect.release_requested.v1")
+        .expect("release request");
+    let audit = journal.decrypt_payload(release).expect("release audit");
+    assert_eq!(audit["requested_url"], initial_path);
+    assert_eq!(audit["final_url"], final_path);
+    assert_eq!(audit["resource"], final_path);
+    assert_eq!(
+        audit["requested_url_sha256"],
+        sha256_hex(initial_url.as_bytes())
+    );
+    assert_eq!(audit["final_url_sha256"], sha256_hex(final_url.as_bytes()));
+    for event in events {
+        let payload = journal.decrypt_payload(&event).expect("event payload");
+        assert!(!payload.to_string().contains("private-redirect-value"));
+    }
+    assert!(source.task.await.expect("source response")[0].starts_with("GET /start?view=full "));
+    assert!(
+        destination.task.await.expect("destination response")[0]
+            .starts_with("GET /finish?state=private-redirect-value ")
+    );
+}
+
+#[tokio::test]
+async fn every_redirect_hop_needs_a_grant_under_the_original_permit() {
+    let destination = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("destination");
+    let destination_url = format!("http://{}", destination.local_addr().expect("address"));
+    let middle = fixture(|_| vec![redirect(307, &destination_url)]).await;
+    let source = fixture(|_| vec![redirect(302, &middle.origin)]).await;
+    let (gateway, journal) = gateway(policy(&[&source.origin, &middle.origin]));
+    let error = gateway
+        .execute(get(&source.origin), &HttpExecutor::new())
+        .await
+        .expect_err("final origin is outside the permit");
+    assert!(error.to_string().contains("HTTP origin is not permitted"));
+    assert_eq!(
+        source.task.await.expect("authorized initial request").len(),
+        1
+    );
+    assert_eq!(
+        middle.task.await.expect("authorized middle request").len(),
+        1
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), destination.accept())
+            .await
+            .is_err()
+    );
+    let events = journal.read_global(1, 100).expect("events");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == "effect.release_requested.v1")
+    );
+}
+
+#[tokio::test]
+async fn a_final_origin_grant_does_not_authorize_an_unlisted_middle_hop() {
+    let destination = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("destination");
+    let destination_url = format!("http://{}", destination.local_addr().expect("address"));
+    let middle = TcpListener::bind(("127.0.0.1", 0)).await.expect("middle");
+    let middle_url = format!("http://{}", middle.local_addr().expect("address"));
+    let source = fixture(|_| vec![redirect(302, &middle_url)]).await;
+    let (gateway, _) = gateway(policy(&[&source.origin, &destination_url]));
+    let error = gateway
+        .execute(get(&source.origin), &HttpExecutor::new())
+        .await
+        .expect_err("middle origin is outside the permit");
+    assert!(error.to_string().contains("HTTP origin is not permitted"));
+    assert_eq!(
+        source.task.await.expect("authorized initial request").len(),
+        1
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), middle.accept())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

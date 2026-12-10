@@ -4,21 +4,39 @@ use colossus_ports::RunControl;
 mod code_output;
 mod fence;
 
+fn is_http_release(request: &EffectRequest) -> bool {
+    request.phase == EffectPhase::PostEffect && request.action == "network.http"
+}
+
+fn http_url_audit_display(url: &Url) -> String {
+    let mut redacted = url.clone();
+    redacted.set_query(None);
+    redacted.set_fragment(None);
+    redacted.into()
+}
+
 fn release_denial_reason(
     request: &EffectRequest,
     decision: &PolicyDecision,
     bytes: usize,
 ) -> Option<String> {
-    if request.context.code_cell.is_some() {
+    let bounded_output = if is_http_release(request) {
+        Some("HTTP response")
+    } else if request.context.code_cell.is_some() {
+        Some("nested tool output")
+    } else {
+        None
+    };
+    if let Some(output) = bounded_output {
         if decision.outcome != DecisionOutcome::Allow {
-            return Some("nested tool output was denied by policy".into());
+            return Some(format!("{output} was denied by policy"));
         }
         if !decision.obligations.required_redactions.is_empty() {
-            return Some("nested tool output requires redaction".into());
+            return Some(format!("{output} requires redaction"));
         }
         if u64::try_from(bytes).map_or(true, |total| total > decision.obligations.max_output_bytes)
         {
-            return Some("nested tool output exceeded the release policy limit".into());
+            return Some(format!("{output} exceeded the release policy limit"));
         }
     }
     mcp_tasks::release_denial_reason(request, decision, bytes)
@@ -621,8 +639,10 @@ impl EffectGateway {
     }
 
     async fn decide(&self, request: &EffectRequest) -> Result<PolicyDecision, GatewayError> {
-        let private_decision =
-            request.action == "code.output.release" || request.context.code_cell.is_some();
+        let http_release = is_http_release(request);
+        let private_decision = http_release
+            || request.action == "code.output.release"
+            || request.context.code_cell.is_some();
         let decision = match async {
             let policy_request = self.kernel.policy_projection(request)?;
             self.policy
@@ -634,7 +654,9 @@ impl EffectGateway {
         {
             Ok(decision) => decision,
             Err(error) => {
-                let message = if private_decision {
+                let message = if http_release {
+                    "HTTP response release policy unavailable".to_owned()
+                } else if private_decision {
                     "code release policy unavailable".to_owned()
                 } else {
                     error.to_string()
@@ -651,7 +673,9 @@ impl EffectGateway {
                     EventClassification::Effect,
                     json!({"reason": "policy failure; fail closed"}),
                 )?;
-                return Err(if private_decision {
+                return Err(if http_release {
+                    GatewayError::Policy(PolicyError::Unavailable(message))
+                } else if private_decision {
                     GatewayError::Policy(PolicyError::Unavailable("code policy unavailable".into()))
                 } else {
                     error
@@ -659,7 +683,9 @@ impl EffectGateway {
             }
         };
         if let Err(error) = self.kernel.validate_decision(request, &decision) {
-            let message = if private_decision {
+            let message = if http_release {
+                "invalid HTTP response release decision".to_owned()
+            } else if private_decision {
                 "invalid code release decision".to_owned()
             } else {
                 error.to_string()
@@ -676,7 +702,9 @@ impl EffectGateway {
                 EventClassification::Effect,
                 json!({"reason": "invalid policy decision; fail closed"}),
             )?;
-            return Err(if private_decision {
+            return Err(if http_release {
+                GatewayError::Policy(PolicyError::InvalidDecision(message))
+            } else if private_decision {
                 GatewayError::Policy(PolicyError::InvalidDecision(
                     "invalid code policy decision".into(),
                 ))
@@ -745,6 +773,8 @@ impl EffectGateway {
             authentication_tag: mac.finalize().into_bytes().to_vec(),
             obligations: decision.obligations.clone(),
             consumed: AtomicBool::new(false),
+            http_response_url: (request.action == "network.http")
+                .then(|| Arc::new(OnceLock::new())),
         })
     }
 
@@ -1024,6 +1054,7 @@ impl EffectGateway {
         )?;
         let request_hash = sha256_hex(&canonical_bytes(&request)?);
         let permit = self.mint_permit(&request, request_hash, &decision)?;
+        let http_response_url = permit.http_response_url.clone();
         self.authenticate_and_consume(&permit, &request, &decision)?;
         self.event(
             &request,
@@ -1175,17 +1206,33 @@ impl EffectGateway {
                 "size": result.bytes.len(),
                 "content_base64": BASE64.encode(&result.bytes),
             });
+            let final_url = http_response_url.as_deref().and_then(OnceLock::get);
+            if let Some(final_url) = final_url {
+                post_request.resource = final_url.as_str().into();
+            }
             if mcp_tasks::is_task_step(&request)
                 && let Some(step) = request.content.get("task_step")
             {
                 post_request.content["task_step"] = step.clone();
             }
             let post_request = self.kernel.prepare(&post_request)?;
+            let mut disclosure = disclosure_summary(&post_request).await?;
+            if let Some(final_url) = final_url {
+                let requested_url = Url::parse(&request.resource).map_err(|_| {
+                    GatewayError::Contract("invalid original HTTP request URL".into())
+                })?;
+                let final_display = http_url_audit_display(final_url);
+                disclosure["resource"] = final_display.clone().into();
+                disclosure["requested_url"] = http_url_audit_display(&requested_url).into();
+                disclosure["final_url"] = final_display.into();
+                disclosure["requested_url_sha256"] = sha256_hex(request.resource.as_bytes()).into();
+                disclosure["final_url_sha256"] = sha256_hex(final_url.as_str().as_bytes()).into();
+            }
             self.event(
                 &post_request,
                 "effect.release_requested.v1",
                 EventClassification::Effect,
-                disclosure_summary(&post_request).await?,
+                disclosure,
             )?;
             let mut post_decision = self.decide(&post_request).await?;
             let mut denial =
@@ -1198,16 +1245,22 @@ impl EffectGateway {
                 denial = release_denial_reason(&parent, &post_decision, result.bytes.len());
             }
             if let Some(reason) = denial {
+                let mut evidence = json!({
+                    "reason": reason,
+                    "content_hash": sha256_hex(&result.bytes),
+                    "size": result.bytes.len(),
+                });
+                if is_http_release(&post_request) {
+                    evidence["decision_id_hash"] =
+                        sha256_hex(post_decision.decision_id.as_bytes()).into();
+                } else {
+                    evidence["decision_id"] = post_decision.decision_id.into();
+                }
                 self.event(
                     &post_request,
                     "effect.release_denied.v1",
                     EventClassification::Effect,
-                    json!({
-                        "decision_id": post_decision.decision_id,
-                        "reason": reason,
-                        "content_hash": sha256_hex(&result.bytes),
-                        "size": result.bytes.len(),
-                    }),
+                    evidence,
                 )?;
                 return Err(GatewayError::Denied(format!(
                     "post-effect release denied: {reason}"

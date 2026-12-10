@@ -2,6 +2,7 @@
 
 use super::*;
 use colossus_network::{parse_host_ip, pinned_reqwest_client};
+use colossus_policy::MAX_HTTP_EFFECT_URL_BYTES;
 
 mod redirects;
 mod request;
@@ -100,7 +101,7 @@ impl EffectExecutor for HttpExecutor {
         if request.action != "network.http" && !worm_write {
             return Err(adapter_failure("HTTP executor received another action"));
         }
-        if request.resource.len() > redirects::MAX_HTTP_URL_BYTES {
+        if request.resource.len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure("HTTP destination URL exceeds 8192 bytes"));
         }
         let mut url = Url::parse(&request.resource)
@@ -119,19 +120,22 @@ impl EffectExecutor for HttpExecutor {
             ));
         }
         url.set_fragment(None);
-        let method = request
-            .content
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or("GET");
-        let follow_redirects = !worm_write
-            && matches!(method, "GET" | "HEAD")
-            && request.content.get("body_base64").is_none();
-        let mut redirects = redirects::RedirectChain::new(&url, self.max_redirects);
+        if url.as_str().len() > MAX_HTTP_EFFECT_URL_BYTES {
+            return Err(adapter_failure("HTTP destination URL exceeds 8192 bytes"));
+        }
+        let obligations = permit.obligations();
+        let mut request = if worm_write {
+            request::PreparedRequest::worm(request, &url, obligations)?
+        } else {
+            request::PreparedRequest::network(request, obligations.max_output_bytes)?
+        };
+        let follow_redirects = request.follows_redirects();
+        let may_mutate = request.may_mutate();
+        let mut redirects = None;
         loop {
-            let client = self.client(&url, permit.obligations()).await?;
-            let response = request::build_request(&client, &url, request, permit.obligations())?
-                .send()
+            let client = self.client(&url, obligations).await?;
+            let response = client
+                .execute(request.take_request(&url))
                 .await
                 .map_err(|error| {
                     // Redirect URLs can carry SAML assertions or other query secrets.
@@ -140,20 +144,26 @@ impl EffectExecutor for HttpExecutor {
                         ExecutionError::OutcomeUnknown(format!(
                             "WORM audit delivery transport failed: {error}"
                         ))
+                    } else if may_mutate {
+                        ExecutionError::OutcomeUnknown(format!(
+                            "HTTP request transport failed: {error}"
+                        ))
                     } else {
                         adapter_failure(error)
                     }
                 })?;
             if follow_redirects && redirects::is_redirect(response.status()) {
-                url = redirects.next(&url, response.headers())?;
+                url = redirects
+                    .get_or_insert_with(|| redirects::RedirectChain::new(&url, self.max_redirects))
+                    .next(&url, response.headers())?;
                 continue;
             }
-            return response::quarantine(
-                response,
-                worm_write,
-                permit.obligations().max_output_bytes,
-            )
-            .await;
+            let result =
+                response::quarantine(response, worm_write, obligations.max_output_bytes).await?;
+            if !worm_write {
+                permit.record_http_response_url(url)?;
+            }
+            return Ok(result);
         }
     }
 }

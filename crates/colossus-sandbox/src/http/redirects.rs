@@ -6,15 +6,12 @@ use reqwest::{
     header::{HeaderMap, LOCATION},
 };
 
-pub(super) const MAX_HTTP_URL_BYTES: usize = 8192;
-
 pub(super) fn is_redirect(status: StatusCode) -> bool {
     matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
 pub(super) struct RedirectChain {
     limit: usize,
-    followed: usize,
     visited: BTreeSet<String>,
 }
 
@@ -22,7 +19,6 @@ impl RedirectChain {
     pub(super) fn new(initial: &Url, limit: usize) -> Self {
         Self {
             limit,
-            followed: 0,
             visited: BTreeSet::from([initial.as_str().to_owned()]),
         }
     }
@@ -32,7 +28,8 @@ impl RedirectChain {
         current: &Url,
         headers: &HeaderMap,
     ) -> Result<Url, ExecutionError> {
-        if self.followed >= self.limit {
+        // The visited set includes the original URL as well as each followed hop.
+        if self.visited.len() > self.limit {
             return Err(adapter_failure(format!(
                 "HTTP redirect limit exceeded (maxRedirects: {})",
                 self.limit
@@ -51,7 +48,7 @@ impl RedirectChain {
             .to_str()
             .map_err(|_| adapter_failure("HTTP redirect Location is not valid text"))?
             .trim();
-        if location.is_empty() || location.len() > MAX_HTTP_URL_BYTES {
+        if location.is_empty() || location.len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure(
                 "HTTP redirect Location is empty or exceeds 8192 bytes",
             ));
@@ -60,7 +57,7 @@ impl RedirectChain {
             .join(location)
             .map_err(|_| adapter_failure("HTTP redirect Location is not a valid URL"))?;
         next.set_fragment(None);
-        if next.as_str().len() > MAX_HTTP_URL_BYTES {
+        if next.as_str().len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure("HTTP redirect URL exceeds 8192 bytes"));
         }
         if current.scheme() == "https" && next.scheme() == "http" {
@@ -72,7 +69,6 @@ impl RedirectChain {
         if !self.visited.insert(next.as_str().to_owned()) {
             return Err(adapter_failure("HTTP redirect loop detected"));
         }
-        self.followed += 1;
         Ok(next)
     }
 }

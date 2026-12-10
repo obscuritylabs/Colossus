@@ -25,7 +25,7 @@ use std::{
     net::IpAddr,
     path::Path,
     sync::{
-        Arc, RwLock, Weak,
+        Arc, OnceLock, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
