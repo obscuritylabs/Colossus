@@ -70,20 +70,41 @@ pub async fn resolve_destinations(
     port: u16,
     allow_non_public: bool,
 ) -> Result<Vec<SocketAddr>, PinnedHttpClientError> {
-    let mut addresses = lookup_host((host, port))
+    let addresses = lookup_host((host, port))
         .await
-        .map_err(|error| PinnedHttpClientError::Resolution(error.to_string()))?
-        .filter(|address| allow_non_public || !non_public_network_address(address.ip()))
-        .collect::<Vec<_>>();
+        .map_err(|error| PinnedHttpClientError::Resolution(error.to_string()))?;
+    let addresses = select_destinations(addresses, allow_non_public);
     if addresses.is_empty() {
         return Err(PinnedHttpClientError::Resolution(
             "destination resolved to no permitted address".into(),
         ));
     }
-    addresses.sort_by_key(|address| usize::from(address.is_ipv6()));
-    addresses.dedup();
-    addresses.truncate(MAX_PINNED_ADDRESSES);
     Ok(addresses)
+}
+
+fn select_destinations(
+    addresses: impl Iterator<Item = SocketAddr>,
+    allow_non_public: bool,
+) -> Vec<SocketAddr> {
+    let mut ipv4 = Vec::new();
+    let mut ipv6 = Vec::new();
+    for address in
+        addresses.filter(|address| allow_non_public || !non_public_network_address(address.ip()))
+    {
+        let family = if address.is_ipv4() {
+            &mut ipv4
+        } else {
+            &mut ipv6
+        };
+        if family.len() < MAX_PINNED_ADDRESSES && !family.contains(&address) {
+            family.push(address);
+        }
+        if ipv4.len() == MAX_PINNED_ADDRESSES {
+            break;
+        }
+    }
+    ipv4.extend(ipv6.into_iter().take(MAX_PINNED_ADDRESSES - ipv4.len()));
+    ipv4
 }
 
 /// Return whether an address is outside public Internet routing.

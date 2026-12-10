@@ -23,6 +23,12 @@ pub(super) async fn quarantine(
             response.status()
         )));
     }
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_output_bytes)
+    {
+        return Err(adapter_failure("HTTP response exceeds the permitted bound"));
+    }
     let media_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

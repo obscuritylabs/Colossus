@@ -14,7 +14,6 @@ pub(super) fn is_redirect(status: StatusCode) -> bool {
 
 pub(super) struct RedirectChain {
     limit: usize,
-    followed: usize,
     visited: BTreeSet<String>,
 }
 
@@ -22,7 +21,6 @@ impl RedirectChain {
     pub(super) fn new(initial: &Url, limit: usize) -> Self {
         Self {
             limit,
-            followed: 0,
             visited: BTreeSet::from([initial.as_str().to_owned()]),
         }
     }
@@ -32,7 +30,8 @@ impl RedirectChain {
         current: &Url,
         headers: &HeaderMap,
     ) -> Result<Url, ExecutionError> {
-        if self.followed >= self.limit {
+        // The visited set includes the original URL as well as each followed hop.
+        if self.visited.len() > self.limit {
             return Err(adapter_failure(format!(
                 "HTTP redirect limit exceeded (maxRedirects: {})",
                 self.limit
@@ -72,7 +71,6 @@ impl RedirectChain {
         if !self.visited.insert(next.as_str().to_owned()) {
             return Err(adapter_failure("HTTP redirect loop detected"));
         }
-        self.followed += 1;
         Ok(next)
     }
 }

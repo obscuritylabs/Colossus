@@ -1,5 +1,16 @@
 use super::*;
 
+pub(super) fn http_get_request(actor: Actor, url: &str) -> EffectRequest {
+    let mut request = effect_request(
+        actor,
+        "network.http",
+        url,
+        json!({"method": "GET", "headers": {"accept": "*/*"}}),
+    );
+    request.capabilities = vec!["network.http".into()];
+    request
+}
+
 impl Runtime {
     /// Validate exact local bytes with the shared bounded run-input image contract.
     pub fn validate_run_input_image(
@@ -248,16 +259,13 @@ impl Runtime {
     /// Fetch a policy-allowed URL with the configured, permit-checked redirect limit.
     /// The final bounded body remains quarantined until post-effect authorization.
     pub async fn http_get(&self, url: &str) -> Result<ReleasedEffectResult, RuntimeError> {
-        let mut request = effect_request(
+        let request = http_get_request(
             Actor {
                 actor_type: ActorType::User,
                 id: "terminal-user".into(),
             },
-            "network.http",
             url,
-            json!({"method": "GET", "headers": {"accept": "*/*"}}),
         );
-        request.capabilities = vec!["network.http".into()];
         self.gateway
             .execute(request, self.http_executor.as_ref())
             .await

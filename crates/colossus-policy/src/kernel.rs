@@ -957,13 +957,13 @@ impl SafetyKernel {
         }
         if decision.outcome == DecisionOutcome::Allow
             && request.phase == EffectPhase::PreEffect
-            && (request.action == "web.search"
+            && (matches!(request.action.as_str(), "network.http" | "web.search")
                 || request.action.starts_with("browser.")
                 || request.action.starts_with("computer."))
             && !obligations.require_post_effect
         {
             return Err(GatewayError::Safety(
-                "browser, computer, and search effects require mandatory post-effect authorization"
+                "browser, computer, HTTP fetch, and search effects require post-effect authorization"
                     .into(),
             ));
         }
