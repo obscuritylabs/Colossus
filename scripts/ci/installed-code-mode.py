@@ -187,5 +187,6 @@ if __name__ == "__main__":
             run_profile(executable, root / Path(tmp).name / profile, profile)
         for target in ("isolated", "host"):
             run_profile(executable, root / Path(tmp).name / target, "code-only", target)
-        run_profile(executable, root / Path(tmp).name / "workspace-only-compute", "workspace-only")
-        run_profile(executable, root / Path(tmp).name / "workspace-only-isolated", "workspace-only", "isolated")
+        # Keep fixture paths short for Windows installer roots and nested workspace state.
+        run_profile(executable, root / Path(tmp).name / "compute", "workspace-only")
+        run_profile(executable, root / Path(tmp).name / "work", "workspace-only", "isolated")
