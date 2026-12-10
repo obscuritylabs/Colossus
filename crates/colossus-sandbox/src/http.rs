@@ -2,6 +2,7 @@
 
 use super::*;
 use colossus_network::{parse_host_ip, pinned_reqwest_client};
+use colossus_policy::MAX_HTTP_EFFECT_URL_BYTES;
 
 mod redirects;
 mod request;
@@ -100,7 +101,7 @@ impl EffectExecutor for HttpExecutor {
         if request.action != "network.http" && !worm_write {
             return Err(adapter_failure("HTTP executor received another action"));
         }
-        if request.resource.len() > redirects::MAX_HTTP_URL_BYTES {
+        if request.resource.len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure("HTTP destination URL exceeds 8192 bytes"));
         }
         let mut url = Url::parse(&request.resource)
@@ -119,7 +120,7 @@ impl EffectExecutor for HttpExecutor {
             ));
         }
         url.set_fragment(None);
-        if url.as_str().len() > redirects::MAX_HTTP_URL_BYTES {
+        if url.as_str().len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure("HTTP destination URL exceeds 8192 bytes"));
         }
         let obligations = permit.obligations();
@@ -157,7 +158,12 @@ impl EffectExecutor for HttpExecutor {
                     .next(&url, response.headers())?;
                 continue;
             }
-            return response::quarantine(response, worm_write, obligations.max_output_bytes).await;
+            let result =
+                response::quarantine(response, worm_write, obligations.max_output_bytes).await?;
+            if !worm_write {
+                permit.record_http_response_url(url)?;
+            }
+            return Ok(result);
         }
     }
 }

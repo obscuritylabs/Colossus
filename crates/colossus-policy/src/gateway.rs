@@ -8,6 +8,13 @@ fn is_http_release(request: &EffectRequest) -> bool {
     request.phase == EffectPhase::PostEffect && request.action == "network.http"
 }
 
+fn http_url_audit_display(url: &Url) -> String {
+    let mut redacted = url.clone();
+    redacted.set_query(None);
+    redacted.set_fragment(None);
+    redacted.into()
+}
+
 fn release_denial_reason(
     request: &EffectRequest,
     decision: &PolicyDecision,
@@ -766,6 +773,8 @@ impl EffectGateway {
             authentication_tag: mac.finalize().into_bytes().to_vec(),
             obligations: decision.obligations.clone(),
             consumed: AtomicBool::new(false),
+            http_response_url: (request.action == "network.http")
+                .then(|| Arc::new(OnceLock::new())),
         })
     }
 
@@ -1045,6 +1054,7 @@ impl EffectGateway {
         )?;
         let request_hash = sha256_hex(&canonical_bytes(&request)?);
         let permit = self.mint_permit(&request, request_hash, &decision)?;
+        let http_response_url = permit.http_response_url.clone();
         self.authenticate_and_consume(&permit, &request, &decision)?;
         self.event(
             &request,
@@ -1196,17 +1206,33 @@ impl EffectGateway {
                 "size": result.bytes.len(),
                 "content_base64": BASE64.encode(&result.bytes),
             });
+            let final_url = http_response_url.as_deref().and_then(OnceLock::get);
+            if let Some(final_url) = final_url {
+                post_request.resource = final_url.as_str().into();
+            }
             if mcp_tasks::is_task_step(&request)
                 && let Some(step) = request.content.get("task_step")
             {
                 post_request.content["task_step"] = step.clone();
             }
             let post_request = self.kernel.prepare(&post_request)?;
+            let mut disclosure = disclosure_summary(&post_request).await?;
+            if let Some(final_url) = final_url {
+                let requested_url = Url::parse(&request.resource).map_err(|_| {
+                    GatewayError::Contract("invalid original HTTP request URL".into())
+                })?;
+                let final_display = http_url_audit_display(final_url);
+                disclosure["resource"] = final_display.clone().into();
+                disclosure["requested_url"] = http_url_audit_display(&requested_url).into();
+                disclosure["final_url"] = final_display.into();
+                disclosure["requested_url_sha256"] = sha256_hex(request.resource.as_bytes()).into();
+                disclosure["final_url_sha256"] = sha256_hex(final_url.as_str().as_bytes()).into();
+            }
             self.event(
                 &post_request,
                 "effect.release_requested.v1",
                 EventClassification::Effect,
-                disclosure_summary(&post_request).await?,
+                disclosure,
             )?;
             let mut post_decision = self.decide(&post_request).await?;
             let mut denial =

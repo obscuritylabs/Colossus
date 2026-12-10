@@ -527,6 +527,26 @@ enum ReleasePolicy {
 
 struct PostPolicy(BuiltInPolicy, ReleasePolicy);
 
+struct DestinationReleasePolicy {
+    policy: BuiltInPolicy,
+    final_url: String,
+}
+
+#[async_trait]
+impl PolicyDecisionPoint for DestinationReleasePolicy {
+    async fn decide(&self, request: &EffectRequest) -> Result<PolicyDecision, PolicyError> {
+        let mut decision = self.policy.decide(request).await?;
+        if request.phase == EffectPhase::PostEffect && request.resource != self.final_url {
+            decision.outcome = DecisionOutcome::Deny;
+        }
+        Ok(decision)
+    }
+
+    async fn doctor(&self) -> Result<Value, PolicyError> {
+        self.policy.doctor().await
+    }
+}
+
 #[async_trait]
 impl PolicyDecisionPoint for PostPolicy {
     async fn decide(&self, request: &EffectRequest) -> Result<PolicyDecision, PolicyError> {
@@ -630,6 +650,109 @@ async fn final_body_requires_valid_release_obligations() {
         }
         server.task.await.expect("server");
     }
+}
+
+#[tokio::test]
+async fn release_policy_and_audit_bind_the_final_cross_origin_url() {
+    let destination = fixture(|_| vec![ok("landing page")]).await;
+    let final_path = format!("{}/finish", destination.origin);
+    let final_url = format!("{final_path}?state=private-redirect-value");
+    let source = fixture(|_| vec![redirect(302, &format!("{final_url}#ignored"))]).await;
+    let initial_path = format!("{}/start", source.origin);
+    let initial_url = format!("{initial_path}?view=full#top");
+    let (gateway, journal) = gateway(DestinationReleasePolicy {
+        policy: policy(&[&source.origin, &destination.origin]),
+        final_url: final_url.clone(),
+    });
+    let response = gateway
+        .execute(get(&initial_url), &HttpExecutor::new())
+        .await
+        .expect("release requires the actual final URL");
+    assert_eq!(response.bytes, b"landing page");
+    let events = journal.read_global(1, 100).expect("events");
+    let release = events
+        .iter()
+        .find(|event| event.event_type == "effect.release_requested.v1")
+        .expect("release request");
+    let audit = journal.decrypt_payload(release).expect("release audit");
+    assert_eq!(audit["requested_url"], initial_path);
+    assert_eq!(audit["final_url"], final_path);
+    assert_eq!(audit["resource"], final_path);
+    assert_eq!(
+        audit["requested_url_sha256"],
+        sha256_hex(initial_url.as_bytes())
+    );
+    assert_eq!(audit["final_url_sha256"], sha256_hex(final_url.as_bytes()));
+    for event in events {
+        let payload = journal.decrypt_payload(&event).expect("event payload");
+        assert!(!payload.to_string().contains("private-redirect-value"));
+    }
+    assert!(source.task.await.expect("source response")[0].starts_with("GET /start?view=full "));
+    assert!(
+        destination.task.await.expect("destination response")[0]
+            .starts_with("GET /finish?state=private-redirect-value ")
+    );
+}
+
+#[tokio::test]
+async fn every_redirect_hop_needs_a_grant_under_the_original_permit() {
+    let destination = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("destination");
+    let destination_url = format!("http://{}", destination.local_addr().expect("address"));
+    let middle = fixture(|_| vec![redirect(307, &destination_url)]).await;
+    let source = fixture(|_| vec![redirect(302, &middle.origin)]).await;
+    let (gateway, journal) = gateway(policy(&[&source.origin, &middle.origin]));
+    let error = gateway
+        .execute(get(&source.origin), &HttpExecutor::new())
+        .await
+        .expect_err("final origin is outside the permit");
+    assert!(error.to_string().contains("HTTP origin is not permitted"));
+    assert_eq!(
+        source.task.await.expect("authorized initial request").len(),
+        1
+    );
+    assert_eq!(
+        middle.task.await.expect("authorized middle request").len(),
+        1
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), destination.accept())
+            .await
+            .is_err()
+    );
+    let events = journal.read_global(1, 100).expect("events");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == "effect.release_requested.v1")
+    );
+}
+
+#[tokio::test]
+async fn a_final_origin_grant_does_not_authorize_an_unlisted_middle_hop() {
+    let destination = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("destination");
+    let destination_url = format!("http://{}", destination.local_addr().expect("address"));
+    let middle = TcpListener::bind(("127.0.0.1", 0)).await.expect("middle");
+    let middle_url = format!("http://{}", middle.local_addr().expect("address"));
+    let source = fixture(|_| vec![redirect(302, &middle_url)]).await;
+    let (gateway, _) = gateway(policy(&[&source.origin, &destination_url]));
+    let error = gateway
+        .execute(get(&source.origin), &HttpExecutor::new())
+        .await
+        .expect_err("middle origin is outside the permit");
+    assert!(error.to_string().contains("HTTP origin is not permitted"));
+    assert_eq!(
+        source.task.await.expect("authorized initial request").len(),
+        1
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), middle.accept())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

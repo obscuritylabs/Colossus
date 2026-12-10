@@ -33,6 +33,9 @@ when following a SAML redirect chain. HTTPS-to-HTTP downgrades, loops, invalid o
 missing locations, and chains exceeding the limit fail. The effect timeout covers the
 whole chain; the output bound applies to the final response body.
 
+Fetch uses the final request URL as the resource for post-effect authorization.
+The release audit record includes the requested and final URLs with queries and
+fragments removed, plus a SHA-256 digest of each complete URL.
 Fetch returns the final response body after quarantine and post-effect authorization.
 It does not retain cookies, execute JavaScript, submit forms, or complete interactive
 SAML login. Redirect query parameters are preserved, but errors do not expose redirect

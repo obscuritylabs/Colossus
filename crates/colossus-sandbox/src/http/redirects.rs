@@ -6,8 +6,6 @@ use reqwest::{
     header::{HeaderMap, LOCATION},
 };
 
-pub(super) const MAX_HTTP_URL_BYTES: usize = 8192;
-
 pub(super) fn is_redirect(status: StatusCode) -> bool {
     matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
@@ -50,7 +48,7 @@ impl RedirectChain {
             .to_str()
             .map_err(|_| adapter_failure("HTTP redirect Location is not valid text"))?
             .trim();
-        if location.is_empty() || location.len() > MAX_HTTP_URL_BYTES {
+        if location.is_empty() || location.len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure(
                 "HTTP redirect Location is empty or exceeds 8192 bytes",
             ));
@@ -59,7 +57,7 @@ impl RedirectChain {
             .join(location)
             .map_err(|_| adapter_failure("HTTP redirect Location is not a valid URL"))?;
         next.set_fragment(None);
-        if next.as_str().len() > MAX_HTTP_URL_BYTES {
+        if next.as_str().len() > MAX_HTTP_EFFECT_URL_BYTES {
             return Err(adapter_failure("HTTP redirect URL exceeds 8192 bytes"));
         }
         if current.scheme() == "https" && next.scheme() == "http" {

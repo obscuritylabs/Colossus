@@ -5,6 +5,8 @@ mod schema_disclosure;
 
 const DEFAULT_POLICY_INPUT_LIMIT: usize = 1024 * 1024;
 const DEFAULT_POST_EFFECT_POLICY_INPUT_LIMIT: usize = 8 * 1024 * 1024;
+/// Maximum URL size in bytes for a brokered HTTP effect or redirect.
+pub const MAX_HTTP_EFFECT_URL_BYTES: usize = 8192;
 pub(super) const PERMIT_LIFETIME_MS: i128 = 30_000;
 
 /// Minimum timeout that leaves the OCI helper enough time to confirm container cleanup.
@@ -181,6 +183,7 @@ pub struct ExecutionPermit {
     pub(super) authentication_tag: Vec<u8>,
     pub(super) obligations: PolicyObligations,
     pub(super) consumed: AtomicBool,
+    pub(super) http_response_url: Option<Arc<OnceLock<Url>>>,
 }
 
 impl ExecutionPermit {
@@ -207,6 +210,29 @@ impl ExecutionPermit {
     /// Obligations the receiving adapter must enforce inside its execution boundary.
     pub fn obligations(&self) -> &PolicyObligations {
         &self.obligations
+    }
+
+    /// Bind the final brokered HTTP response to the URL that supplied its quarantined body.
+    ///
+    /// Adapters must authorize each connection before sending a request. This one-time
+    /// record additionally verifies that the final URL fits the original permit before
+    /// the gateway can use it for release policy or audit.
+    pub fn record_http_response_url(&self, url: Url) -> Result<(), ExecutionError> {
+        let response_url = self.http_response_url.as_ref().ok_or_else(|| {
+            ExecutionError::Failed("permit does not accept HTTP response metadata".into())
+        })?;
+        if url.as_str().len() > MAX_HTTP_EFFECT_URL_BYTES
+            || url.fragment().is_some()
+            || !http_transport_authority_match(&self.obligations, url.as_str())
+                .is_ok_and(|matched| matched.is_some())
+        {
+            return Err(ExecutionError::Failed(
+                "final HTTP response URL is outside the permit".into(),
+            ));
+        }
+        response_url
+            .set(url)
+            .map_err(|_| ExecutionError::Failed("final HTTP response URL is already set".into()))
     }
 }
 

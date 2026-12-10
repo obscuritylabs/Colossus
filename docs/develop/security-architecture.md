@@ -363,8 +363,10 @@ within `network.maxRedirects` (default 10, maximum 20, zero disables following).
 is checked against the original permit's HTTP transport and destination obligations,
 then receives fresh DNS pinning and normal TLS verification. HTTPS-to-HTTP downgrades,
 cycles, malformed or ambiguous locations, and URLs over 8192 bytes fail closed. The
-gateway deadline covers the entire chain and only the bounded final body proceeds to
-post-effect release. Redirect URL query secrets are excluded from transport errors.
+gateway deadline covers the entire chain. The gateway authorizes release of the bounded
+body using the final URL as the policy resource, and records both the requested and
+final URLs without queries or fragments, together with digests of their complete forms.
+Redirect URL query secrets are excluded from transport errors and release audit records.
 Mutating or body-bearing requests, WORM audit exports, and other in-process adapter
 families retain redirect rejection; shared clients never enable reqwest's automatic
 redirect handling. Fetch does not carry cookies or perform browser/form authentication.
