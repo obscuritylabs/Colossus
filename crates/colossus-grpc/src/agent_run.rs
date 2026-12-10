@@ -1656,6 +1656,19 @@ async fn proto_update(
                 summary: activity.summary,
                 preview: activity.preview,
                 input: activity.input,
+                released_images: activity
+                    .released_images
+                    .into_iter()
+                    .map(|image| colossus_api_proto::v1alpha1::ToolActivityImage {
+                        artifact_id: image.artifact_id,
+                        file_name: image.file_name,
+                        media_type: image.media_type,
+                        size_bytes: image.size_bytes,
+                        sha256: image.sha256,
+                        width_pixels: image.width_pixels,
+                        height_pixels: image.height_pixels,
+                    })
+                    .collect(),
             })
         }
         CoreRunUpdateKind::Usage { usage } => run_update::Update::Usage(TokenUsage {

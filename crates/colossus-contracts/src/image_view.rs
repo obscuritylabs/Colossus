@@ -25,12 +25,19 @@ impl ImageViewOutput {
             return None;
         }
         let output: Self = serde_json::from_str(&result.output).ok()?;
-        if output.images.is_empty() || output.images.len() > 16 {
-            return None;
+        Self::valid_image_references(&output.images).then_some(output)
+    }
+
+    /// Check the common image count, byte budget, and viewable artifact metadata.
+    pub fn valid_image_references(images: &[ModelImageReference]) -> bool {
+        if images.is_empty() || images.len() > 16 {
+            return false;
         }
         let mut combined = 0_u64;
-        for image in &output.images {
-            let digest = image.artifact_id.strip_prefix("artifact-")?;
+        for image in images {
+            let Some(digest) = image.artifact_id.strip_prefix("artifact-") else {
+                return false;
+            };
             if digest.len() != 64
                 || !digest
                     .bytes()
@@ -58,13 +65,13 @@ impl ImageViewOutput {
                     "image/png" | "image/jpeg" | "image/webp"
                 )
             {
-                return None;
+                return false;
             }
-            combined = combined.checked_add(image.size_bytes)?;
+            combined += image.size_bytes;
             if combined > 32 * 1_048_576 {
-                return None;
+                return false;
             }
         }
-        Some(output)
+        true
     }
 }

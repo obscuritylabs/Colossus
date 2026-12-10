@@ -127,6 +127,7 @@ mod tests {
             summary: String::new(),
             input: None,
             preview: preview.map(str::to_owned),
+            released_images: Vec::new(),
         }
     }
 

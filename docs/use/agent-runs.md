@@ -118,6 +118,34 @@ placement with a working restricted evaluator.
 If your access profile pins individual actions, allow `code.output.release`
 so the runtime can return the cell's result under its disclosure policy.
 
+### Chain visual tools
+
+In a regular JavaScript cell, Hybrid and Code-only can expose
+`tools.browser` and `tools.computer` methods for eligible built-ins.
+Use `tools.describe("browser.snapshot")` or the corresponding tool name to
+look up its arguments. A method returns the ordinary tool result with parsed
+`.data` when the operation succeeds and returns JSON. For example, use a
+snapshot's current element reference for a click and take a fresh snapshot
+before the next action.
+
+Use the child results' `images` handles to select what the cell returns.
+This example assumes the script has obtained the current argument objects
+for the browser document and computer session.
+
+```javascript
+const page = await tools.browser.screenshot(browserDocument);
+const app = await tools.computer.screenshot(computerSession);
+return {
+  colossus_image_handles: [page.images[0], app.images[0]],
+  output: "Browser and application views for comparison",
+};
+```
+
+Select handles from the current cell in the order you want to display them.
+For a single image, `colossus_image_handle` also works. The model receives
+selected images on the next turn and needs image input support. The existing
+image count and byte limits apply.
+
 ### Use code with workspace operations only
 
 ```bash

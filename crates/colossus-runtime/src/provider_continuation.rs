@@ -397,16 +397,30 @@ impl GatewayModelProvider {
                 .extend_from_slice(&request.messages[canonical.len()..]);
             (replay, protected_count)
         } else {
-            if state.plan.binding
-                != self.request_binding(&resolved, route.reasoning_effort, request)?
-                || state.plan.context_binding_hash != fingerprint(&Vec::<ModelMessage>::new())?
-            {
-                return Err(ModelProviderError::Configuration(
+            let bindings_unavailable = || {
+                ModelProviderError::Configuration(
                     "legacy Messages replay cannot recover its original prepared request bindings"
                         .into(),
-                ));
+                )
+            };
+            if state.plan.context_binding_hash != fingerprint(&Vec::<ModelMessage>::new())? {
+                return Err(bindings_unavailable());
             }
             let mut replay = request.clone();
+            if state.plan.binding
+                != self.request_binding(&resolved, route.reasoning_effort, &replay)?
+            {
+                replay.tools = tool_scope
+                    .and_then(|scope| {
+                        colossus_agent::legacy_visual_replay_declarations(&request.tools, scope)
+                    })
+                    .ok_or_else(bindings_unavailable)?;
+                if state.plan.binding
+                    != self.request_binding(&resolved, route.reasoning_effort, &replay)?
+                {
+                    return Err(bindings_unavailable());
+                }
+            }
             let mut source = canonical[..state.plan.source_count].to_vec();
             if !route.capabilities.image_inputs {
                 colossus_tools::omit_unsupported_model_tool_images(&mut source);

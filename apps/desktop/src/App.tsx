@@ -287,6 +287,14 @@ const OperationsSurface = lazy(() =>
 );
 
 const FIXTURE_QUERY = new URLSearchParams(window.location.search);
+
+function fixtureImageSource() {
+  if (FIXTURE_QUERY.get("codeImages") === "1") return "code";
+  if (FIXTURE_QUERY.get("codeImages") === "text") return "code-text";
+  if (FIXTURE_QUERY.get("computerScreenshot") === "1") return "computer";
+  if (FIXTURE_QUERY.get("browserScreenshot") === "1") return "browser";
+  return undefined;
+}
 const FIXTURE_SCENARIO = FIXTURE_QUERY.get("fixture");
 const FIXTURE_MODE =
   import.meta.env.DEV &&
@@ -1000,11 +1008,7 @@ export default function App() {
           : FIXTURE_SCENARIO === "activity-comparison"
             ? FIXTURE_QUERY.get("imageViews") === "1"
               ? developmentFixtures().buildImageViewFixture(
-                  FIXTURE_QUERY.get("computerScreenshot") === "1"
-                    ? "computer"
-                    : FIXTURE_QUERY.get("browserScreenshot") === "1"
-                      ? "browser"
-                      : undefined,
+                  fixtureImageSource(),
                 )
               : developmentFixtures().buildActivityComparisonFixture()
             : FIXTURE_SCENARIO === "plan-workflow"
@@ -7073,11 +7077,7 @@ export default function App() {
                 return Promise.resolve(
                   developmentFixtures().buildImageViewActivityFixture(
                     request,
-                    FIXTURE_QUERY.get("computerScreenshot") === "1"
-                      ? "computer"
-                      : FIXTURE_QUERY.get("browserScreenshot") === "1"
-                        ? "browser"
-                        : undefined,
+                    fixtureImageSource(),
                   ),
                 );
               let liveActivityCount = 0;

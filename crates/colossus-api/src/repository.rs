@@ -2518,6 +2518,20 @@ fn validate_update(run: &Run, kind: &RunUpdateKind) -> ApiResult<()> {
             if let Some(preview) = &activity.preview {
                 bounded_text(preview, "update.tool_activity.preview", 65_536, false)?;
             }
+            if !activity.released_images.is_empty()
+                && (activity.tool_name != "code.exec"
+                    || activity.state != crate::ToolActivityState::Completed
+                    || activity.parent_call_id.is_some()
+                    || !colossus_contracts::ImageViewOutput::valid_image_references(
+                        &activity.released_images,
+                    ))
+            {
+                return Err(ApiError::invalid(
+                    ApiErrorReason::InvalidArgument,
+                    "update.tool_activity.released_images",
+                    "expected released image references from a completed code cell",
+                ));
+            }
         }
         RunUpdateKind::Usage { usage } => {
             if usage

@@ -24,6 +24,7 @@ mod replay_admission {
         pub(super) provider: GatewayModelProvider,
         pub(super) context: ExecutionContext,
         pub(super) request: ModelRequest,
+        journal: Arc<dyn EventJournal>,
     }
 
     fn fixture() -> Fixture {
@@ -131,7 +132,7 @@ mod replay_admission {
             .unwrap(),
         );
         let gateway = Arc::new(EffectGateway::new(
-            journal,
+            journal.clone(),
             Arc::new(BuiltInPolicy::offline_default()),
             Arc::new(DenyApproval),
             SafetyKernel::new(["provider.call".into()]),
@@ -258,6 +259,7 @@ mod replay_admission {
                 provider,
                 context,
                 request,
+                journal,
             };
         }
         let settlement = provider
@@ -294,6 +296,7 @@ mod replay_admission {
             provider,
             context,
             request,
+            journal,
         }
     }
 
@@ -700,6 +703,73 @@ mod replay_admission {
         };
         tools.push(cell);
         tools
+    }
+
+    #[test]
+    fn hash_only_replay_recovers_the_bound_declaration_before_visual_helpers() {
+        let eligible = colossus_tools::model_definitions(
+            &colossus_tools::StaticToolRegistry::builtins(
+                &["browser.snapshot", "computer.screenshot"].map(str::to_owned),
+            )
+            .unwrap(),
+        );
+        let interface = ToolInterface::CodeOnly;
+        let scope = ProviderReplayToolScope {
+            interface,
+            eligible: &eligible,
+        };
+        let current = colossus_agent::project_tool_interface(&eligible, interface);
+        let original = colossus_agent::legacy_visual_replay_declarations(&current, scope).unwrap();
+        let fixture = fixture_with_tools(
+            "",
+            "instructions from the original Code Mode turn",
+            eligible.iter().map(|tool| tool.name.clone()).collect(),
+            original.clone(),
+            ModelToolCall {
+                call_id: "original-cell".into(),
+                name: "code.exec".into(),
+                arguments: json!({"code":"return 'already completed'"}),
+            },
+            true,
+        );
+        let mut saved = fixture
+            .provider
+            .continuations
+            .load("replay-session")
+            .unwrap()
+            .unwrap();
+        saved.replay_request = None;
+        saved.replay_child_tools = None;
+        saved.route_binding.clear();
+        let events = fixture
+            .provider
+            .continuations
+            .settlement_events(&saved, &fixture.context)
+            .unwrap();
+        fixture.journal.append_batch(events).unwrap();
+
+        let current = ModelRequest {
+            tools: current,
+            ..fixture.request
+        };
+        let select = |request: &ModelRequest| {
+            fixture.provider.continuation_request_with_tool_scope(
+                "primary",
+                request,
+                &fixture.context,
+                &WorkflowAgentOptions::default(),
+                false,
+                scope,
+            )
+        };
+        let Some(ProviderContinuationRequest::Exact { request, .. }) = select(&current).unwrap()
+        else {
+            panic!("expected exact replay with the retained binding");
+        };
+        assert_eq!(request.tools, original);
+        let mut changed = current.clone();
+        changed.instructions.push_str(" changed");
+        assert!(select(&changed).is_err());
     }
 
     #[test]

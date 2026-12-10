@@ -48,6 +48,10 @@ impl CodeModeEvaluator for ScriptedCells {
         _control: &RunControl,
     ) -> Result<String, ToolError> {
         use CodeModeOperation::*;
+        let visual_input = visual_fixture_input(source, broker).await?;
+        let source = visual_input
+            .as_ref()
+            .map_or(source, |input| input["code"].as_str().unwrap());
         match source {
             "no_request_exception" => Err(ToolError::Failed("unreleased input text".into())),
             "after_child_exception" => {
@@ -225,6 +229,32 @@ impl CodeModeEvaluator for ScriptedCells {
             "foreign_image" => {
                 Ok(json!({"colossus_image_handle":"unknown","output":"not released"}).to_string())
             }
+            "visual_pair" | "visual_pair_invalid" | "visual_pair_duplicate" => {
+                assert_eq!(
+                    visual_input.as_ref().unwrap()["namespaces"],
+                    json!({"browser":["screenshot"],"computer":["screenshot"]})
+                );
+                let mut handles = Vec::new();
+                for name in ["browser.screenshot", "computer.screenshot"] {
+                    let result = broker
+                        .request(Call {
+                            name: name.into(),
+                            arguments: super::image_continuation::capture_arguments(name),
+                        })
+                        .await?;
+                    handles.push(result["images"][0].clone());
+                }
+                handles.reverse();
+                match source {
+                    "visual_pair_invalid" => handles[1] = json!("unknown"),
+                    "visual_pair_duplicate" => handles[1] = handles[0].clone(),
+                    _ => {}
+                }
+                Ok(
+                    json!({"colossus_image_handles": handles, "output": "selected pair"})
+                        .to_string(),
+                )
+            }
             "plan" => {
                 let ProviderEvent::ToolCallRequested {
                     name, arguments, ..
@@ -253,6 +283,21 @@ impl CodeModeEvaluator for ScriptedCells {
             _ => panic!("unknown script"),
         }
     }
+}
+
+async fn visual_fixture_input(
+    source: &str,
+    broker: &mut dyn CodeModeBroker,
+) -> Result<Option<Value>, ToolError> {
+    if source != include_str!("../code_mode/visual.js") {
+        return Ok(None);
+    }
+    broker
+        .request(CodeModeOperation::Describe {
+            name: colossus_ports::CODE_VISUAL_INPUT.into(),
+        })
+        .await
+        .map(Some)
 }
 
 fn cell(id: &str, source: &str) -> ProviderEvent {
@@ -987,4 +1032,82 @@ async fn only_an_explicit_cell_local_image_handle_promotes_a_typed_artifact() {
             .any(|m| m.tool_call_id.as_deref() == Some("foreign")
                 && m.content.contains("not released to this cell"))
     );
+}
+
+#[tokio::test]
+async fn code_only_returns_ordered_browser_and_computer_images_or_rejects_the_whole_selection() {
+    use super::image_continuation::{ImageProvider, ReleasedScreenshot};
+
+    struct MixedScreenshots;
+
+    #[async_trait]
+    impl ToolExecutor for MixedScreenshots {
+        async fn execute(
+            &self,
+            call: ToolCall,
+            context: ExecutionContext,
+        ) -> Result<ToolResult, ToolError> {
+            let name = match call.name.as_str() {
+                "browser.screenshot" => "browser.screenshot",
+                "computer.screenshot" => "computer.screenshot",
+                _ => panic!("unexpected visual child"),
+            };
+            ReleasedScreenshot {
+                name,
+                size_bytes: 128,
+            }
+            .execute(call, context)
+            .await
+        }
+    }
+
+    let provider = Arc::new(ImageProvider {
+        images: true,
+        inner: ScriptedProvider::new(vec![
+            turn(vec![
+                cell("pair", "visual_pair"),
+                cell("invalid", "visual_pair_invalid"),
+                cell("duplicate", "visual_pair_duplicate"),
+            ]),
+            done(),
+        ]),
+    });
+    with_cells(
+        provider.clone(),
+        Arc::new(MixedScreenshots),
+        &["browser.screenshot", "computer.screenshot"],
+        ToolInterface::CodeOnly,
+    )
+    .run("primary", "instructions", "compare screenshots", 2)
+    .await
+    .unwrap();
+
+    let requests = provider.inner.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].tools.len(), 1);
+    let media: Vec<_> = requests[1]
+        .messages
+        .iter()
+        .filter(|message| message.role == ModelMessageRole::ToolObservation)
+        .collect();
+    assert_eq!(media.len(), 1);
+    assert_eq!(media[0].tool_call_id.as_deref(), Some("pair"));
+    assert_eq!(
+        media[0]
+            .content
+            .images()
+            .map(|image| image.file_name.as_str())
+            .collect::<Vec<_>>(),
+        ["computer-screenshot.png", "browser-screenshot.png"]
+    );
+    assert!(requests[1].messages.iter().any(|message| {
+        message.tool_call_id.as_deref() == Some("duplicate")
+            && message
+                .content
+                .contains("select each image handle only once")
+    }));
+    assert!(requests[1].messages.iter().any(|message| {
+        message.tool_call_id.as_deref() == Some("invalid")
+            && message.content.contains("not released to this cell")
+    }));
 }

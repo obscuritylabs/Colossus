@@ -2288,6 +2288,7 @@ fn public_child_event(
         }
         activity.parent_call_id = Some(child.outer_call_id);
         activity.child_ordinal = Some(child.ordinal);
+        activity.released_images.clear();
     }
     update
 }
@@ -2318,6 +2319,7 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
                     summary: "validated tool call requested".into(),
                     input: None,
                     preview: None,
+                    released_images: Vec::new(),
                 },
             },
             ProviderEvent::FinalOutput { .. } => RunUpdateKind::Notice {
@@ -2377,11 +2379,19 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
                     summary: format!("tool execution started at turn {turn}"),
                     input,
                     preview: None,
+                    released_images: Vec::new(),
                 },
             }
         }
         RunEvent::ToolCompleted { turn, result, .. } => {
             let preview = released_tool_preview(&result);
+            let mut released_images = Vec::new();
+            if result.name == "code.exec"
+                && result.exit_code == 0
+                && colossus_contracts::ImageViewOutput::valid_image_references(&result.images)
+            {
+                released_images = result.images;
+            }
             RunUpdateKind::ToolActivity {
                 activity: ToolActivity {
                     parent_call_id: None,
@@ -2400,6 +2410,7 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
                     },
                     input: None,
                     preview,
+                    released_images,
                 },
             }
         }
@@ -2413,6 +2424,7 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
                 summary: format!("tool execution was cancelled before start at turn {turn}"),
                 input: None,
                 preview: None,
+                released_images: Vec::new(),
             },
         },
         RunEvent::SubagentUpdated { job } => {
@@ -2440,6 +2452,7 @@ fn public_event(event: RunEvent) -> RunUpdateKind {
                     ),
                     input: None,
                     preview,
+                    released_images: Vec::new(),
                 },
             }
         }
@@ -3889,6 +3902,66 @@ mod tests {
         );
         assert_eq!(released_command_output(&preview), Some(preview.clone()));
         assert!(preview.is_char_boundary(preview.len()));
+    }
+
+    #[test]
+    fn code_cell_activity_previews_only_verified_images_from_the_outer_result() {
+        let image = colossus_contracts::ModelImageReference {
+            artifact_id: format!("artifact-{}", "a".repeat(64)),
+            file_name: "before.png".into(),
+            media_type: "image/png".into(),
+            size_bytes: 128,
+            sha256: "b".repeat(64),
+            width_pixels: 32,
+            height_pixels: 24,
+            detail: Default::default(),
+        };
+        let completion = |images, exit_code| RunEvent::ToolCompleted {
+            turn: 1,
+            result: ToolResult {
+                call_id: "visual-cell".into(),
+                name: "code.exec".into(),
+                exit_code,
+                output: serde_json::json!({"images":[image]}).to_string(),
+                images,
+            },
+            duration_seconds: 0.0,
+            elapsed_seconds: 0.0,
+        };
+        let RunUpdateKind::ToolActivity { activity } = public_event(completion(Vec::new(), 0))
+        else {
+            panic!("tool activity");
+        };
+        assert!(activity.preview.unwrap().contains("before.png"));
+        assert!(activity.released_images.is_empty());
+
+        let after = colossus_contracts::ModelImageReference {
+            artifact_id: format!("artifact-{}", "c".repeat(64)),
+            file_name: "after.png".into(),
+            ..image.clone()
+        };
+        let images = vec![image.clone(), after];
+        let RunUpdateKind::ToolActivity { activity } = public_event(completion(images.clone(), 0))
+        else {
+            panic!("tool activity");
+        };
+        assert_eq!(activity.released_images, images);
+
+        let child = colossus_contracts::CodeCellLineage {
+            cell_id: "cell".into(),
+            outer_call_id: "outer".into(),
+            ordinal: 1,
+            child_tool: "code.exec".into(),
+        };
+        for update in [
+            public_event(completion(images.clone(), 1)),
+            public_child_event(completion(images, 0), Some(child)),
+        ] {
+            let RunUpdateKind::ToolActivity { activity } = update else {
+                panic!("tool activity");
+            };
+            assert!(activity.released_images.is_empty());
+        }
     }
 
     #[test]

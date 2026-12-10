@@ -409,6 +409,9 @@ pub struct ToolActivity {
     /// Optional bounded preview of successful output released by post-effect policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// Verified image artifacts explicitly returned by a completed Code Mode cell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released_images: Vec<colossus_contracts::ModelImageReference>,
 }
 
 /// Normalized provider token accounting.

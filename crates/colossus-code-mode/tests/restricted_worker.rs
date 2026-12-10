@@ -6,6 +6,9 @@ use colossus_ports::{
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
+#[path = "restricted_worker/visual.rs"]
+mod visual;
+
 #[derive(Default)]
 struct Broker {
     calls: Vec<String>,
@@ -80,6 +83,7 @@ fn main() -> ExitCode {
         assert!(matches!(evaluator.evaluate(&execution, spoof, &mut broker, &control).await, Err(ToolError::Failed(_))));
         assert!(matches!(evaluator.evaluate(&execution, "while (true) {}", &mut broker, &control).await, Err(ToolError::CodeComputeBudgetExceeded)));
         assert_eq!(broker.calls, ["fixture.read"]);
+        visual::chain_through_guest(&evaluator, &execution, &control).await;
         #[cfg(target_os = "linux")]
         legacy_host_observes_a_known_failure_after_a_settled_child().await;
     });

@@ -97,6 +97,64 @@ async fn both_versions_accept_normal_results_and_legacy_failure_text_stays_gener
 }
 
 #[tokio::test]
+async fn visual_setup_keeps_the_operation_budget_and_has_no_effect_to_settle() {
+    let mut wire = Vec::new();
+    write_sync(&mut wire, &FromWorker::Ready { version: 2 }).unwrap();
+    write_sync(
+        &mut wire,
+        &FromWorker::Request {
+            id: 1,
+            operation: CodeModeOperation::Describe {
+                name: colossus_ports::CODE_VISUAL_INPUT.into(),
+            },
+        },
+    )
+    .unwrap();
+    let mut broker = CountChildren::default();
+    let result = evaluate_stream(
+        wire.as_slice(),
+        Vec::new(),
+        "fixture",
+        &mut broker,
+        &RunControl::default(),
+    )
+    .await;
+    assert!(matches!(result, Err(ToolError::Failed(_))));
+    assert_eq!(broker.0, 1);
+
+    for id in 2..=65 {
+        write_sync(
+            &mut wire,
+            &FromWorker::Request {
+                id,
+                operation: CodeModeOperation::Load {
+                    key: "state".into(),
+                },
+            },
+        )
+        .unwrap();
+    }
+    write_sync(
+        &mut wire,
+        &FromWorker::Done {
+            output: "full budget".into(),
+        },
+    )
+    .unwrap();
+    broker.0 = 0;
+    let result = evaluate_stream(
+        wire.as_slice(),
+        Vec::new(),
+        "fixture",
+        &mut broker,
+        &RunControl::default(),
+    )
+    .await;
+    assert_eq!(result.unwrap(), "full budget");
+    assert_eq!(broker.0, 65);
+}
+
+#[tokio::test]
 async fn only_an_announced_v2_worker_can_send_a_typed_budget_terminal() {
     let (result, count, _) = exchange(2, true, FromWorker::ComputeBudgetExceeded {}).await;
     assert!(matches!(result, Err(ToolError::CodeComputeBudgetExceeded)));

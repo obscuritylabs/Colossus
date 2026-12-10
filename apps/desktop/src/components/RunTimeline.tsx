@@ -466,12 +466,17 @@ function ToolActivityItem({
           images={images}
           createdAt={latest.createdAt}
           load={onLoadViewedImage}
+          caption={
+            activity.toolName === "code.exec" ? activity.preview : undefined
+          }
           screenshot={
             activity.toolName === "computer.screenshot"
               ? "computer"
               : activity.toolName.startsWith("browser.screenshot")
                 ? "browser"
-                : undefined
+                : activity.toolName === "code.exec"
+                  ? "code"
+                  : undefined
           }
         />
       </Suspense>

@@ -113,6 +113,24 @@ for inspection.
 Windows may require you to bring the selected app forward before input can begin.
 Colossus respects this foreground restriction and asks for help when focus is refused.
 
+## Chain visual tools in Code Mode
+
+Choose **Hybrid** or **Code-only** in the run's tool interface. When the run can
+use the owned browser or Windows computer control, the agent can call methods
+such as `tools.browser.snapshot(args)` and `tools.computer.screenshot(args)` in
+one JavaScript cell. Each call uses the same arguments, approvals, and
+observation requirements as the corresponding tool. The script can use the
+returned page and accessibility data to decide its next action.
+
+With an image-capable model, a cell can return selected screenshots for the
+next model turn. Desktop also shows those images in the conversation and
+in the **Result** tab in Activity. The agent can keep intermediate observations
+in the script and return a short caption with the images.
+
+[App Shots](work.md#capture-another-windows-app) enter the run when you capture,
+attach, and send them. For browser automation, Code Mode uses the browser
+session granted to the agent, including a page you hand over explicitly.
+
 ## Artifacts
 
 **Artifacts** previews files released by the current thread. Switch between artifact tabs to inspect output without leaving Work. **Library** in the left navigation shows metadata for released artifacts across the current Desktop session. A file appears only after the runtime has released it; an unreleased tool result does not automatically become a Desktop artifact.
