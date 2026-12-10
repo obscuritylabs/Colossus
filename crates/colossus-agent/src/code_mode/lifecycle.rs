@@ -3,7 +3,7 @@
 
 use super::*;
 use colossus_ports::{CodeModeEvaluator, CodeModeExecution};
-use colossus_tools::CodeCellRequest;
+use colossus_tools::{CodeCellRequest, WorkspaceCellRequest};
 use std::time::Duration;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -28,13 +28,25 @@ fn closed() -> ToolError {
     ToolError::Denied("code cell owner ended".into())
 }
 
+enum CellInput<'a> {
+    JavaScript(&'a str),
+    Workspace(WorkspaceCellRequest),
+}
+
+enum CellExecution {
+    JavaScript {
+        worker: JoinHandle<Result<String, ToolError>>,
+        requests: mpsc::Receiver<Message>,
+    },
+    Command(Value),
+}
+
 struct ActiveCell {
     id: String,
     outer_call_id: String,
     eligible: Vec<ModelToolDefinition>,
     progress: CellProgress,
-    worker: JoinHandle<Result<String, ToolError>>,
-    requests: mpsc::Receiver<Message>,
+    execution: CellExecution,
     journal: Arc<dyn EventJournal>,
     context: ExecutionContext,
     version: u64,
@@ -45,7 +57,9 @@ impl Drop for ActiveCell {
     fn drop(&mut self) {
         // Only isolated computation or a request awaiting host acknowledgement can
         // be in this task. Effect futures never travel through the channel.
-        self.worker.abort();
+        if let CellExecution::JavaScript { worker, .. } = &self.execution {
+            worker.abort();
+        }
         if self.version != 0 && !self.closed {
             // The original admission remains durable even if the store becomes
             // unavailable during host teardown. Never claim a guest effect was cancelled.
@@ -67,9 +81,9 @@ impl ActiveCell {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn spawn(
+    fn start(
         evaluator: Arc<dyn CodeModeEvaluator>,
-        source: String,
+        input: CellInput<'_>,
         outer: &ToolCall,
         context: &ExecutionContext,
         eligible: &[ModelToolDefinition],
@@ -77,25 +91,40 @@ impl ActiveCell {
         control: RunControl,
         journal: Arc<dyn EventJournal>,
     ) -> Result<Self, ToolError> {
-        let (send, requests) = mpsc::channel(1);
         let id = Uuid::now_v7().to_string();
-        let execution = CodeModeExecution {
-            run_id: context.run_id.clone().ok_or_else(closed)?,
-            cell_id: id.clone(),
+        let run_id = context.run_id.clone().ok_or_else(closed)?;
+        let spawn_evaluator = |source: &str| {
+            let (send, requests) = mpsc::channel(1);
+            let execution = CodeModeExecution {
+                run_id,
+                cell_id: id.clone(),
+            };
+            let source = source.to_owned();
+            let worker = tokio::spawn(async move {
+                evaluator
+                    .evaluate(&execution, &source, &mut WorkerBroker(send), &control)
+                    .await
+            });
+            CellExecution::JavaScript { worker, requests }
         };
-        let worker = tokio::spawn(async move {
-            evaluator
-                .evaluate(&execution, &source, &mut WorkerBroker(send), &control)
-                .await
-        });
+        let (execution, workspace) = match input {
+            CellInput::JavaScript(source) => (spawn_evaluator(source), None),
+            CellInput::Workspace(request) if request.input.is_object() => (
+                CellExecution::Command(request.input),
+                Some(workspace::WorkspaceState::for_command(request.target)),
+            ),
+            CellInput::Workspace(request) => {
+                (spawn_evaluator(workspace::DRIVER), Some(request.into()))
+            }
+        };
         let mut cell = Self {
             id,
             outer_call_id: outer.call_id.clone(),
             eligible: eligible.to_vec(),
-            worker,
-            requests,
+            execution,
             progress: CellProgress {
                 state: state.clone(),
+                workspace,
                 ..Default::default()
             },
             journal,
@@ -161,6 +190,22 @@ impl ActiveCell {
             run,
             progress: &mut self.progress,
         };
+        let (worker, requests) = match &mut self.execution {
+            CellExecution::Command(arguments) => {
+                // Structured commands contain no guest source. Run on the owning turn
+                // through the same broker, then settle and release as an ordinary cell.
+                let result = broker
+                    .request(workspace::command(std::mem::take(arguments)))
+                    .await;
+                if let Some(terminal) = broker.progress.terminal.take() {
+                    return Err(terminal);
+                }
+                return result
+                    .map(|output| Some(output.to_string()))
+                    .map_err(|_| ToolError::Failed("code cell execution failed".into()));
+            }
+            CellExecution::JavaScript { worker, requests } => (worker, requests),
+        };
         let deadline = async {
             if let Some(ms) = wait {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
@@ -175,7 +220,7 @@ impl ActiveCell {
             }
             tokio::select! {
                 biased;
-                result = &mut self.worker => {
+                result = &mut *worker => {
                     return match result {
                         Ok(evaluated) => evaluated.map(Some),
                         Err(_) if broker.progress.ordinal != 0 => Err(ToolError::OutcomeUnknown(
@@ -186,7 +231,7 @@ impl ActiveCell {
                 }
                 () = control.interrupted() => return Err(closed()),
                 () = &mut deadline => return Ok(None),
-                request = self.requests.recv(), if !self.requests.is_closed() || !self.requests.is_empty() => {
+                request = requests.recv(), if !requests.is_closed() || !requests.is_empty() => {
                     if let Some((request, response)) = request {
                         if response.is_closed() {
                             continue;
@@ -229,8 +274,10 @@ impl CodeCells {
             .as_ref()
             .ok_or_else(|| ToolError::Denied("isolated evaluator unavailable".into()))?;
         let (new_cell, wait) = match op {
-            CodeCellRequest::Start(source) => (Some((source, None, true)), None),
-            CodeCellRequest::Execute(source) => (Some((source, None, false)), None),
+            CodeCellRequest::Start(source) => (Some((CellInput::JavaScript(source), true)), None),
+            CodeCellRequest::Execute(source) => {
+                (Some((CellInput::JavaScript(source), false)), None)
+            }
             CodeCellRequest::Workspace(request) => {
                 if run
                     .workspace
@@ -241,7 +288,7 @@ impl CodeCells {
                         "workspace requires eligible shell.run".into(),
                     ));
                 }
-                (Some((workspace::DRIVER, Some(request.into()), false)), None)
+                (Some((CellInput::Workspace(request), false)), None)
             }
             CodeCellRequest::Wait(id, ms) => {
                 self.check_owner(id)?;
@@ -256,7 +303,7 @@ impl CodeCells {
                 return Ok(status(outer, id, "cancelled"));
             }
         };
-        if let Some((source, workspace, background)) = new_cell {
+        if let Some((input, background)) = new_cell {
             if let Some(cell) = &self.active {
                 // Repeat only the opaque identifier already disclosed to this owner.
                 let wait = json!({"op":"wait", "cell_id":cell.id});
@@ -268,9 +315,9 @@ impl CodeCells {
             if control.is_cancelled() {
                 return Err(closed());
             }
-            let mut cell = ActiveCell::spawn(
+            let cell = ActiveCell::start(
                 evaluator.clone(),
-                source.into(),
+                input,
                 outer,
                 context,
                 eligible,
@@ -278,7 +325,6 @@ impl CodeCells {
                 control.clone(),
                 service.journal.clone(),
             )?;
-            cell.progress.workspace = workspace;
             let started = status(outer, &cell.id, "running");
             self.active = Some(cell);
             if background {
@@ -286,13 +332,14 @@ impl CodeCells {
             }
         }
         let mut cell = self.active.take().expect("active cell");
+        let interface = run.interface;
         let result = cell
             .pump(service, context, eligible, control, run, wait)
             .await;
         let evaluated = match result {
             Err(error @ (ToolError::Failed(_) | ToolError::CodeComputeBudgetExceeded)) => {
                 cell.record("failed", true)?;
-                let (category, diagnostic) = cell.progress.failure_diagnostic(&error);
+                let (category, diagnostic) = cell.progress.failure_diagnostic(&error, interface);
                 service
                     .release_code_output(
                         &diagnostic,
@@ -375,7 +422,11 @@ impl CodeCells {
 }
 
 impl CellProgress {
-    fn failure_diagnostic(&self, error: &ToolError) -> (&'static str, String) {
+    fn failure_diagnostic(
+        &self,
+        error: &ToolError,
+        interface: ToolInterface,
+    ) -> (&'static str, String) {
         // Raw worker and adapter errors can contain unreleased tool data.
         let (category, mut message) = if matches!(error, ToolError::CodeComputeBudgetExceeded) {
             (
@@ -387,6 +438,10 @@ impl CellProgress {
             if let Some(hint) = self.last_catalog_hint {
                 message.push_str(". ");
                 message.push_str(hint);
+            } else if self.workspace.is_some() {
+                message.push_str(". Check the workspace operation and the arguments in the code.exec declaration. workspace.exec returns {stdout, stderr, exit_code, truncated}. Explicitly return the needed value from JavaScript cells.");
+            } else if interface == ToolInterface::WorkspaceOnly {
+                message.push_str(". A plain cell runs JavaScript with load and store. Use the code.exec declaration for the workspace operations available on this turn.");
             } else if self.settled_children != 0 {
                 message.push_str(". Each tools.call result has {output: string, exit_code, images}. File text is r.output. Process that string and explicitly return the selected value.");
             } else if self.operations == 0 {

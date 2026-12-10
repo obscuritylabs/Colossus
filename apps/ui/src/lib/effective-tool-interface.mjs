@@ -10,6 +10,7 @@ export function effectiveToolInterfaceProfile(
   profile,
   modelToolCalls,
   codeModeAvailable = true,
+  workspaceOnlyAvailable = true,
 ) {
   if (!profile) return undefined;
   if (modelToolCalls === false || !codeModeAvailable) {
@@ -24,16 +25,34 @@ export function effectiveToolInterfaceProfile(
         : "The selected model cannot call tools.",
     };
   }
+  let effective = profile;
   if (modelToolCalls && profile.modelOverrideInterfaces?.length) {
-    return {
+    const allowed = profile.modelOverrideInterfaces;
+    const restricted = ["direct", "hybrid", "code_only"].some(
+      (value) => !allowed.includes(value),
+    );
+    effective = {
       role: profile.role,
       defaultInterface: profile.defaultInterface,
-      allowedInterfaces: profile.modelOverrideInterfaces,
-      modelOverrideInterfaces: profile.modelOverrideInterfaces,
-      ...(profile.modelOverrideInterfaces.length < 3
+      allowedInterfaces: allowed,
+      modelOverrideInterfaces: allowed,
+      ...(restricted
         ? { unavailableReason: "The operator has restricted tool interfaces." }
         : {}),
     };
   }
-  return profile;
+  if (
+    workspaceOnlyAvailable ||
+    !effective.allowedInterfaces.includes("workspace_only")
+  ) {
+    return effective;
+  }
+  return {
+    ...effective,
+    allowedInterfaces: effective.allowedInterfaces.filter(
+      (value) => value !== "workspace_only",
+    ),
+    unavailableReason:
+      "Workspace-only is available for Execute runs without a Goal strategy.",
+  };
 }

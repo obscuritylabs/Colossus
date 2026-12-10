@@ -22,9 +22,12 @@ pub(crate) fn tool_grant(runtime: &ManagedRuntimeConfig) -> Vec<String> {
         .find(|field| field.field_id == "agent.allowedToolInterfaces")
         .is_none_or(|field| {
             field.value.as_array().is_some_and(|interfaces| {
-                interfaces
-                    .iter()
-                    .any(|value| matches!(value.as_str(), Some("hybrid" | "code_only")))
+                interfaces.iter().any(|value| {
+                    matches!(
+                        value.as_str(),
+                        Some("hybrid" | "code_only" | "workspace_only")
+                    )
+                })
             })
         });
     let code = permits_interface

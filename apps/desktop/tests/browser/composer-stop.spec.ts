@@ -59,10 +59,13 @@ test("each queued and immediate run captures its own tool interface", async ({
   const effective = page.locator(".run-tool-interface");
   await expect(selector).toContainText("Default");
   await selector.press("Enter");
-  await page.getByRole("option", { name: "Code only", exact: true }).click();
-  await prompt.fill("Queue one run with Code only");
+  await page
+    .getByRole("option", { name: "Workspace only", exact: true })
+    .click();
+  await expect(selector).toHaveAccessibleDescription("Workspace only");
+  await prompt.fill("Queue one run with Workspace only");
   await page.getByRole("button", { name: "Add message to Next up" }).click();
-  await expect(queue).toContainText("Code only");
+  await expect(queue).toContainText("Workspace only");
   await expect(selector).toContainText("Default");
 
   await selector.click();
@@ -74,7 +77,7 @@ test("each queued and immediate run captures its own tool interface", async ({
     .click();
   await queue.getByRole("button", { name: "Resume queue" }).click();
   await expect(queue).toHaveCount(0);
-  await expect(effective).toContainText("Code only");
+  await expect(effective).toContainText("Workspace only");
   await expect(selector).toContainText("Tools · Hybrid");
 
   await prompt.fill("Use a different interface for the next run");
@@ -101,6 +104,9 @@ test("tool interface choices follow the runtime's role preferences", async ({
   ).toBeEnabled();
   await expect(
     page.getByRole("option", { name: "Code only", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("option", { name: "Workspace only", exact: true }),
   ).toBeDisabled();
 
   await page.goto("/?fixture=interaction-question&codeMode=missing-profiles");

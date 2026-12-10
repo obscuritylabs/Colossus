@@ -786,7 +786,7 @@ const FIELD_DESCRIPTORS: ManagedFieldDescriptor[] = [
       "direct",
       "medium",
     ),
-    options: ["direct", "hybrid", "code_only"],
+    options: ["direct", "hybrid", "code_only", "workspace_only"],
     advanced: false,
   },
   {
@@ -794,7 +794,7 @@ const FIELD_DESCRIPTORS: ManagedFieldDescriptor[] = [
       "agent.allowedToolInterfaces",
       "Agent",
       "Allowed tool interfaces",
-      "Enter one permitted interface per line: direct, hybrid or code_only. Include the default and each role override.",
+      "Enter one of direct, hybrid, code_only, or workspace_only per line. Include the default and each role override.",
       "string_list",
       ["direct", "hybrid", "code_only"],
       "medium",

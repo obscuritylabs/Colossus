@@ -1,6 +1,7 @@
 use super::*;
 use colossus_contracts::{CodeWorkspaceTarget, ModelToolDefinition};
 use colossus_ports::ProviderReplayToolScope;
+use colossus_tools::CODE_EXEC;
 use sha2::{Digest as _, Sha256};
 mod replay;
 
@@ -31,6 +32,7 @@ fn outer(arguments: Value) -> ToolCall {
 fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research() {
     let valid = [
         json!({"op":"workspace","code":"x".repeat(65536)}),
+        json!({"op":"workspace","code":"return workspace.inputs[0];","inputs":["quote \" and backslash \\ then\nnew line"]}),
         json!({"op":"workspace","argv":["a"],"justification":"test"}),
         json!({"op":"workspace","argv":["a"],"justification":"test","network":true}),
         json!({"op":"workspace","target":"host","command":"test","justification":"test"}),
@@ -50,8 +52,13 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
     }
     let invalid = [
         json!({"op":"workspace","code":"é".repeat(32769)}),
+        json!({"op":"workspace","code":"x","inputs":[0]}),
+        json!({"op":"workspace","code":"x","inputs":["é".repeat(32768), "x"]}),
+        json!({"op":"workspace","code":format!("/*{}*/", "\r\n".repeat(16000)),"inputs":["\r\n".repeat(14000)]}),
+        json!({"op":"workspace","code":"x","inputs":vec![""; 17]}),
         json!({"op":"workspace","target":"ambient","code":"x"}),
         json!({"op":"workspace","argv":["a"]}),
+        json!({"op":"workspace","argv":["a"],"justification":"test","inputs":["x"]}),
         json!({"op":"workspace","argv":["a"],"justification":"  "}),
         json!({"op":"workspace","code":"x","argv":["a"],"justification":"test"}),
         json!({"op":"workspace","command":"x","argv":["a"],"justification":"test"}),
@@ -60,10 +67,56 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
         json!({"op":"workspace","command":"x","justification":"test","network":"true"}),
         json!({"op":"workspace","argv":["a"],"justification":"test","yield_time_ms":0}),
         json!({"op":"start","code":"x","target":"host"}),
+        json!({"op":"start","code":"x","inputs":["x"]}),
     ];
     for arguments in invalid {
         assert!(colossus_tools::code_cell_request(&outer(arguments)).is_err());
     }
+}
+
+#[test]
+fn workspace_text_inputs_require_the_actual_scoped_declaration() {
+    let interface = ToolInterface::WorkspaceOnly;
+    let registry = StaticToolRegistry::builtins(&["shell.run".into()]).unwrap();
+    let eligible = colossus_tools::model_definitions(&registry);
+    let scope = Some(ProviderReplayToolScope {
+        interface,
+        eligible: &eligible,
+    });
+    let definitions = |target| {
+        with_cells(
+            Arc::new(ScriptedProvider::new(vec![])),
+            Arc::new(WorkspaceChildren::default()),
+            &["shell.run"],
+            interface,
+        )
+        .with_code_workspace(Arc::new(Placement(target)))
+        .project_run_tools(&eligible, interface, &ExecutionContext::default())
+    };
+    let target = CodeWorkspaceTarget::Isolated;
+    let current = definitions(target);
+    let previous = crate::code_mode::replay_declarations(&current);
+    assert_ne!(current, previous);
+    let host = definitions(CodeWorkspaceTarget::Host);
+    assert!(crate::replay_tools_match(&current, &previous, scope));
+    assert!(crate::replay_tools_match(&previous, &current, scope));
+    assert!(!crate::replay_tools_match(&host, &previous, scope));
+    assert!(crate::legacy_code_tools_recoverable(
+        &eligible, &current, interface
+    ));
+    let args = outer(json!({
+        "op": "workspace",
+        "code": "return workspace.inputs[0];",
+        "inputs": ["literal text"],
+    }));
+    let validate = |definitions| {
+        crate::code_mode::validate_offered_cell(
+            &args,
+            crate::code_mode::offered_workspace(definitions, || Some(target)),
+        )
+    };
+    assert!(validate(&current).is_ok());
+    assert!(validate(&previous).is_err());
 }
 
 fn previous_shell_declaration(
@@ -218,6 +271,101 @@ impl ToolExecutor for WorkspaceChildren {
     }
 }
 
+#[tokio::test]
+async fn foreground_workspace_command_skips_javascript_and_keeps_child_output() {
+    for interface in [ToolInterface::CodeOnly, ToolInterface::WorkspaceOnly] {
+        for target in [CodeWorkspaceTarget::Isolated, CodeWorkspaceTarget::Host] {
+            let provider = Arc::new(ScriptedProvider::new(vec![
+                turn(vec![ProviderEvent::ToolCallRequested {
+                    call_id: "foreground-command".into(),
+                    name: CODE_EXEC.into(),
+                    arguments: json!({
+                        "op":"workspace", "target":target, "argv":["helper"],
+                        "justification":"Verify the workspace command."
+                    }),
+                }]),
+                done(),
+            ]));
+            let children = Arc::new(WorkspaceChildren::default());
+            // The ordinary test evaluator never handles a foreground command.
+            // A fallback to the evaluator would therefore yield no shell result.
+            with_cells(
+                provider.clone(),
+                children.clone(),
+                &["shell.run", "filesystem.read", "filesystem.write"],
+                interface,
+            )
+            .with_code_workspace(Arc::new(Placement(target)))
+            .run("primary", "", "Run the check", 2)
+            .await
+            .unwrap();
+
+            let requests = provider.requests.lock().unwrap();
+            let result = requests[1]
+                .messages
+                .iter()
+                .find(|message| message.tool_call_id.as_deref() == Some("foreground-command"))
+                .expect("command result")
+                .content
+                .plain_text();
+            let result: Value = serde_json::from_str(&result).expect("structured process preview");
+            assert_eq!(result["stdout"], "é".repeat(2048));
+            assert_eq!(result["stderr"], "test stderr");
+            assert_eq!(result["exit_code"], 7);
+            assert_eq!(result["truncated"], true);
+            assert!(result.get("cwd").is_none());
+            assert_eq!(
+                *children.0.lock().unwrap(),
+                [("shell.run".into(), Some(target))]
+            );
+
+            let guidance = &requests[0].instructions;
+            let isolated = target == CodeWorkspaceTarget::Isolated;
+            assert_eq!(guidance.contains("workspace.importFile"), isolated);
+            assert_eq!(guidance.contains("workspace.exportFile"), isolated);
+            assert_eq!(
+                guidance.contains("tools.search"),
+                interface == ToolInterface::CodeOnly
+            );
+        }
+    }
+}
+
+#[test]
+fn batch_guidance_requires_the_offered_isolated_workspace_and_both_file_grants() {
+    let interface = ToolInterface::WorkspaceOnly;
+    let service = with_cells(
+        Arc::new(ScriptedProvider::new(vec![])),
+        Arc::new(WorkspaceChildren::default()),
+        &["shell.run", "filesystem.read"],
+        interface,
+    )
+    .with_code_workspace(Arc::new(Placement(CodeWorkspaceTarget::Isolated)));
+    let eligible = colossus_tools::model_definitions(service.tools.as_ref());
+    let definitions = service.project_run_tools(&eligible, interface, &ExecutionContext::default());
+    let workspace =
+        crate::code_mode::offered_workspace(&definitions, || Some(CodeWorkspaceTarget::Isolated));
+    assert!(workspace.is_some());
+    assert!(
+        crate::code_mode::isolated_workspace_instructions(
+            "base",
+            ToolInterface::WorkspaceOnly,
+            workspace,
+            &eligible,
+        )
+        .is_none()
+    );
+    assert!(
+        crate::code_mode::isolated_workspace_instructions(
+            "base",
+            ToolInterface::CodeOnly,
+            None,
+            &eligible,
+        )
+        .is_none()
+    );
+}
+
 #[derive(Debug)]
 struct WorkspaceDriver;
 
@@ -318,6 +466,184 @@ impl CodeModeEvaluator for WorkspaceDriver {
         assert!(preview.get("cwd").is_none());
         Ok("user-selected summary".into())
     }
+}
+
+#[derive(Debug)]
+struct WorkspaceOnlyDriver;
+
+#[async_trait]
+impl CodeModeEvaluator for WorkspaceOnlyDriver {
+    async fn evaluate(
+        &self,
+        _: &colossus_ports::CodeModeExecution,
+        source: &str,
+        broker: &mut dyn CodeModeBroker,
+        _: &RunControl,
+    ) -> Result<String, ToolError> {
+        assert_eq!(source, include_str!("../../code_mode/workspace.js"));
+        let operation = |name: &str, arguments: Value| CodeModeOperation::Call {
+            name: name.into(),
+            arguments,
+        };
+        assert_eq!(
+            broker
+                .request(operation("@colossus/workspace.input", json!({})))
+                .await?,
+            "run workspace"
+        );
+        assert_eq!(
+            broker
+                .request(CodeModeOperation::Search { query: "".into() })
+                .await?,
+            json!([])
+        );
+        for name in ["filesystem.read", CODE_EXEC] {
+            assert!(matches!(
+                broker
+                    .request(CodeModeOperation::Describe { name: name.into() })
+                    .await,
+                Err(ToolError::Unknown(_))
+            ));
+        }
+        assert!(matches!(
+            broker
+                .request(operation("filesystem.read", json!({"path":"fixture.txt"})))
+                .await,
+            Err(ToolError::Unknown(_))
+        ));
+        assert_eq!(
+            broker
+                .request(operation(
+                    "@colossus/workspace.readText",
+                    json!({"path":"fixture.txt"})
+                ))
+                .await?,
+            "file"
+        );
+        let process = broker
+            .request(operation(
+                "@colossus/workspace.exec",
+                json!({"argv":["helper"],"justification":"Check workspace-only execution."}),
+            ))
+            .await?;
+        assert_eq!(process["exit_code"], 7);
+        Ok("workspace-only verified".into())
+    }
+}
+
+#[tokio::test]
+async fn workspace_only_keeps_registered_calls_sealed_but_runs_workspace_effects() {
+    let interface = ToolInterface::WorkspaceOnly;
+    let target = CodeWorkspaceTarget::Isolated;
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        turn(vec![ProviderEvent::ToolCallRequested {
+            call_id: "forged".into(),
+            name: "filesystem.read".into(),
+            arguments: json!({"path":"fixture.txt"}),
+        }]),
+        turn(vec![ProviderEvent::ToolCallRequested {
+            call_id: "workspace".into(),
+            name: CODE_EXEC.into(),
+            arguments: json!({"op":"workspace","code":"run workspace"}),
+        }]),
+        done(),
+    ]));
+    let children = Arc::new(WorkspaceChildren::default());
+    with_cells(
+        provider.clone(),
+        children.clone(),
+        &["filesystem.read", "shell.run", "echo"],
+        interface,
+    )
+    .with_code_workspace(Arc::new(Placement(target)))
+    .with_code_mode(
+        Some(Arc::new(WorkspaceOnlyDriver)),
+        interface,
+        Default::default(),
+        vec![interface],
+    )
+    .run("primary", "", "work", 3)
+    .await
+    .unwrap();
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for request in requests.iter() {
+        let [cell] = request.tools.as_slice() else {
+            panic!("only the code cell should be offered");
+        };
+        assert_eq!(cell.name, CODE_EXEC);
+        assert!(cell.description.contains("workspace.readText"));
+        assert!(cell.description.contains("workspace.exec"));
+        for forbidden in [
+            "tools.search",
+            "tools.describe",
+            "tools.call",
+            "filesystem.read",
+            "echo",
+        ] {
+            assert!(!cell.description.contains(forbidden));
+        }
+    }
+    assert!(requests[2].messages.iter().any(|message| {
+        message.role == ModelMessageRole::Tool
+            && message
+                .content
+                .plain_text()
+                .contains("workspace-only verified")
+    }));
+    assert_eq!(
+        *children.0.lock().unwrap(),
+        [
+            ("filesystem.read".into(), Some(target)),
+            ("shell.run".into(), Some(target)),
+        ]
+    );
+}
+
+#[test]
+fn workspace_only_replay_binds_workspace_grants_and_the_modern_projection() {
+    let registry = StaticToolRegistry::builtins(&["shell.run".into(), "echo".into()]).unwrap();
+    let eligible = colossus_tools::model_definitions(&registry);
+    let workspace_grants = eligible
+        .iter()
+        .filter(|tool| tool.name == "shell.run")
+        .cloned()
+        .collect::<Vec<_>>();
+    let service = with_cells(
+        Arc::new(ScriptedProvider::new(vec![])),
+        Arc::new(WorkspaceChildren::default()),
+        &["shell.run", "echo"],
+        ToolInterface::WorkspaceOnly,
+    )
+    .with_code_workspace(Arc::new(Placement(CodeWorkspaceTarget::Isolated)));
+    let definitions = |eligible: &[ModelToolDefinition], interface| {
+        service.project_run_tools(eligible, interface, &ExecutionContext::default())
+    };
+    let interface = ToolInterface::WorkspaceOnly;
+    let current = definitions(&eligible, interface);
+    let scope = Some(ProviderReplayToolScope {
+        interface,
+        eligible: &workspace_grants,
+    });
+    assert!(crate::replay_tools_match(
+        &current,
+        &definitions(&workspace_grants, interface),
+        scope
+    ));
+    assert!(crate::legacy_code_tools_recoverable(
+        &eligible, &current, interface
+    ));
+    let generic = definitions(&eligible, ToolInterface::CodeOnly);
+    assert!(!crate::replay_tools_match(&current, &generic, scope));
+    assert!(!crate::legacy_code_tools_recoverable(
+        &eligible, &generic, interface
+    ));
+    assert!(!crate::replay_tools_match(
+        &definitions(&[], interface),
+        &current,
+        scope
+    ));
 }
 
 #[tokio::test]

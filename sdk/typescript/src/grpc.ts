@@ -121,7 +121,7 @@ export async function createSecureGrpcClient<Client extends grpc.Client>(
       if (call.methodDefinition.path === AgentRunServiceService.createRun.path) {
         const selected: unknown = call.argument?.toolInterface;
         if (selected !== undefined && selected !== "direct") {
-          if (selected !== "hybrid" && selected !== "code_only") {
+          if (selected !== "hybrid" && selected !== "code_only" && selected !== "workspace_only") {
             throw new TypeError("unknown tool interface");
           }
           if (!codeModeSupported) {

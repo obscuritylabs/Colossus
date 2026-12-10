@@ -5,12 +5,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 fn fixture() -> RuntimeFixture {
+    fixture_with_config(|_| {})
+}
+
+fn fixture_with_config(configure: impl FnOnce(&mut RuntimeConfig)) -> RuntimeFixture {
     let directory = runtime_tempdir();
     let root = fs::canonicalize(directory.path()).unwrap();
     let mut config = RuntimeConfig::offline_template(root.join("state.redb"));
     config.workflows.repository = root.join("workflows");
     config.workflows.user = root.join("workflows");
     fs::create_dir_all(&config.workflows.repository).unwrap();
+    configure(&mut config);
     RuntimeFixture {
         runtime: Arc::new(
             Runtime::open_with_options(
@@ -22,6 +27,72 @@ fn fixture() -> RuntimeFixture {
             .unwrap(),
         ),
         _directory: directory,
+    }
+}
+
+#[tokio::test]
+async fn workspace_only_rejects_modes_that_need_registered_tools_before_admission() {
+    use colossus_api::{ApiErrorCode, PlanExecutionStrategy, ToolInterface};
+
+    let fixture = fixture_with_config(|config| {
+        config
+            .agent
+            .allowed_tool_interfaces
+            .push(ToolInterface::WorkspaceOnly);
+        config
+            .agent
+            .role_tool_interfaces
+            .insert("research_worker".into(), ToolInterface::WorkspaceOnly);
+    });
+    let api = service(fixture.runtime.clone(), RunAdmissionConfig::default());
+    let owner = caller_with_scopes_and_tools(
+        "app:workspace-only-owner",
+        "workspace-only-workflow",
+        &[],
+        &["code.exec", "filesystem.search", "goal.show", "goal.update"],
+    );
+    let head = fixture.runtime.journal().head().unwrap();
+    for mode in [
+        RunMode::Plan,
+        RunMode::Research,
+        RunMode::Goal,
+        RunMode::Execute,
+    ] {
+        let mut input = request("workspace-only-workflow", "Do not persist this prompt");
+        input.mode = mode;
+        input.tool_interface = Some(ToolInterface::WorkspaceOnly);
+        match mode {
+            RunMode::Plan => {}
+            RunMode::Research => {
+                // Verify resolution of a role default as well as explicit choices.
+                input.tool_interface = None;
+                input.research_depth = Some(ResearchDepth::Quick);
+                input.research_sources = vec![ResearchSourceKind::Repo];
+            }
+            RunMode::Goal => input.goal_max_iterations = 2,
+            RunMode::Execute => {
+                input.session_id = Some("source-session".into());
+                input.plan_action = Some(PlanRunAction::Execute {
+                    source_run_id: "source-plan-run".into(),
+                    expected_revision: 1,
+                    strategy: PlanExecutionStrategy::Goal { max_iterations: 2 },
+                });
+            }
+        }
+        let error = api.create_run(&owner, input).await.unwrap_err();
+        assert_eq!(
+            error.code,
+            ApiErrorCode::InvalidArgument,
+            "{mode:?}: {error:?}"
+        );
+        assert!(
+            error.violations.iter().any(|violation| {
+                violation.field == "tool_interface"
+                    && violation.description.contains("Workspace-only")
+            }),
+            "{mode:?}: {error:?}"
+        );
+        assert_eq!(fixture.runtime.journal().head().unwrap(), head);
     }
 }
 

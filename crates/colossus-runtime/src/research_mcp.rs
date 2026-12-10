@@ -266,6 +266,9 @@ impl McpResearchCollector<'_> {
                     "Configured MCP research tool interface requires an available code evaluator",
                 )?)
             }
+            ToolInterface::WorkspaceOnly => {
+                return Err("Workspace-only mode cannot select registered MCP tools for research");
+            }
         };
         let route = self.model.provider.route("research_worker").map_err(|_| {
             "Automatic MCP research needs a configured research_worker model or explicit research projections"

@@ -72,13 +72,16 @@ cover record filtering and bounded computation. [Catalog tests](https://github.c
 cover which signatures reach the model.
 
 Foreground Code Mode workspace commands and run-scoped helper files use
-the existing Hybrid and Code-only selectors in CLI, TUI, Desktop, VS Code and
-the public API/SDK. All use the agent and execution owner's shell and file
+the Hybrid, Code-only, and Workspace-only selectors in CLI, TUI, Desktop, VS Code
+and the public API/SDK. All use the agent and execution owner's shell and file
 grants. Web Fleet runs follow the selected worker, while Hosted Chat and the
 Research selection evaluator have no workspace shell. The workspace target is
 a per-operation choice made by the model. Clients continue to present concrete
-child approvals. The CLI `approval_smoke/code_mode/workspace` fixture covers
-helper reuse, bounded binary transfer, provider-history size and the host boundary.
+child approvals. A foreground command supplied as `argv` or `command` goes
+straight to the run owner's broker. JavaScript cells use the restricted evaluator
+to compose multiple workspace operations and accept literal text inputs. The CLI
+`approval_smoke/code_mode/workspace` fixture covers helper reuse, bounded binary
+transfer, provider-history size and the host boundary.
 The role and model catalog distinguishes a tool-less default, an eligible
 configured model override and a caller without an evaluator grant. The CLI
 line runner accepts per-conversation overrides in embedded and worker modes.
@@ -92,6 +95,17 @@ checks both approved commands' results and the file written by the helper.
 On Linux this exercises shell execution from the sealed Managed Local sidecar.
 The sandbox owner tracks OCI support. It requires an authenticated run volume
 at the daemon.
+
+Workspace-only is an opt-in choice on upgraded clients. The shared agent
+projects a single evaluator with an empty registered catalog and retains the
+granted workspace operations. The CLI, TUI, Desktop, VS Code, and web use the
+same role-scoped interface discovery. Rust, Go, Python, and TypeScript use the
+existing run contract. Hosted Chat offers computation when the operator
+enables the mode and an evaluator is available. Plan drafting, Research, and
+Goal use interfaces that expose registered tools. The agent tests check that
+ordinary tool calls and mismatched replay scopes are rejected. The installed
+CLI fixture exercises JavaScript computation with an empty grant and workspace
+execution and exact publication of literal text with explicit grants.
 
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on
@@ -171,7 +185,7 @@ Their pending native checks remain separate from implementation and historical t
 | Progressive Desktop thread history | Existing authenticated run discovery and bounded pages; full run reads retain their contract | Existing session browsers and history commands retain their workflows | Supported: older pages load while scrolling, thin summaries survive beyond the former 200-entry cutoff, and a virtual list bounds rendered rows; reopening an evicted native binding revalidates its source | Existing extension history workflow; no host change | Existing web history workflow; no host change |
 | Indexed terminal session discovery | The runtime session repository owns ordered summaries and bounded transcript pages. Application SDK discovery remains scoped to caller-authorized runs. | `sessions list`, `--resume`, and both TUI hosts use the session catalog. Read-budget and watermark tests cover listing during backfill and concurrent journal appends. History and Archived retain cached rows on refresh failures. | The bundled Managed Local TUI inherits this behavior. Native conversations use application run discovery. | The extension uses application run discovery. | The web client uses application run discovery. |
 | Recover an incomplete tool turn | The native runtime restores verified history or prepares a linked conversation. It verifies recorded effects before enabling tools and records review when evidence is incomplete. An application operator action requires an authorization and recovery contract. | Embedded and authenticated worker TUIs [recover on an Execute Send](../use/sessions.md#recover-an-incomplete-tool-turn) and ask for effect review in a popup. Tests cover both hosts, rendered choices, prompt routing, cancellation, and durable restart. `cli_owner` owns noninteractive CLI follow-up for explicit recovery. | Managed Local Terminal uses the shared TUI. `desktop_owner` owns installed recovery acceptance and native chat follow-up when an application contract is available. | `vscode_owner` owns editor integration after an authorized application contract exists. | `maintenance_coordinator` owns triage of a hosted recovery action after an application contract exists. |
-| Resume after switching tool interfaces | The runtime owns exact Messages replay and checks current authority. Application runs return a released setup-change failure when a saved exchange is incompatible. | Embedded and authenticated worker TUIs use the saved interface for safe local Execute replay. Recovery review shows changed settings and returns the original draft. The CLI uses the runtime's local Execute behavior. | Managed Local Terminal uses the shared TUI. `desktop_owner` owns native composer review after a scoped application contract. | `vscode_owner` owns editor review after a scoped application contract. | `maintenance_coordinator` owns hosted setup-review triage. |
+| Resume after switching tool interfaces | The runtime owns exact Messages replay and checks current authority. Application runs return a released setup-change failure when a saved exchange is incompatible. | Embedded and authenticated worker TUIs can use the saved interface for verified local Execute replay. Transitions into or out of Workspace-only require explicit selection. Recovery review shows changed settings and returns the original draft. The CLI uses the runtime's local Execute behavior. | Managed Local Terminal uses the shared TUI. `desktop_owner` owns native composer review after a scoped application contract. | `vscode_owner` owns editor review after a scoped application contract. | `maintenance_coordinator` owns hosted setup-review triage. |
 | Terminal provider model picker | The runtime journal owns durable, connection-bound model card overrides for the authenticated terminal. Public profile listing and run contracts use configured profiles. | `/model` groups configured profiles, saved discoveries, and on-demand catalogs in both TUI hosts. `/models` is an alias. The editor saves token limits, feature modes, and reasoning effort. Line-mode CLI uses `provider models PROFILE` for discovery. | The bundled Managed Local Terminal uses the worker TUI and its runtime’s journal. Native provider settings own configured profiles. | The composer supports configured model profiles. | Provider settings have their own model discovery and configuration. |
 | Unsaved TUI conversations | Intentional difference: application runs use their own server-managed session lifecycle | Supported in embedded and authenticated worker hosts. Starting work saves a draft for History, resume, and export. The CLI can also explicitly save an empty session. | Supported in the bundled Managed Local TUI. Native conversations follow the Desktop composer workflow. Packaged TUI acceptance pending. | Intentional difference: the extension owns its composer and conversation lifecycle | Intentional difference: the web composer uses application runs and their server-managed session lifecycle |
 | Undo and redo unsent TUI prompt edits | Intentional difference: edit history belongs to each local composer. Submission and approval use the existing run contracts. | Supported in the shared TUI used by embedded and authenticated worker hosts. See [composer keys](../reference/tui.md#compose-and-navigate). Line-mode CLI leaves editing to the terminal. | Bundled Managed Local TUI uses the shared composer. Packaged key delivery remains unverified. The native chat composer owns its editing behavior. | Intentional difference: the extension owns its editor input | Intentional difference: the web composer owns its browser input |

@@ -117,7 +117,10 @@ impl Runtime {
             Some("The application is not authorized to use code execution.")
         } else if !model_can_call_tools {
             Some("The role's default model cannot call tools.")
-        } else if configured.len() < ToolInterface::ALL.len() {
+        } else if ToolInterface::DEFAULT_ALLOWED
+            .iter()
+            .any(|interface| !configured.contains(interface))
+        {
             Some("The operator has restricted tool interfaces.")
         } else {
             None

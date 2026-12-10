@@ -39,7 +39,8 @@ async function main(): Promise<void> {
     instanceId === undefined ||
     certificateSha256 === undefined ||
     prompt === undefined ||
-    (toolInterface !== undefined && toolInterface !== "direct" && toolInterface !== "hybrid" && toolInterface !== "code_only")
+    (toolInterface !== undefined && toolInterface !== "direct" && toolInterface !== "hybrid" && toolInterface !== "code_only" &&
+      toolInterface !== "workspace_only")
   ) {
     throw new Error(
       "usage: live-run DESCRIPTOR CERTIFICATE INSTANCE_ID CERTIFICATE_SHA256 PROMPT [TOOL_INTERFACE]",

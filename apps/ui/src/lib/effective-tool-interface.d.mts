@@ -9,4 +9,5 @@ export function effectiveToolInterfaceProfile(
   profile: ToolInterfaceProfile | undefined,
   modelToolCalls?: boolean,
   codeModeAvailable?: boolean,
+  workspaceOnlyAvailable?: boolean,
 ): ToolInterfaceProfile | undefined;

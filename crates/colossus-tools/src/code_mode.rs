@@ -4,6 +4,10 @@ use colossus_contracts::CodeWorkspaceTarget;
 /// Model-visible invocation of a bounded JavaScript cell.
 pub const CODE_EXEC: &str = "code.exec";
 
+const WORKSPACE_INPUT_COUNT: usize = 16;
+const WORKSPACE_INPUT_BYTES: usize = 65_536;
+const WORKSPACE_INPUT_ENVELOPE_BYTES: usize = 96 * 1024;
+
 fn source_schema() -> Value {
     json!({"type": "string", "minLength": 1, "maxLength": 65536})
 }
@@ -69,6 +73,8 @@ pub struct WorkspaceCellRequest {
     pub target: CodeWorkspaceTarget,
     /// JavaScript source (string) or the argument object for a single shell call.
     pub input: Value,
+    /// Literal text provided separately from the JavaScript source.
+    pub inputs: Option<Value>,
 }
 
 /// Full agent declaration. Single-shot Research selection uses its own narrower schema.
@@ -104,7 +110,7 @@ pub fn add_scoped_workspace_definition(
     tool: &mut ModelToolDefinition,
     target: CodeWorkspaceTarget,
 ) {
-    workspace_properties(tool);
+    add_scoped_workspace_schema(tool, target);
     let example = match target {
         CodeWorkspaceTarget::Isolated => "{op:'workspace',argv:[...],justification:'...'}",
         CodeWorkspaceTarget::Host => {
@@ -112,6 +118,11 @@ pub fn add_scoped_workspace_definition(
         }
     };
     tool.description.push_str(&format!(" Run an OS command with {example}. For available workspace operations and limits return await tools.describe('code.exec')."));
+}
+
+/// Add the workspace operation with exactly the placement offered by the runtime.
+pub fn add_scoped_workspace_schema(tool: &mut ModelToolDefinition, target: CodeWorkspaceTarget) {
+    workspace_properties(tool);
     tool.input_schema["properties"]["target"]["enum"] = json!([target]);
     if target == CodeWorkspaceTarget::Host {
         tool.input_schema["properties"]["target"]["description"] =
@@ -119,6 +130,17 @@ pub fn add_scoped_workspace_definition(
     } else {
         tool.input_schema["properties"]["network"] = json!({"type":"boolean","description":"Request the configured network destinations for this isolated command. Defaults to offline."});
     }
+}
+
+/// Advertise literal text arguments for scoped workspace JavaScript.
+pub fn add_workspace_text_inputs(tool: &mut ModelToolDefinition) {
+    tool.input_schema["properties"]["inputs"] = json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": WORKSPACE_INPUT_COUNT,
+        "items": {"type": "string", "maxLength": WORKSPACE_INPUT_BYTES},
+        "description": "Literal text for workspace JavaScript, limited to 65536 UTF-8 bytes across the array and 98304 JSON bytes for the full call. Read values as workspace.inputs[0], workspace.inputs[1], and so on."
+    });
 }
 
 /// Validate foreground-only execution arguments before planning a workspace
@@ -176,15 +198,43 @@ fn workspace_request(
         Some(Value::String(t)) if t == "host" => CodeWorkspaceTarget::Host,
         _ => return Err(invalid()),
     };
+    let inputs = args.get("inputs");
     let input = if let Some(source) = args.get("code") {
         if args
             .keys()
-            .any(|key| !matches!(key.as_str(), "op" | "code" | "target"))
+            .any(|key| !matches!(key.as_str(), "op" | "code" | "target" | "inputs"))
             || !source
                 .as_str()
                 .is_some_and(|s| !s.trim().is_empty() && s.len() <= 65_536)
         {
             return Err(invalid());
+        }
+        if let Some(inputs) = inputs {
+            let valid = inputs.as_array().is_some_and(|items| {
+                (1..=WORKSPACE_INPUT_COUNT).contains(&items.len())
+                    && items.iter().all(Value::is_string)
+                    && items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::len)
+                        .sum::<usize>()
+                        <= WORKSPACE_INPUT_BYTES
+            });
+            if !valid {
+                return Err(ToolError::InvalidArguments {
+                    tool: CODE_EXEC.into(),
+                    message: "workspace inputs require 1 to 16 strings totaling at most 65536 UTF-8 bytes".into(),
+                });
+            }
+            // Some providers retain multiple copies of a tool call for exact replay.
+            if !serde_json::to_vec(args)
+                .is_ok_and(|encoded| encoded.len() <= WORKSPACE_INPUT_ENVELOPE_BYTES)
+            {
+                return Err(ToolError::InvalidArguments {
+                    tool: CODE_EXEC.into(),
+                    message: "a workspace call with inputs must fit in 98304 JSON bytes".into(),
+                });
+            }
         }
         source.clone()
     } else {
@@ -209,6 +259,7 @@ fn workspace_request(
     Ok(CodeCellRequest::Workspace(WorkspaceCellRequest {
         target,
         input,
+        inputs: inputs.cloned(),
     }))
 }
 
@@ -217,7 +268,7 @@ pub fn code_cell_request(call: &ToolCall) -> Result<CodeCellRequest<'_>, ToolErr
     let invalid = || {
         ToolError::InvalidArguments {
         tool: CODE_EXEC.into(),
-        message: "expected {code}, {op:'start',code}, {op:'wait',cell_id,wait_ms?} or {op:'cancel',cell_id}; check tools.describe('code.exec') for available operations".into(),
+            message: "invalid code.exec arguments. Use the code.exec declaration for cell and workspace operations available on this turn".into(),
     }
     };
     if call.name != CODE_EXEC {

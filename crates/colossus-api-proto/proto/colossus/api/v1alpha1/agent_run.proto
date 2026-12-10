@@ -403,7 +403,7 @@ message CreateRunRequest {
   // Omission uses the configured model's default. Research uses its own model roles.
   optional string reasoning_effort = 16;
 
-  // Requested tool surface: direct, hybrid, or code_only.
+  // Requested tool surface: direct, hybrid, code_only, or workspace_only.
   optional string tool_interface = 17;
 }
 

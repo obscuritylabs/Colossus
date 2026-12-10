@@ -24,11 +24,21 @@ pub enum ToolInterface {
     Hybrid,
     /// Offer only the evaluator while retaining the inner tool ceiling.
     CodeOnly,
+    /// Offer only the evaluator and its authorized workspace operations.
+    WorkspaceOnly,
 }
 
 impl ToolInterface {
+    /// Default deployment choices, compatible with clients predating Workspace-only.
+    pub const DEFAULT_ALLOWED: [Self; 3] = [Self::Direct, Self::Hybrid, Self::CodeOnly];
+
     /// Supported interfaces in stable user-facing order.
-    pub const ALL: [Self; 3] = [Self::Direct, Self::Hybrid, Self::CodeOnly];
+    pub const ALL: [Self; 4] = [
+        Self::Direct,
+        Self::Hybrid,
+        Self::CodeOnly,
+        Self::WorkspaceOnly,
+    ];
 
     /// Stable wire spelling shared by configuration and SDKs.
     pub const fn as_str(self) -> &'static str {
@@ -36,6 +46,7 @@ impl ToolInterface {
             Self::Direct => "direct",
             Self::Hybrid => "hybrid",
             Self::CodeOnly => "code_only",
+            Self::WorkspaceOnly => "workspace_only",
         }
     }
 }
@@ -47,6 +58,7 @@ impl std::str::FromStr for ToolInterface {
             "direct" => Ok(Self::Direct),
             "hybrid" => Ok(Self::Hybrid),
             "code_only" => Ok(Self::CodeOnly),
+            "workspace_only" => Ok(Self::WorkspaceOnly),
             _ => Err("unknown tool interface"),
         }
     }

@@ -125,6 +125,44 @@ test("a Goal captures its tool interface and iteration budget and fails closed o
     });
 });
 
+test("Workspace-only is available for Execute runs", async ({ page }) => {
+  const view = fixture();
+  view.toolInterfaceProfile = {
+    role: "primary",
+    defaultInterface: "direct",
+    allowedInterfaces: ["direct", "workspace_only"],
+  };
+  view.capabilities.push(
+    { name: "tools.code_mode.v1", enabled: true, detail: "" },
+    { name: "goal.create", enabled: true, detail: "" },
+  );
+  await open(page, view);
+
+  const modes = page.locator(".mode-switch");
+  const picker = page.getByRole("combobox", { name: "Tool interface" });
+  const workspace = page.getByRole("option", { name: "Workspace only" });
+  await modes.getByText("Goal", { exact: true }).click();
+  await picker.click();
+  await expect(workspace).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await modes.getByText("Execute", { exact: true }).click();
+  await picker.click();
+  await workspace.click();
+  await page
+    .getByRole("textbox", { name: "Task for Colossus" })
+    .fill("Run the workspace tests");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() => actions(page))
+    .toContainEqual({
+      type: "send",
+      text: "Run the workspace tests",
+      mode: "execute",
+      toolInterface: "workspace_only",
+    });
+});
+
 test("tool choices follow the selected model and keep explicit Direct on a restricted connection", async ({
   page,
 }) => {

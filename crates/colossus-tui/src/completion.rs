@@ -141,6 +141,7 @@ pub(super) fn command_description(command: &str) -> Option<&'static str> {
         "/tool-interface direct" => "Offer tools directly",
         "/tool-interface hybrid" => "Offer tools and code execution",
         "/tool-interface code-only" => "Offer only code execution",
+        "/tool-interface workspace-only" => "Offer code and authorized workspace operations",
         "/effort" => "Choose reasoning effort",
         "/models doctor" => "Diagnose model configuration",
         "/provider doctor" => "Diagnose provider configuration",

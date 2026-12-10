@@ -10,7 +10,10 @@ const compactLabels: Record<ToolInterface, string> = {
   direct: "Direct",
   hybrid: "Hybrid",
   code_only: "Code only",
+  workspace_only: "Workspace only",
 };
+
+const interfaces = ["direct", "hybrid", "code_only", "workspace_only"] as const;
 
 export function ToolInterfaceSelect({
   value,
@@ -56,7 +59,7 @@ export function ToolInterfaceSelect({
         }}
       >
         <option value="">{defaultLabel}</option>
-        {(["direct", "hybrid", "code_only"] as const).map((profile) => (
+        {interfaces.map((profile) => (
           <option
             key={profile}
             value={profile}

@@ -3444,9 +3444,6 @@ impl RuntimeAgentRunApi {
             caller.require_tool("goal.show")?;
             caller.require_tool("goal.update")?;
         }
-        self.plan_selection(caller, &request)?;
-        self.branch_source_session(caller, &request)?;
-        self.rendered_input(caller, &request).await?;
         let role = request
             .role
             .clone()
@@ -3460,6 +3457,26 @@ impl RuntimeAgentRunApi {
         let interface = self
             .runtime
             .resolve_tool_interface(execution_role, request.tool_interface);
+        if interface == colossus_contracts::ToolInterface::WorkspaceOnly
+            && (request.mode != RunMode::Execute
+                || matches!(
+                    request.plan_action,
+                    Some(PlanRunAction::Execute {
+                        strategy: PublicPlanExecutionStrategy::Goal { .. },
+                        ..
+                    })
+                ))
+        {
+            return Err(ApiError::invalid(
+                ApiErrorReason::InvalidArgument,
+                "tool_interface",
+                "Workspace-only requires Execute mode without a Goal strategy",
+            )
+            .with_correlation_id(caller.request_id().clone()));
+        }
+        self.plan_selection(caller, &request)?;
+        self.branch_source_session(caller, &request)?;
+        self.rendered_input(caller, &request).await?;
         if !self.runtime.allowed_tool_interfaces().contains(&interface) {
             return Err(ApiError::failed_precondition(
                 ApiErrorReason::ToolDenied,

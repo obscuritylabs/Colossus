@@ -13,6 +13,7 @@ mod replay;
 mod signatures;
 mod workspace;
 pub(super) use lifecycle::CodeCells;
+pub(super) use replay::replay_declarations;
 pub use replay::{legacy_code_tools_recoverable, replay_tools_match, saved_tool_interface};
 
 /// Protected continuations can carry an older wrapper for the same child ceiling.
@@ -41,6 +42,11 @@ pub(super) fn validate_offered_cell(
         if !offered.transfer_and_network && call.arguments.get("network").is_some() {
             return Err(invalid("network selection was not offered on this turn"));
         }
+        if !offered.text_inputs && request.inputs.is_some() {
+            return Err(invalid(
+                "workspace text inputs were not offered on this turn",
+            ));
+        }
     }
     Ok(())
 }
@@ -59,11 +65,60 @@ pub(super) fn model_instructions(
     }
 }
 
+pub(super) fn isolated_workspace_instructions(
+    base: &str,
+    interface: ToolInterface,
+    workspace: Option<OfferedWorkspace>,
+    eligible: &[ModelToolDefinition],
+) -> Option<String> {
+    if !matches!(
+        interface,
+        ToolInterface::CodeOnly | ToolInterface::WorkspaceOnly
+    ) || !workspace.is_some_and(|offer| {
+        offer.target == CodeWorkspaceTarget::Isolated && offer.transfer_and_network
+    }) || !["filesystem.read", "filesystem.write"]
+        .iter()
+        .all(|name| eligible.iter().any(|tool| tool.name == *name))
+    {
+        return None;
+    }
+    let mut instructions = String::from(concat!(
+        "[Colossus code workspace]\n",
+        "Use code.exec with {op:'workspace',code} for project work. The isolated directory starts empty for each run. ",
+        "Gather project context in one cell. Import existing files with await workspace.importFile(path,path), ",
+        "then read the needed contents in that cell with await workspace.readText(path). ",
+        "Batch related edits, checks and publication in the same cell when possible. ",
+        "Use await workspace.writeText(path,text,'overwrite') to replace a file. ",
+        "Run a granted executable with await workspace.exec({argv,justification}). ",
+        "Use command for shell built-ins. Check exit_code before publishing with ",
+        "await workspace.exportFile(path,path,'overwrite'). Return a short result. ",
+        "For a standalone command, pass argv or command and justification directly with op:'workspace'."
+    ));
+    if workspace.is_some_and(|offer| offer.text_inputs) {
+        instructions.push_str(
+            " For source, tests and other literal text, pass file bodies in the inputs array. Use await workspace.writeText(path,workspace.inputs[i],mode) to preserve the text exactly.",
+        );
+    }
+    if interface == ToolInterface::CodeOnly {
+        instructions.push_str(" For tasks needing a registered tool, use a listed name with tools.call(name,args) or find it with tools.search(query).");
+    } else {
+        instructions.push_str(
+            " Use the code.exec declaration as the complete list of available operations.",
+        );
+    }
+    if !base.is_empty() {
+        instructions.push_str("\n\n");
+        instructions.push_str(base);
+    }
+    Some(instructions)
+}
+
 /// Intersect the exact declaration sent to the provider with the live placement.
 #[derive(Clone, Copy)]
 pub(super) struct OfferedWorkspace {
     target: CodeWorkspaceTarget,
     transfer_and_network: bool,
+    text_inputs: bool,
 }
 
 pub(super) fn offered_workspace(
@@ -74,17 +129,17 @@ pub(super) fn offered_workspace(
         return None;
     }
     let target = target()?;
-    let targets = definitions
+    let schema = &definitions
         .iter()
         .find(|d| d.name == CODE_EXEC)?
-        .input_schema
-        .pointer("/properties/target/enum")?
-        .as_array()?;
+        .input_schema;
+    let targets = schema.pointer("/properties/target/enum")?.as_array()?;
     targets
         .contains(&json!(target))
         .then_some(OfferedWorkspace {
             target,
             transfer_and_network: targets.len() == 1,
+            text_inputs: schema.pointer("/properties/inputs").is_some(),
         })
 }
 
@@ -116,7 +171,12 @@ fn project_for_target(
 ) -> Vec<ModelToolDefinition> {
     project(eligible, interface, |cell| {
         if let Some(target) = target() {
-            colossus_tools::add_scoped_workspace_definition(cell, target);
+            if interface == ToolInterface::WorkspaceOnly {
+                workspace::advertise_only(cell, eligible, target);
+            } else {
+                colossus_tools::add_scoped_workspace_definition(cell, target);
+            }
+            colossus_tools::add_workspace_text_inputs(cell);
         }
     })
 }
@@ -166,6 +226,13 @@ fn cell_definition(
     interface: ToolInterface,
 ) -> ModelToolDefinition {
     let mut cell = colossus_tools::agent_code_mode_definition();
+    if interface == ToolInterface::WorkspaceOnly {
+        cell.description = concat!(
+            "Run JavaScript with {code:'return expression;'} and explicitly return the needed result. ",
+            "Use await store(key,value) and await load(key) for small JSON values across successful cells in this run. ",
+            "For a background cell use {op:'start',code}, then {op:'wait',cell_id,wait_ms} or {op:'cancel',cell_id}."
+        ).into();
+    }
     // Hybrid already advertises every eligible schema directly.
     let mut discovery_example = "";
     if interface == ToolInterface::CodeOnly && !eligible.is_empty() {
@@ -187,13 +254,25 @@ fn bind_code_catalog(
     interface: ToolInterface,
 ) {
     use sha2::{Digest, Sha256};
-    let binding =
-        Sha256::digest(serde_json::to_vec(eligible).expect("serializable tool definitions"));
+    let definitions = if interface == ToolInterface::WorkspaceOnly {
+        let backing_tools = eligible
+            .iter()
+            .filter(|tool| workspace::backing_tool(&tool.name))
+            .collect::<Vec<_>>();
+        serde_json::to_vec(&backing_tools)
+    } else {
+        serde_json::to_vec(eligible)
+    };
+    let binding = Sha256::digest(definitions.expect("serializable tool definitions"));
     cell.description.push_str(&format!(
         "\nTool interface {}. Catalog binding {}.",
         interface.as_str(),
         hex::encode(binding)
     ));
+}
+
+pub(super) fn permits_registered_effect(interface: ToolInterface, name: &str) -> bool {
+    interface != ToolInterface::WorkspaceOnly || workspace::backing_tool(name)
 }
 
 fn invalid(message: &str) -> ToolError {
@@ -275,6 +354,7 @@ impl CodeCellState {
 }
 
 pub(super) struct CodeCellRun<'a, 'observer> {
+    pub(super) interface: ToolInterface,
     pub(super) workspace: Option<OfferedWorkspace>,
     pub(super) dispatch_call_id: &'a str,
     pub(super) budget: &'a mut ToolCallBudget,
@@ -378,13 +458,21 @@ impl CodeModeBroker for CellBroker<'_, '_> {
         if self.progress.operations > 64 {
             return Err(invalid("cell operation limit exceeded"));
         }
-        let catalog_request = matches!(
-            &operation,
-            CodeModeOperation::Describe { .. } | CodeModeOperation::Call { .. }
-        );
+        let workspace_only = self.run.interface == ToolInterface::WorkspaceOnly;
+        let catalog_request = !workspace_only
+            && match &operation {
+                CodeModeOperation::Describe { .. } => true,
+                CodeModeOperation::Call { name, .. } => !name.starts_with(workspace::PREFIX),
+                _ => false,
+            };
         let result = match operation {
             CodeModeOperation::Load { key } => self.progress.state.load(&key),
             CodeModeOperation::Store { key, value } => self.progress.state.store(key, value),
+            CodeModeOperation::Search { .. } if workspace_only => Ok(json!([])),
+            CodeModeOperation::Describe { .. } if workspace_only => Err(ToolError::Unknown(
+                "workspace-only mode exposes workspace operations in the code.exec declaration"
+                    .into(),
+            )),
             CodeModeOperation::Search { query } => search_code_tools(self.eligible, &query),
             // The harness reserves this name. Describing the evaluator exposes
             // static help only; it never adds it to the callable child catalog.

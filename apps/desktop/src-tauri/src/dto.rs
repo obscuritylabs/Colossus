@@ -2335,6 +2335,7 @@ mod tests {
             (Some("direct"), Some(ToolInterface::Direct)),
             (Some("hybrid"), Some(ToolInterface::Hybrid)),
             (Some("code_only"), Some(ToolInterface::CodeOnly)),
+            (Some("workspace_only"), Some(ToolInterface::WorkspaceOnly)),
         ] {
             if let Some(name) = name {
                 value["toolInterface"] = json!(name);

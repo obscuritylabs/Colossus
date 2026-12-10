@@ -18,10 +18,13 @@ impl AgentService {
         if let Some(saved) = change.saved_interface {
             change.saved_interface_unavailable = !self.allowed_tool_interfaces().contains(&saved)
                 || (saved != ToolInterface::Direct && !self.code_mode_available());
+            // Changing the Workspace-only boundary requires an explicit selection.
             if can_resume_saved
                 && !change.route_changed
                 && !change.saved_interface_unavailable
                 && saved != requested
+                && saved != ToolInterface::WorkspaceOnly
+                && requested != ToolInterface::WorkspaceOnly
             {
                 match check(saved) {
                     Ok(result) => return Ok((saved, result)),
@@ -50,6 +53,7 @@ impl AgentService {
         let mut definitions = model_definitions(self.tools.as_ref());
         definitions.retain(|definition| {
             route.capabilities.tool_calls
+                && crate::code_mode::permits_registered_effect(requested, &definition.name)
                 && (definition.name != "image.view" || route.capabilities.image_inputs)
                 && !matches!(definition.name.as_str(), "goal.show" | "goal.update")
         });
