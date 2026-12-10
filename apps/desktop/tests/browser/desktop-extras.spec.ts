@@ -216,19 +216,28 @@ for (const [theme, palette] of [
   });
 }
 
-test("mini hacker statuses, comfortable size, keyboard controls and reduced motion", async ({
+test("mini hacker thoughts, state animations, size and keyboard controls", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 156, height: 188 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/?surface=developer-pet");
   const pet = page.getByRole("main", { name: "Colossus developer companion" });
-  await expect(pet.getByRole("status")).toHaveText("Ready to build");
-  for (const [status, label] of [
-    ["working", "Working"],
-    ["attention", "Your input is needed"],
-    ["complete", "Work complete"],
-  ]) {
+  const thought = pet.getByRole("status");
+  const character = pet.locator(".pet-character");
+  await expect(thought).toHaveText("Ready to build");
+  const bubbleBounds = (await thought.boundingBox())!;
+  const characterBounds = (await character.boundingBox())!;
+  expect(bubbleBounds.y + bubbleBounds.height).toBeLessThan(characterBounds.y);
+  await expect(pet.locator(".pet-eyes")).toHaveCSS(
+    "animation-name",
+    "pet-blink",
+  );
+  for (const [status, label, selector, animation] of [
+    ["working", "On it…", ".pet-hands path", "pet-type"],
+    ["attention", "Your input is needed", ".pet-status-icon", "pet-perk"],
+    ["complete", "Work complete", ".hacker-art", "pet-hop"],
+  ] as const) {
     await page.evaluate(
       (status) =>
         ((
@@ -238,28 +247,36 @@ test("mini hacker statuses, comfortable size, keyboard controls and reduced moti
         ).desktopExtrasFixture.pet.status = status),
       status,
     );
-    await expect(pet.getByRole("status")).toHaveText(label!);
-    await pet.screenshot({ path: testInfo.outputPath(`pet-${status}.png`) });
+    await expect(thought).toHaveText(label);
+    await expect(pet.locator(selector).first()).toHaveCSS(
+      "animation-name",
+      animation,
+    );
+    await pet.screenshot({
+      path: testInfo.outputPath(`pet-${status}.png`),
+      animations: "disabled",
+    });
   }
-  expect(
-    await pet
-      .locator(".pet-eyes")
-      .evaluate((node) => getComputedStyle(node).animationName),
-  ).toBe("none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(pet.locator(".pet-eyes")).toHaveCSS("animation-name", "none");
+  await expect(pet.locator(".hacker-art")).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => {
     const fixture = (
       window as unknown as {
         desktopExtrasFixture: {
-          pet: { size: string };
+          pet: { size: string; motion: boolean };
           emit(event: string, value: unknown): void;
         };
       }
     ).desktopExtrasFixture;
     fixture.pet.size = "large";
+    fixture.pet.motion = false;
     fixture.emit("pet-settings-changed", null);
   });
   await expect(pet).toHaveClass(/pet-size-large/);
-  const character = pet.locator(".pet-character");
+  await expect(pet).not.toHaveClass(/pet-motion/);
+  await expect(pet.locator(".hacker-art")).toHaveCSS("animation-name", "none");
   await character.dispatchEvent("pointerdown", { button: 2, isPrimary: true });
   await character.dispatchEvent("pointerdown", { button: 0, isPrimary: false });
   await character.dispatchEvent("pointerdown", { button: 0, isPrimary: true });
