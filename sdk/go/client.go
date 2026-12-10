@@ -106,7 +106,7 @@ func Dial(
 		}),
 		grpc.WithDisableRetry(),
 		grpc.WithDisableServiceConfig(),
-		grpc.WithUserAgent("colossus-go-sdk/0.16.0"),
+		grpc.WithUserAgent("colossus-go-sdk/0.16.1"),
 		grpc.WithDefaultCallOptions(
 			// Full command context plus its envelope; the send limit stays unchanged.
 			grpc.MaxCallRecvMsgSize(8*1024*1024),

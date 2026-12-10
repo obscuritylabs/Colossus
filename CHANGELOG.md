@@ -8,6 +8,28 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-10
+
+<!-- colossus:release-notes base=v0.16.0 -->
+
+### Merged changes
+
+#### Added
+
+- fix older TUI recovery and add Desktop activity totals ([#454](https://github.com/obscuritylabs/Colossus/pull/454))
+- **agent:** add Workspace-only code mode ([#455](https://github.com/obscuritylabs/Colossus/pull/455))
+
+#### Fixed
+
+- **tui:** restore verified tools during session recovery ([#453](https://github.com/obscuritylabs/Colossus/pull/453))
+- **desktop:** make App Shots capture and attachment reliable ([#456](https://github.com/obscuritylabs/Colossus/pull/456))
+
+**Source:** [d19862e](https://github.com/obscuritylabs/Colossus/commit/d19862ebb4ea65249fa06eae9ae8cf90474cb404)
+
+**Full changelog:** [v0.16.0...v0.16.1](https://github.com/obscuritylabs/Colossus/compare/v0.16.0...v0.16.1)
+
+<!-- /colossus:release-notes -->
+
 ## [0.16.0] - 2026-12-07
 
 ### Highlights
