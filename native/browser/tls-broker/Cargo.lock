@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-bundles"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-contracts"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "colossus-domain",
  "serde",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-darwin-process"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "core-foundation",
  "libc",
@@ -204,11 +204,11 @@ dependencies = [
 
 [[package]]
 name = "colossus-domain"
-version = "0.16.0"
+version = "0.16.1"
 
 [[package]]
 name = "colossus-home"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "colossus-linux-native",
  "colossus-windows-native",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-linux-native"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "libc",
  "rustix",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-network"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "hex",
  "reqwest",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-policy"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-ports"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "async-trait",
  "colossus-contracts",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "colossus-windows-native"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "thiserror",
  "tokio",
