@@ -1181,6 +1181,8 @@ export interface TokenUsage {
 
 export type MessageRole = "user" | "assistant" | "tool" | "system";
 
+export const MAX_DRAFT_ATTACHMENTS = 16;
+
 export interface ArtifactReference {
   artifactId: string;
   fileName: string;

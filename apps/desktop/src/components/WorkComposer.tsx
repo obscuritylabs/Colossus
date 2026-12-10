@@ -44,7 +44,7 @@ import type {
   ResearchSourceKind,
   RunMode,
 } from "../types";
-import { USE_CONFIGURED_MAX_TURNS } from "../types";
+import { MAX_DRAFT_ATTACHMENTS, USE_CONFIGURED_MAX_TURNS } from "../types";
 import type { QueuedMessage } from "../message-queue";
 import { DropdownSelect } from "./DropdownSelect";
 import { NextUpQueue } from "./NextUpQueue";
@@ -942,7 +942,9 @@ export function WorkComposer({
                 className="icon-button"
                 type="button"
                 disabled={
-                  !canCompose || attachmentBusy || attachments.length >= 16
+                  !canCompose ||
+                  attachmentBusy ||
+                  attachments.length >= MAX_DRAFT_ATTACHMENTS
                 }
                 aria-label="Attach a file"
                 title="Attach a PNG, JPEG, WebP, UTF-8 text, or source file"

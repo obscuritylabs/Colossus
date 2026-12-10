@@ -35,11 +35,12 @@ available visible accessibility text. Expand **View captured text** to inspect i
 clear **Include captured text** to attach only the image. Password-marked text fields
 are excluded, but the screenshot can still contain anything visible in the window.
 
-Choose **Attach to current draft**, add your message, and send when ready. **Discard**
-or **Escape** closes the preview. Switching chats or workspaces discards the pending
-capture. Captures stay in memory for up to ten minutes until you attach or discard
-them; attaching uploads the selected parts to that chat’s runtime as ordinary input
-artifacts. Nothing is sent to a model until you send the message.
+The preview names the runtime that will receive the capture. **Attach to current
+draft** immediately uploads the screenshot and any selected text to that runtime,
+which may be remote. Add your message and choose **Send** when you’re ready to
+submit the draft to the model. **Discard** or **Escape** closes the preview.
+Switching chats or workspaces discards the pending capture. You have up to ten
+minutes to attach a capture.
 
 App Shots start off. Change the shortcut in the same settings page if it conflicts
 with another app. Capture supports visible ordinary-user windows on Windows; elevated,
