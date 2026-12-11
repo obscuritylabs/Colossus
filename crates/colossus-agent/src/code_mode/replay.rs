@@ -44,7 +44,7 @@ pub(crate) fn replay_declarations(definitions: &[ModelToolDefinition]) -> Vec<Mo
 fn scoped_projection(
     tools: &[ModelToolDefinition],
     scope: ProviderReplayToolScope<'_>,
-) -> Option<(Vec<ModelToolDefinition>, Vec<ModelToolDefinition>)> {
+) -> Option<Vec<Vec<ModelToolDefinition>>> {
     [
         None,
         Some(super::CodeWorkspaceTarget::Isolated),
@@ -53,9 +53,40 @@ fn scoped_projection(
     .into_iter()
     .find_map(|target| {
         let current = super::project_for_target(scope.eligible, scope.interface, || target);
-        let previous = replay_declarations(&current);
-        (tools == current || tools == previous).then_some((current, previous))
+        let older = legacy_visual_replay_declarations(&current, scope);
+        let mut candidates = vec![replay_declarations(&current), current];
+        if let Some(older) = older {
+            candidates.push(replay_declarations(&older));
+            candidates.push(older);
+        }
+        candidates
+            .iter()
+            .any(|projection| tools == projection)
+            .then_some(candidates)
     })
+}
+
+/// Reconstruct the same declaration before visual helpers were advertised.
+/// Callers must still match the retained request hash or exact declaration.
+pub fn legacy_visual_replay_declarations(
+    projection: &[ModelToolDefinition],
+    scope: ProviderReplayToolScope<'_>,
+) -> Option<Vec<ModelToolDefinition>> {
+    if !matches!(
+        scope.interface,
+        ToolInterface::Hybrid | ToolInterface::CodeOnly
+    ) {
+        return None;
+    }
+    let help = super::visual::declaration_help(scope.eligible);
+    let cell = projection.last()?;
+    if help.is_empty() || cell.name != CODE_EXEC {
+        return None;
+    }
+    let description = cell.description.strip_suffix(&help)?;
+    let mut replay = projection.to_vec();
+    replay.last_mut()?.description = description.to_owned();
+    Some(replay)
 }
 
 /// Verify the frozen projection against the currently authorized tool scope.
@@ -77,7 +108,7 @@ pub fn replay_tools_match(
     let scoped = scoped_projection(current, scope);
     let same_placement = scoped
         .as_ref()
-        .is_some_and(|(latest, previous)| frozen == latest || frozen == previous);
+        .is_some_and(|candidates| candidates.iter().any(|candidate| frozen == candidate));
     if scope.interface == ToolInterface::WorkspaceOnly {
         return same_placement;
     }
@@ -184,6 +215,37 @@ mod tests {
             let projection = super::super::project_tool_interface(&[], interface);
             assert_eq!(projection.len(), 1);
             assert_eq!(saved_tool_interface(&projection), Some(interface));
+        }
+    }
+
+    #[test]
+    fn visual_helpers_preserve_prior_scoped_declarations_at_the_same_authority() {
+        let registry = colossus_tools::StaticToolRegistry::builtins(
+            &["browser.snapshot", "computer.screenshot", "shell.run"].map(str::to_owned),
+        )
+        .unwrap();
+        let eligible = colossus_tools::model_definitions(&registry);
+        for interface in [ToolInterface::Hybrid, ToolInterface::CodeOnly] {
+            let scope = ProviderReplayToolScope {
+                interface,
+                eligible: &eligible,
+            };
+            let target = || Some(super::super::CodeWorkspaceTarget::Isolated);
+            let current = super::super::project_for_target(&eligible, interface, target);
+            let older = legacy_visual_replay_declarations(&current, scope).unwrap();
+            assert_ne!(older, current);
+            assert!(replay_tools_match(&current, &older, Some(scope)));
+            assert!(legacy_code_tools_recoverable(&eligible, &older, interface));
+            let reduced = &eligible[1..];
+            let changed = super::super::project_for_target(reduced, interface, target);
+            assert!(!replay_tools_match(
+                &changed,
+                &older,
+                Some(ProviderReplayToolScope {
+                    interface,
+                    eligible: reduced
+                })
+            ));
         }
     }
 }

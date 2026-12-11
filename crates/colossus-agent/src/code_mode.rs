@@ -2,19 +2,26 @@
 
 use super::*;
 use colossus_contracts::{
-    CodeCellLineage, CodeWorkspaceTarget, ModelImageReference, ModelToolDefinition, ToolInterface,
+    CodeCellLineage, CodeWorkspaceTarget, ImageInputBudget, ModelImageReference,
+    ModelToolDefinition, ToolInterface,
 };
-use colossus_ports::{CodeModeBroker, CodeModeOperation, ProviderReplayToolScope};
+use colossus_ports::{
+    CODE_VISUAL_INPUT, CodeModeBroker, CodeModeOperation, ProviderReplayToolScope,
+};
 use colossus_tools::CODE_EXEC;
 use std::collections::BTreeMap;
 
 mod lifecycle;
 mod replay;
 mod signatures;
+mod visual;
 mod workspace;
 pub(super) use lifecycle::CodeCells;
 pub(super) use replay::replay_declarations;
-pub use replay::{legacy_code_tools_recoverable, replay_tools_match, saved_tool_interface};
+pub use replay::{
+    legacy_code_tools_recoverable, legacy_visual_replay_declarations, replay_tools_match,
+    saved_tool_interface,
+};
 
 /// Protected continuations can carry an older wrapper for the same child ceiling.
 pub(super) fn workspace_offered(definitions: &[ModelToolDefinition]) -> bool {
@@ -169,7 +176,7 @@ fn project_for_target(
     interface: ToolInterface,
     target: impl FnOnce() -> Option<CodeWorkspaceTarget>,
 ) -> Vec<ModelToolDefinition> {
-    project(eligible, interface, |cell| {
+    let mut tools = project(eligible, interface, |cell| {
         if let Some(target) = target() {
             if interface == ToolInterface::WorkspaceOnly {
                 workspace::advertise_only(cell, eligible, target);
@@ -178,7 +185,14 @@ fn project_for_target(
             }
             colossus_tools::add_workspace_text_inputs(cell);
         }
-    })
+    });
+    if matches!(interface, ToolInterface::Hybrid | ToolInterface::CodeOnly)
+        && let Some(cell) = tools.last_mut()
+    {
+        cell.description
+            .push_str(&visual::declaration_help(eligible));
+    }
+    tools
 }
 
 impl AgentService {
@@ -434,6 +448,7 @@ struct CellProgress {
     last_catalog_hint: Option<&'static str>,
     state: CodeCellState,
     images: Vec<(String, ModelImageReference)>,
+    visual_source: Option<String>,
     workspace: Option<workspace::WorkspaceState>,
 }
 
@@ -452,6 +467,13 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                 "code cell placement is no longer authorized".into(),
             ));
             return Err(error);
+        }
+        if let CodeModeOperation::Describe { name } = &operation
+            && name == CODE_VISUAL_INPUT
+            && self.run.interface != ToolInterface::WorkspaceOnly
+            && let Some(source) = self.progress.visual_source.take()
+        {
+            return Ok(visual::input(source, self.eligible));
         }
         self.progress.last_catalog_hint = None;
         self.progress.operations += 1;
@@ -486,8 +508,12 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                     "usage": "One background cell per run. Wait to dispatch pending tool calls and collect the final output. A running response includes the cell_id. Repeat wait until completion or cancel."
                 },
                 "scratch": "Use await store(key,value) and await load(key) for small JSON values across successful cells in this run.",
-                "results": "Each child returns {output,exit_code,images}. When output exceeds the evaluator transport bound, output_omitted is true and output is absent. Parse complete JSON text with JSON.parse(result.output). For a released image return {colossus_image_handle:result.images[0],output:'caption'}."
+                "results": "Each child returns {output,exit_code,images}. When output exceeds the evaluator transport bound, output_omitted is true and output is absent. Parse complete JSON text with JSON.parse(result.output). To return selected images from this cell, return {colossus_image_handles:[first.images[0],second.images[0]],output:'caption'}. For one image you can also use colossus_image_handle."
                 });
+                let visual_help = visual::declaration_help(self.eligible);
+                if !visual_help.is_empty() {
+                    help["visual"] = json!(visual_help.trim());
+                }
                 if let Some(offered) = self.run.workspace {
                     help["workspace"] = workspace::help(offered, self.eligible);
                 }
@@ -595,24 +621,55 @@ impl CellProgress {
     fn select_output(
         &self,
         output: String,
+        budget: Option<&ImageInputBudget>,
     ) -> Result<(String, Vec<ModelImageReference>), ToolError> {
         let Ok(Value::Object(returned)) = serde_json::from_str::<Value>(&output) else {
             return Ok((output, Vec::new()));
         };
-        let Some(handle) = returned.get("colossus_image_handle") else {
-            return Ok((output, Vec::new()));
+        let handles = match (
+            returned.get("colossus_image_handle"),
+            returned.get("colossus_image_handles"),
+        ) {
+            (None, None) => return Ok((output, Vec::new())),
+            (Some(handle), None) => std::slice::from_ref(handle),
+            (None, Some(handles)) => handles
+                .as_array()
+                .filter(|handles| !handles.is_empty())
+                .map(Vec::as_slice)
+                .ok_or_else(|| invalid("return a nonempty array of image handles"))?,
+            (Some(_), Some(_)) => return Err(invalid("use one image selection field")),
         };
-        let image = self
-            .images
-            .iter()
-            .find(|(key, _)| Some(key.as_str()) == handle.as_str())
-            .map(|(_, image)| image.clone())
-            .ok_or_else(|| invalid("the returned image handle was not released to this cell"))?;
+        let (count, bytes) = budget.map_or((16, 32 * 1_048_576), |budget| {
+            (budget.remaining_count, budget.remaining_bytes)
+        });
+        if handles.len() > count {
+            return Err(invalid("selected images exceed the delivery budget"));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut images = Vec::with_capacity(handles.len());
+        let mut size = 0_u64;
+        for handle in handles {
+            let (key, image) = self
+                .images
+                .iter()
+                .find(|(key, _)| Some(key.as_str()) == handle.as_str())
+                .ok_or_else(|| {
+                    invalid("the returned image handle was not released to this cell")
+                })?;
+            if !seen.insert(key) {
+                return Err(invalid("select each image handle only once"));
+            }
+            size = size.saturating_add(image.size_bytes);
+            images.push(image.clone());
+        }
+        if size > bytes {
+            return Err(invalid("selected images exceed the delivery budget"));
+        }
         let text = returned
             .get("output")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        Ok((text.into(), vec![image]))
+        Ok((text.into(), images))
     }
 }
 

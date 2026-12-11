@@ -3,8 +3,8 @@ use crate::protocol::evaluate_stream;
 use crate::{
     engine,
     protocol::{
-        COMPUTE_BUDGET_VERSION, FromWorker, ToWorker, WORKER_PROTOCOL_VERSION, encode, read_sync,
-        write_sync,
+        COMPUTE_BUDGET_VERSION, FromWorker, RequestLimit, ToWorker, WORKER_PROTOCOL_VERSION,
+        encode, read_sync, write_sync,
     },
 };
 use colossus_ports::{CodeModeBroker, CodeModeEvaluator, RunControl, ToolError};
@@ -160,10 +160,11 @@ fn run_stdio(version: u32) -> io::Result<()> {
         return Err(io::Error::other("expected code-mode start"));
     };
     let mut next = 1;
+    let mut requests = RequestLimit::default();
     let exchange = move |operation| {
         let id = next;
         next += 1;
-        if id > 64 {
+        if !requests.admit(id, &operation) {
             return Err(wasmi::Error::new("code-mode request count exceeded"));
         }
         write_sync(io::stdout().lock(), &FromWorker::Request { id, operation })

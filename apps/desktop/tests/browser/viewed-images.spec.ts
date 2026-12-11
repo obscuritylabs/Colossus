@@ -3,6 +3,57 @@ import { expect, test } from "@playwright/test";
 
 const fixture = "/?fixture=activity-comparison&imageViews=1";
 
+test("Code Mode shows the two selected images and their caption in conversation and retained Activity", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 880, height: 800 });
+  await page.goto(`${fixture}&codeImages=1`);
+  const row = page.locator(".activity-kind-image");
+  await expect(row.locator("summary")).toContainText("Code Mode images");
+  await expect(row.locator("img")).toHaveCount(2);
+  await expect(row).toContainText(
+    "Browser before the click and computer after the click.",
+  );
+  await expect(
+    row.getByRole("button", { name: /sample-screen-3/ }),
+  ).toHaveCount(0);
+  const image = row.getByRole("button", {
+    name: "Open image 2: sample-screen-2.png",
+  });
+  await image.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", {
+    name: "Image preview: sample-screen-2.png",
+  });
+  await expect(dialog.getByRole("img")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(image).toBeFocused();
+
+  await page.goto(`${fixture}&codeImages=1&view=activity`);
+  const inspector = page.getByRole("complementary", {
+    name: "Activity inspector",
+  });
+  await inspector.getByRole("button", { name: "Result", exact: true }).click();
+  await expect(inspector.locator("img")).toHaveCount(2);
+  await expect(inspector).toContainText(
+    "Browser before the click and computer after the click.",
+  );
+});
+
+test("Code Mode prose cannot create an image preview in conversation or retained Activity", async ({
+  page,
+}) => {
+  await page.goto(`${fixture}&codeImages=text`);
+  await expect(page.locator(".activity-kind-image")).toHaveCount(0);
+  await page.goto(`${fixture}&codeImages=text&view=activity`);
+  const inspector = page.getByRole("complementary", {
+    name: "Activity inspector",
+  });
+  await inspector.getByRole("button", { name: "Result", exact: true }).click();
+  await expect(inspector).toContainText("sample-screen-1.png");
+  await expect(inspector.locator("img")).toHaveCount(0);
+});
+
 for (const source of ["browser", "computer"] as const) {
   test(`${source} screenshots show inline with their own label and use the image preview in conversation and Activity`, async ({
     page,

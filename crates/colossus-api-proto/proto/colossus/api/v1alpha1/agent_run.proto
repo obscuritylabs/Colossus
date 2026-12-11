@@ -1022,6 +1022,27 @@ message ToolActivity {
   optional string parent_call_id = 7;
   // child_ordinal is the one-based operation number within the parent cell.
   optional uint32 child_ordinal = 8;
+
+  // Released image artifacts explicitly selected by a completed Code Mode cell.
+  repeated ToolActivityImage released_images = 9;
+}
+
+// ToolActivityImage describes a released artifact without transferring its bytes.
+message ToolActivityImage {
+  // Opaque artifact ID resolved through the owner's artifact API.
+  string artifact_id = 1;
+  // Display filename.
+  string file_name = 2;
+  // Normalized image MIME type.
+  string media_type = 3;
+  // Exact size of the released artifact in bytes.
+  uint64 size_bytes = 4;
+  // Lowercase SHA-256 of the exact released image.
+  string sha256 = 5;
+  // Verified width of the decoded artifact in pixels.
+  uint32 width_pixels = 6;
+  // Verified height of the decoded artifact in pixels.
+  uint32 height_pixels = 7;
 }
 
 // TokenUsage is normalized provider token accounting.

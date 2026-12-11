@@ -173,8 +173,8 @@ pub use types::{
     RunCancellation, RunFailure, RunMode, RunResult, RunStatus, RunTerminal, RunUpdate,
     RunUpdateKind, RunUpdateStream, ServerCapabilities, SessionActivity, SessionActivityContent,
     SessionActivityKind, SessionActivityLane, SessionActivityStatus, SessionMessage,
-    ThreadLifecycle, TokenUsage, ToolActivity, ToolActivityState, UploadArtifactRequest,
-    UserPromptInteraction, WatchRunRequest,
+    ThreadLifecycle, TokenUsage, ToolActivity, ToolActivityImage, ToolActivityState,
+    UploadArtifactRequest, UserPromptInteraction, WatchRunRequest,
 };
 
 #[cfg(test)]

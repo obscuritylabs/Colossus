@@ -1111,6 +1111,36 @@ pub struct ToolActivity {
     pub input: Option<String>,
     /// Optional bounded preview of successful post-effect-released output.
     pub preview: Option<String>,
+    /// Released image artifacts explicitly selected by a completed Code Mode cell.
+    #[cfg_attr(
+        feature = "serialization",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub released_images: Vec<ToolActivityImage>,
+}
+
+/// Verified display metadata for a released tool image. Bytes stay in the artifact API.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(feature = "serialization", serde(deny_unknown_fields))]
+pub struct ToolActivityImage {
+    /// Opaque artifact identifier.
+    pub artifact_id: String,
+    /// Display filename.
+    pub file_name: String,
+    /// Normalized image MIME type.
+    pub media_type: String,
+    /// Exact size of the released artifact.
+    pub size_bytes: u64,
+    /// Lowercase SHA-256 of the released image.
+    pub sha256: String,
+    /// Decoded image width in pixels.
+    pub width_pixels: u32,
+    /// Decoded image height in pixels.
+    pub height_pixels: u32,
 }
 
 /// Normalized provider accounting.

@@ -1,5 +1,8 @@
 use super::*;
 
+/// Reserved describe request for the run owner's visual JavaScript bindings.
+pub const CODE_VISUAL_INPUT: &str = "@colossus/visual.input";
+
 /// Available operations requested by an untrusted code cell. Identity and lineage
 /// are attached by the trusted run, never supplied by the evaluator.
 #[derive(Debug, serde::Deserialize, serde::Serialize)]

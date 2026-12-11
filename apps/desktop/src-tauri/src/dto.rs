@@ -961,6 +961,36 @@ pub(crate) struct ToolActivityDto {
     pub(crate) summary: String,
     pub(crate) input: Option<String>,
     pub(crate) preview: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    released_images: Vec<ToolActivityImageDto>,
+}
+
+/// The artifact metadata uses the same shape as retained activity image references.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct ToolActivityImageDto {
+    artifact_id: String,
+    file_name: String,
+    media_type: String,
+    size_bytes: u64,
+    sha256: String,
+    width_pixels: u32,
+    height_pixels: u32,
+    detail: &'static str,
+}
+
+impl From<colossus_sdk::ToolActivityImage> for ToolActivityImageDto {
+    fn from(value: colossus_sdk::ToolActivityImage) -> Self {
+        Self {
+            artifact_id: value.artifact_id,
+            file_name: value.file_name,
+            media_type: value.media_type,
+            size_bytes: value.size_bytes,
+            sha256: value.sha256,
+            width_pixels: value.width_pixels,
+            height_pixels: value.height_pixels,
+            detail: "auto",
+        }
+    }
 }
 
 impl From<ToolActivity> for ToolActivityDto {
@@ -974,6 +1004,7 @@ impl From<ToolActivity> for ToolActivityDto {
             summary: value.summary,
             input: value.input,
             preview: value.preview,
+            released_images: value.released_images.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -2358,6 +2389,7 @@ mod tests {
             summary: "Read completed".into(),
             input: None,
             preview: None,
+            released_images: Vec::new(),
         };
         let dto = serde_json::to_value(ToolActivityDto::from(activity)).unwrap();
         assert_eq!(dto["callId"], "child-2");

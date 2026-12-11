@@ -35,8 +35,9 @@ use events::*;
 mod code_mode;
 mod engine;
 pub use code_mode::{
-    CodeCellState, describe_code_tool, legacy_code_tools_recoverable, project_tool_interface,
-    replay_tools_match, saved_tool_interface, search_code_tools,
+    CodeCellState, describe_code_tool, legacy_code_tools_recoverable,
+    legacy_visual_replay_declarations, project_tool_interface, replay_tools_match,
+    saved_tool_interface, search_code_tools,
 };
 mod model_selection;
 pub use model_selection::{current_tool_interface, scope_model_selection};

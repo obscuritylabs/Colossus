@@ -181,13 +181,20 @@ export function ViewedImageActivity({
   createdAt,
   load,
   screenshot,
+  caption,
 }: {
   images: ViewedImage[];
   createdAt: string;
   load?: ImagePreviewLoader | undefined;
-  screenshot?: "browser" | "computer" | undefined;
+  screenshot?: "browser" | "computer" | "code" | undefined;
+  caption?: string | null | undefined;
 }) {
   const [open, setOpen] = useState(!!screenshot);
+  const label = {
+    computer: "Computer screenshot",
+    browser: "Browser screenshot",
+    code: "Code Mode images",
+  };
   return (
     <details
       className="compact-tool-activity activity-tool-thread activity-kind-image activity-state-completed"
@@ -202,9 +209,7 @@ export function ViewedImageActivity({
           <span className="compact-tool-heading">
             <strong>
               {screenshot
-                ? screenshot === "computer"
-                  ? "Computer screenshot"
-                  : "Browser screenshot"
+                ? label[screenshot]
                 : `Viewed ${images.length} ${images.length === 1 ? "image" : "images"}`}
             </strong>
             <time dateTime={createdAt}>
@@ -222,7 +227,16 @@ export function ViewedImageActivity({
           aria-hidden="true"
         />
       </summary>
-      {open ? <ViewedImageGallery images={images} load={load} /> : null}
+      {open ? (
+        <>
+          <ViewedImageGallery images={images} load={load} />
+          {caption ? (
+            <div className="tool-activity-preview">
+              <pre>{caption}</pre>
+            </div>
+          ) : null}
+        </>
+      ) : null}
     </details>
   );
 }

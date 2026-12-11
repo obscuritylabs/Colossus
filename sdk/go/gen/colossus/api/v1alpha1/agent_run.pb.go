@@ -4536,9 +4536,11 @@ type ToolActivity struct {
 	// Nested operation lineage assigned by the host.
 	ParentCallId *string `protobuf:"bytes,7,opt,name=parent_call_id,json=parentCallId,proto3,oneof" json:"parent_call_id,omitempty"`
 	// child_ordinal is the one-based operation number within the parent cell.
-	ChildOrdinal  *uint32 `protobuf:"varint,8,opt,name=child_ordinal,json=childOrdinal,proto3,oneof" json:"child_ordinal,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ChildOrdinal *uint32 `protobuf:"varint,8,opt,name=child_ordinal,json=childOrdinal,proto3,oneof" json:"child_ordinal,omitempty"`
+	// Released image artifacts explicitly selected by a completed Code Mode cell.
+	ReleasedImages []*ToolActivityImage `protobuf:"bytes,9,rep,name=released_images,json=releasedImages,proto3" json:"released_images,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ToolActivity) Reset() {
@@ -4627,6 +4629,113 @@ func (x *ToolActivity) GetChildOrdinal() uint32 {
 	return 0
 }
 
+func (x *ToolActivity) GetReleasedImages() []*ToolActivityImage {
+	if x != nil {
+		return x.ReleasedImages
+	}
+	return nil
+}
+
+// ToolActivityImage describes a released artifact without transferring its bytes.
+type ToolActivityImage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Opaque artifact ID resolved through the owner's artifact API.
+	ArtifactId string `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
+	// Display filename.
+	FileName string `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	// Normalized image MIME type.
+	MediaType string `protobuf:"bytes,3,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	// Exact size of the released artifact in bytes.
+	SizeBytes uint64 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Lowercase SHA-256 of the exact released image.
+	Sha256 string `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// Verified width of the decoded artifact in pixels.
+	WidthPixels uint32 `protobuf:"varint,6,opt,name=width_pixels,json=widthPixels,proto3" json:"width_pixels,omitempty"`
+	// Verified height of the decoded artifact in pixels.
+	HeightPixels  uint32 `protobuf:"varint,7,opt,name=height_pixels,json=heightPixels,proto3" json:"height_pixels,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolActivityImage) Reset() {
+	*x = ToolActivityImage{}
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolActivityImage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolActivityImage) ProtoMessage() {}
+
+func (x *ToolActivityImage) ProtoReflect() protoreflect.Message {
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolActivityImage.ProtoReflect.Descriptor instead.
+func (*ToolActivityImage) Descriptor() ([]byte, []int) {
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *ToolActivityImage) GetArtifactId() string {
+	if x != nil {
+		return x.ArtifactId
+	}
+	return ""
+}
+
+func (x *ToolActivityImage) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *ToolActivityImage) GetMediaType() string {
+	if x != nil {
+		return x.MediaType
+	}
+	return ""
+}
+
+func (x *ToolActivityImage) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *ToolActivityImage) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *ToolActivityImage) GetWidthPixels() uint32 {
+	if x != nil {
+		return x.WidthPixels
+	}
+	return 0
+}
+
+func (x *ToolActivityImage) GetHeightPixels() uint32 {
+	if x != nil {
+		return x.HeightPixels
+	}
+	return 0
+}
+
 // TokenUsage is normalized provider token accounting.
 type TokenUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4646,7 +4755,7 @@ type TokenUsage struct {
 
 func (x *TokenUsage) Reset() {
 	*x = TokenUsage{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[49]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4658,7 +4767,7 @@ func (x *TokenUsage) String() string {
 func (*TokenUsage) ProtoMessage() {}
 
 func (x *TokenUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[49]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4671,7 +4780,7 @@ func (x *TokenUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenUsage.ProtoReflect.Descriptor instead.
 func (*TokenUsage) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{49}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *TokenUsage) GetInputTokens() uint64 {
@@ -4728,7 +4837,7 @@ type ProviderRetry struct {
 
 func (x *ProviderRetry) Reset() {
 	*x = ProviderRetry{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[50]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4740,7 +4849,7 @@ func (x *ProviderRetry) String() string {
 func (*ProviderRetry) ProtoMessage() {}
 
 func (x *ProviderRetry) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[50]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4753,7 +4862,7 @@ func (x *ProviderRetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderRetry.ProtoReflect.Descriptor instead.
 func (*ProviderRetry) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{50}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ProviderRetry) GetAttempt() uint32 {
@@ -4804,7 +4913,7 @@ type RunNotice struct {
 
 func (x *RunNotice) Reset() {
 	*x = RunNotice{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[51]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4816,7 +4925,7 @@ func (x *RunNotice) String() string {
 func (*RunNotice) ProtoMessage() {}
 
 func (x *RunNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[51]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4829,7 +4938,7 @@ func (x *RunNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunNotice.ProtoReflect.Descriptor instead.
 func (*RunNotice) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{51}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RunNotice) GetReason() string {
@@ -4857,7 +4966,7 @@ type RunStateChanged struct {
 
 func (x *RunStateChanged) Reset() {
 	*x = RunStateChanged{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[52]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4869,7 +4978,7 @@ func (x *RunStateChanged) String() string {
 func (*RunStateChanged) ProtoMessage() {}
 
 func (x *RunStateChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[52]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4882,7 +4991,7 @@ func (x *RunStateChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunStateChanged.ProtoReflect.Descriptor instead.
 func (*RunStateChanged) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{52}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RunStateChanged) GetStatus() RunStatus {
@@ -4905,7 +5014,7 @@ type RunFailed struct {
 
 func (x *RunFailed) Reset() {
 	*x = RunFailed{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[53]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4917,7 +5026,7 @@ func (x *RunFailed) String() string {
 func (*RunFailed) ProtoMessage() {}
 
 func (x *RunFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[53]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4930,7 +5039,7 @@ func (x *RunFailed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunFailed.ProtoReflect.Descriptor instead.
 func (*RunFailed) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{53}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *RunFailed) GetStatus() RunStatus {
@@ -4979,7 +5088,7 @@ type RunUpdate struct {
 
 func (x *RunUpdate) Reset() {
 	*x = RunUpdate{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[54]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4991,7 +5100,7 @@ func (x *RunUpdate) String() string {
 func (*RunUpdate) ProtoMessage() {}
 
 func (x *RunUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[54]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5004,7 +5113,7 @@ func (x *RunUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunUpdate.ProtoReflect.Descriptor instead.
 func (*RunUpdate) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{54}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *RunUpdate) GetRunId() string {
@@ -5270,7 +5379,7 @@ type ProcessSession struct {
 
 func (x *ProcessSession) Reset() {
 	*x = ProcessSession{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[55]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5282,7 +5391,7 @@ func (x *ProcessSession) String() string {
 func (*ProcessSession) ProtoMessage() {}
 
 func (x *ProcessSession) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[55]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5295,7 +5404,7 @@ func (x *ProcessSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessSession.ProtoReflect.Descriptor instead.
 func (*ProcessSession) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{55}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ProcessSession) GetId() string {
@@ -5418,7 +5527,7 @@ type ProcessOutputChunk struct {
 
 func (x *ProcessOutputChunk) Reset() {
 	*x = ProcessOutputChunk{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[56]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5430,7 +5539,7 @@ func (x *ProcessOutputChunk) String() string {
 func (*ProcessOutputChunk) ProtoMessage() {}
 
 func (x *ProcessOutputChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[56]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5443,7 +5552,7 @@ func (x *ProcessOutputChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessOutputChunk.ProtoReflect.Descriptor instead.
 func (*ProcessOutputChunk) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{56}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ProcessOutputChunk) GetSequence() uint64 {
@@ -5484,7 +5593,7 @@ type ProcessSessionSnapshot struct {
 
 func (x *ProcessSessionSnapshot) Reset() {
 	*x = ProcessSessionSnapshot{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[57]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5496,7 +5605,7 @@ func (x *ProcessSessionSnapshot) String() string {
 func (*ProcessSessionSnapshot) ProtoMessage() {}
 
 func (x *ProcessSessionSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[57]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5509,7 +5618,7 @@ func (x *ProcessSessionSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessSessionSnapshot.ProtoReflect.Descriptor instead.
 func (*ProcessSessionSnapshot) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{57}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ProcessSessionSnapshot) GetSession() *ProcessSession {
@@ -5551,7 +5660,7 @@ type ListProcessSessionsRequest struct {
 
 func (x *ListProcessSessionsRequest) Reset() {
 	*x = ListProcessSessionsRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[58]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5563,7 +5672,7 @@ func (x *ListProcessSessionsRequest) String() string {
 func (*ListProcessSessionsRequest) ProtoMessage() {}
 
 func (x *ListProcessSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[58]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5576,7 +5685,7 @@ func (x *ListProcessSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProcessSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListProcessSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{58}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ListProcessSessionsRequest) GetAfter() string {
@@ -5599,7 +5708,7 @@ type ListProcessSessionsResponse struct {
 
 func (x *ListProcessSessionsResponse) Reset() {
 	*x = ListProcessSessionsResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[59]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5611,7 +5720,7 @@ func (x *ListProcessSessionsResponse) String() string {
 func (*ListProcessSessionsResponse) ProtoMessage() {}
 
 func (x *ListProcessSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[59]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5624,7 +5733,7 @@ func (x *ListProcessSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProcessSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListProcessSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{59}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ListProcessSessionsResponse) GetSessions() []*ProcessSession {
@@ -5658,7 +5767,7 @@ type ReadProcessSessionRequest struct {
 
 func (x *ReadProcessSessionRequest) Reset() {
 	*x = ReadProcessSessionRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[60]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5670,7 +5779,7 @@ func (x *ReadProcessSessionRequest) String() string {
 func (*ReadProcessSessionRequest) ProtoMessage() {}
 
 func (x *ReadProcessSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[60]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5683,7 +5792,7 @@ func (x *ReadProcessSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadProcessSessionRequest.ProtoReflect.Descriptor instead.
 func (*ReadProcessSessionRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{60}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ReadProcessSessionRequest) GetSessionId() string {
@@ -5725,7 +5834,7 @@ type ReadProcessSessionResponse struct {
 
 func (x *ReadProcessSessionResponse) Reset() {
 	*x = ReadProcessSessionResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[61]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5737,7 +5846,7 @@ func (x *ReadProcessSessionResponse) String() string {
 func (*ReadProcessSessionResponse) ProtoMessage() {}
 
 func (x *ReadProcessSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[61]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5750,7 +5859,7 @@ func (x *ReadProcessSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadProcessSessionResponse.ProtoReflect.Descriptor instead.
 func (*ReadProcessSessionResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{61}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ReadProcessSessionResponse) GetSnapshot() *ProcessSessionSnapshot {
@@ -5771,7 +5880,7 @@ type StopProcessSessionRequest struct {
 
 func (x *StopProcessSessionRequest) Reset() {
 	*x = StopProcessSessionRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[62]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5783,7 +5892,7 @@ func (x *StopProcessSessionRequest) String() string {
 func (*StopProcessSessionRequest) ProtoMessage() {}
 
 func (x *StopProcessSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[62]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5796,7 +5905,7 @@ func (x *StopProcessSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopProcessSessionRequest.ProtoReflect.Descriptor instead.
 func (*StopProcessSessionRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{62}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *StopProcessSessionRequest) GetSessionId() string {
@@ -5817,7 +5926,7 @@ type StopProcessSessionResponse struct {
 
 func (x *StopProcessSessionResponse) Reset() {
 	*x = StopProcessSessionResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[63]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5829,7 +5938,7 @@ func (x *StopProcessSessionResponse) String() string {
 func (*StopProcessSessionResponse) ProtoMessage() {}
 
 func (x *StopProcessSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[63]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5842,7 +5951,7 @@ func (x *StopProcessSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopProcessSessionResponse.ProtoReflect.Descriptor instead.
 func (*StopProcessSessionResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{63}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *StopProcessSessionResponse) GetSnapshot() *ProcessSessionSnapshot {
@@ -5867,7 +5976,7 @@ type SetWorkspaceSharingRequest struct {
 
 func (x *SetWorkspaceSharingRequest) Reset() {
 	*x = SetWorkspaceSharingRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[64]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5879,7 +5988,7 @@ func (x *SetWorkspaceSharingRequest) String() string {
 func (*SetWorkspaceSharingRequest) ProtoMessage() {}
 
 func (x *SetWorkspaceSharingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[64]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5892,7 +6001,7 @@ func (x *SetWorkspaceSharingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetWorkspaceSharingRequest.ProtoReflect.Descriptor instead.
 func (*SetWorkspaceSharingRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{64}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *SetWorkspaceSharingRequest) GetRecipientApplicationId() string {
@@ -5931,7 +6040,7 @@ type SetWorkspaceSharingResponse struct {
 
 func (x *SetWorkspaceSharingResponse) Reset() {
 	*x = SetWorkspaceSharingResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[65]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5943,7 +6052,7 @@ func (x *SetWorkspaceSharingResponse) String() string {
 func (*SetWorkspaceSharingResponse) ProtoMessage() {}
 
 func (x *SetWorkspaceSharingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[65]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5956,7 +6065,7 @@ func (x *SetWorkspaceSharingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetWorkspaceSharingResponse.ProtoReflect.Descriptor instead.
 func (*SetWorkspaceSharingResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{65}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *SetWorkspaceSharingResponse) GetRecipientApplicationId() string {
@@ -5997,7 +6106,7 @@ type ListVisibleRunsRequest struct {
 
 func (x *ListVisibleRunsRequest) Reset() {
 	*x = ListVisibleRunsRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[66]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6009,7 +6118,7 @@ func (x *ListVisibleRunsRequest) String() string {
 func (*ListVisibleRunsRequest) ProtoMessage() {}
 
 func (x *ListVisibleRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[66]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6022,7 +6131,7 @@ func (x *ListVisibleRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVisibleRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListVisibleRunsRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{66}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ListVisibleRunsRequest) GetSessionId() string {
@@ -6068,7 +6177,7 @@ type VisibleRun struct {
 
 func (x *VisibleRun) Reset() {
 	*x = VisibleRun{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6080,7 +6189,7 @@ func (x *VisibleRun) String() string {
 func (*VisibleRun) ProtoMessage() {}
 
 func (x *VisibleRun) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6093,7 +6202,7 @@ func (x *VisibleRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VisibleRun.ProtoReflect.Descriptor instead.
 func (*VisibleRun) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{67}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *VisibleRun) GetRun() *Run {
@@ -6130,7 +6239,7 @@ type ListVisibleRunsResponse struct {
 
 func (x *ListVisibleRunsResponse) Reset() {
 	*x = ListVisibleRunsResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[68]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6142,7 +6251,7 @@ func (x *ListVisibleRunsResponse) String() string {
 func (*ListVisibleRunsResponse) ProtoMessage() {}
 
 func (x *ListVisibleRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[68]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6155,7 +6264,7 @@ func (x *ListVisibleRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVisibleRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListVisibleRunsResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{68}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ListVisibleRunsResponse) GetRuns() []*VisibleRun {
@@ -6181,7 +6290,7 @@ type GetRuntimePolicyPostureRequest struct {
 
 func (x *GetRuntimePolicyPostureRequest) Reset() {
 	*x = GetRuntimePolicyPostureRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[69]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6193,7 +6302,7 @@ func (x *GetRuntimePolicyPostureRequest) String() string {
 func (*GetRuntimePolicyPostureRequest) ProtoMessage() {}
 
 func (x *GetRuntimePolicyPostureRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[69]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6206,7 +6315,7 @@ func (x *GetRuntimePolicyPostureRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimePolicyPostureRequest.ProtoReflect.Descriptor instead.
 func (*GetRuntimePolicyPostureRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{69}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{70}
 }
 
 // Contains one closed, validated metadata-only RuntimePolicyPosture contract.
@@ -6220,7 +6329,7 @@ type GetRuntimePolicyPostureResponse struct {
 
 func (x *GetRuntimePolicyPostureResponse) Reset() {
 	*x = GetRuntimePolicyPostureResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[70]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6232,7 +6341,7 @@ func (x *GetRuntimePolicyPostureResponse) String() string {
 func (*GetRuntimePolicyPostureResponse) ProtoMessage() {}
 
 func (x *GetRuntimePolicyPostureResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[70]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6245,7 +6354,7 @@ func (x *GetRuntimePolicyPostureResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimePolicyPostureResponse.ProtoReflect.Descriptor instead.
 func (*GetRuntimePolicyPostureResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{70}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *GetRuntimePolicyPostureResponse) GetPolicyJson() []byte {
@@ -6290,7 +6399,7 @@ type ThreadSummary struct {
 
 func (x *ThreadSummary) Reset() {
 	*x = ThreadSummary{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[71]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6302,7 +6411,7 @@ func (x *ThreadSummary) String() string {
 func (*ThreadSummary) ProtoMessage() {}
 
 func (x *ThreadSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[71]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6315,7 +6424,7 @@ func (x *ThreadSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadSummary.ProtoReflect.Descriptor instead.
 func (*ThreadSummary) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{71}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ThreadSummary) GetSessionId() string {
@@ -6422,7 +6531,7 @@ type ListThreadsRequest struct {
 
 func (x *ListThreadsRequest) Reset() {
 	*x = ListThreadsRequest{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[72]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6434,7 +6543,7 @@ func (x *ListThreadsRequest) String() string {
 func (*ListThreadsRequest) ProtoMessage() {}
 
 func (x *ListThreadsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[72]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6447,7 +6556,7 @@ func (x *ListThreadsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListThreadsRequest.ProtoReflect.Descriptor instead.
 func (*ListThreadsRequest) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{72}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *ListThreadsRequest) GetPage() *PageRequest {
@@ -6477,7 +6586,7 @@ type ListThreadsResponse struct {
 
 func (x *ListThreadsResponse) Reset() {
 	*x = ListThreadsResponse{}
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[73]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6489,7 +6598,7 @@ func (x *ListThreadsResponse) String() string {
 func (*ListThreadsResponse) ProtoMessage() {}
 
 func (x *ListThreadsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[73]
+	mi := &file_colossus_api_v1alpha1_agent_run_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6502,7 +6611,7 @@ func (x *ListThreadsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListThreadsResponse.ProtoReflect.Descriptor instead.
 func (*ListThreadsResponse) Descriptor() ([]byte, []int) {
-	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{73}
+	return file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ListThreadsResponse) GetThreads() []*ThreadSummary {
@@ -6817,7 +6926,7 @@ const file_colossus_api_v1alpha1_agent_run_proto_rawDesc = "" +
 	"\x12VisibleOutputDelta\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\",\n" +
 	"\x10ReasoningSummary\x12\x18\n" +
-	"\asummary\x18\x01 \x01(\tR\asummary\"\xe8\x02\n" +
+	"\asummary\x18\x01 \x01(\tR\asummary\"\xbb\x03\n" +
 	"\fToolActivity\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x12\x1b\n" +
 	"\ttool_name\x18\x02 \x01(\tR\btoolName\x12>\n" +
@@ -6826,12 +6935,24 @@ const file_colossus_api_v1alpha1_agent_run_proto_rawDesc = "" +
 	"\apreview\x18\x05 \x01(\tH\x00R\apreview\x88\x01\x01\x12\x19\n" +
 	"\x05input\x18\x06 \x01(\tH\x01R\x05input\x88\x01\x01\x12)\n" +
 	"\x0eparent_call_id\x18\a \x01(\tH\x02R\fparentCallId\x88\x01\x01\x12(\n" +
-	"\rchild_ordinal\x18\b \x01(\rH\x03R\fchildOrdinal\x88\x01\x01B\n" +
+	"\rchild_ordinal\x18\b \x01(\rH\x03R\fchildOrdinal\x88\x01\x01\x12Q\n" +
+	"\x0freleased_images\x18\t \x03(\v2(.colossus.api.v1alpha1.ToolActivityImageR\x0ereleasedImagesB\n" +
 	"\n" +
 	"\b_previewB\b\n" +
 	"\x06_inputB\x11\n" +
 	"\x0f_parent_call_idB\x10\n" +
-	"\x0e_child_ordinal\"\x89\x02\n" +
+	"\x0e_child_ordinal\"\xef\x01\n" +
+	"\x11ToolActivityImage\x12\x1f\n" +
+	"\vartifact_id\x18\x01 \x01(\tR\n" +
+	"artifactId\x12\x1b\n" +
+	"\tfile_name\x18\x02 \x01(\tR\bfileName\x12\x1d\n" +
+	"\n" +
+	"media_type\x18\x03 \x01(\tR\tmediaType\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\x12\x16\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12!\n" +
+	"\fwidth_pixels\x18\x06 \x01(\rR\vwidthPixels\x12#\n" +
+	"\rheight_pixels\x18\a \x01(\rR\fheightPixels\"\x89\x02\n" +
 	"\n" +
 	"TokenUsage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x04R\vinputTokens\x12#\n" +
@@ -7112,7 +7233,7 @@ func file_colossus_api_v1alpha1_agent_run_proto_rawDescGZIP() []byte {
 }
 
 var file_colossus_api_v1alpha1_agent_run_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
-var file_colossus_api_v1alpha1_agent_run_proto_msgTypes = make([]protoimpl.MessageInfo, 75)
+var file_colossus_api_v1alpha1_agent_run_proto_msgTypes = make([]protoimpl.MessageInfo, 76)
 var file_colossus_api_v1alpha1_agent_run_proto_goTypes = []any{
 	(RunMode)(0),                               // 0: colossus.api.v1alpha1.RunMode
 	(ResearchDepth)(0),                         // 1: colossus.api.v1alpha1.ResearchDepth
@@ -7178,55 +7299,56 @@ var file_colossus_api_v1alpha1_agent_run_proto_goTypes = []any{
 	(*VisibleOutputDelta)(nil),                 // 61: colossus.api.v1alpha1.VisibleOutputDelta
 	(*ReasoningSummary)(nil),                   // 62: colossus.api.v1alpha1.ReasoningSummary
 	(*ToolActivity)(nil),                       // 63: colossus.api.v1alpha1.ToolActivity
-	(*TokenUsage)(nil),                         // 64: colossus.api.v1alpha1.TokenUsage
-	(*ProviderRetry)(nil),                      // 65: colossus.api.v1alpha1.ProviderRetry
-	(*RunNotice)(nil),                          // 66: colossus.api.v1alpha1.RunNotice
-	(*RunStateChanged)(nil),                    // 67: colossus.api.v1alpha1.RunStateChanged
-	(*RunFailed)(nil),                          // 68: colossus.api.v1alpha1.RunFailed
-	(*RunUpdate)(nil),                          // 69: colossus.api.v1alpha1.RunUpdate
-	(*ProcessSession)(nil),                     // 70: colossus.api.v1alpha1.ProcessSession
-	(*ProcessOutputChunk)(nil),                 // 71: colossus.api.v1alpha1.ProcessOutputChunk
-	(*ProcessSessionSnapshot)(nil),             // 72: colossus.api.v1alpha1.ProcessSessionSnapshot
-	(*ListProcessSessionsRequest)(nil),         // 73: colossus.api.v1alpha1.ListProcessSessionsRequest
-	(*ListProcessSessionsResponse)(nil),        // 74: colossus.api.v1alpha1.ListProcessSessionsResponse
-	(*ReadProcessSessionRequest)(nil),          // 75: colossus.api.v1alpha1.ReadProcessSessionRequest
-	(*ReadProcessSessionResponse)(nil),         // 76: colossus.api.v1alpha1.ReadProcessSessionResponse
-	(*StopProcessSessionRequest)(nil),          // 77: colossus.api.v1alpha1.StopProcessSessionRequest
-	(*StopProcessSessionResponse)(nil),         // 78: colossus.api.v1alpha1.StopProcessSessionResponse
-	(*SetWorkspaceSharingRequest)(nil),         // 79: colossus.api.v1alpha1.SetWorkspaceSharingRequest
-	(*SetWorkspaceSharingResponse)(nil),        // 80: colossus.api.v1alpha1.SetWorkspaceSharingResponse
-	(*ListVisibleRunsRequest)(nil),             // 81: colossus.api.v1alpha1.ListVisibleRunsRequest
-	(*VisibleRun)(nil),                         // 82: colossus.api.v1alpha1.VisibleRun
-	(*ListVisibleRunsResponse)(nil),            // 83: colossus.api.v1alpha1.ListVisibleRunsResponse
-	(*GetRuntimePolicyPostureRequest)(nil),     // 84: colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
-	(*GetRuntimePolicyPostureResponse)(nil),    // 85: colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
-	(*ThreadSummary)(nil),                      // 86: colossus.api.v1alpha1.ThreadSummary
-	(*ListThreadsRequest)(nil),                 // 87: colossus.api.v1alpha1.ListThreadsRequest
-	(*ListThreadsResponse)(nil),                // 88: colossus.api.v1alpha1.ListThreadsResponse
-	nil,                                        // 89: colossus.api.v1alpha1.SessionActivity.AttributesEntry
-	(OutcomeCertainty)(0),                      // 90: colossus.api.v1alpha1.OutcomeCertainty
-	(*timestamppb.Timestamp)(nil),              // 91: google.protobuf.Timestamp
-	(*ContentPart)(nil),                        // 92: colossus.api.v1alpha1.ContentPart
-	(*PageRequest)(nil),                        // 93: colossus.api.v1alpha1.PageRequest
-	(*PageResponse)(nil),                       // 94: colossus.api.v1alpha1.PageResponse
-	(*SessionMessage)(nil),                     // 95: colossus.api.v1alpha1.SessionMessage
-	(*ReadSessionTranscriptRequest)(nil),       // 96: colossus.api.v1alpha1.ReadSessionTranscriptRequest
-	(*ReadSessionTranscriptResponse)(nil),      // 97: colossus.api.v1alpha1.ReadSessionTranscriptResponse
+	(*ToolActivityImage)(nil),                  // 64: colossus.api.v1alpha1.ToolActivityImage
+	(*TokenUsage)(nil),                         // 65: colossus.api.v1alpha1.TokenUsage
+	(*ProviderRetry)(nil),                      // 66: colossus.api.v1alpha1.ProviderRetry
+	(*RunNotice)(nil),                          // 67: colossus.api.v1alpha1.RunNotice
+	(*RunStateChanged)(nil),                    // 68: colossus.api.v1alpha1.RunStateChanged
+	(*RunFailed)(nil),                          // 69: colossus.api.v1alpha1.RunFailed
+	(*RunUpdate)(nil),                          // 70: colossus.api.v1alpha1.RunUpdate
+	(*ProcessSession)(nil),                     // 71: colossus.api.v1alpha1.ProcessSession
+	(*ProcessOutputChunk)(nil),                 // 72: colossus.api.v1alpha1.ProcessOutputChunk
+	(*ProcessSessionSnapshot)(nil),             // 73: colossus.api.v1alpha1.ProcessSessionSnapshot
+	(*ListProcessSessionsRequest)(nil),         // 74: colossus.api.v1alpha1.ListProcessSessionsRequest
+	(*ListProcessSessionsResponse)(nil),        // 75: colossus.api.v1alpha1.ListProcessSessionsResponse
+	(*ReadProcessSessionRequest)(nil),          // 76: colossus.api.v1alpha1.ReadProcessSessionRequest
+	(*ReadProcessSessionResponse)(nil),         // 77: colossus.api.v1alpha1.ReadProcessSessionResponse
+	(*StopProcessSessionRequest)(nil),          // 78: colossus.api.v1alpha1.StopProcessSessionRequest
+	(*StopProcessSessionResponse)(nil),         // 79: colossus.api.v1alpha1.StopProcessSessionResponse
+	(*SetWorkspaceSharingRequest)(nil),         // 80: colossus.api.v1alpha1.SetWorkspaceSharingRequest
+	(*SetWorkspaceSharingResponse)(nil),        // 81: colossus.api.v1alpha1.SetWorkspaceSharingResponse
+	(*ListVisibleRunsRequest)(nil),             // 82: colossus.api.v1alpha1.ListVisibleRunsRequest
+	(*VisibleRun)(nil),                         // 83: colossus.api.v1alpha1.VisibleRun
+	(*ListVisibleRunsResponse)(nil),            // 84: colossus.api.v1alpha1.ListVisibleRunsResponse
+	(*GetRuntimePolicyPostureRequest)(nil),     // 85: colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
+	(*GetRuntimePolicyPostureResponse)(nil),    // 86: colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
+	(*ThreadSummary)(nil),                      // 87: colossus.api.v1alpha1.ThreadSummary
+	(*ListThreadsRequest)(nil),                 // 88: colossus.api.v1alpha1.ListThreadsRequest
+	(*ListThreadsResponse)(nil),                // 89: colossus.api.v1alpha1.ListThreadsResponse
+	nil,                                        // 90: colossus.api.v1alpha1.SessionActivity.AttributesEntry
+	(OutcomeCertainty)(0),                      // 91: colossus.api.v1alpha1.OutcomeCertainty
+	(*timestamppb.Timestamp)(nil),              // 92: google.protobuf.Timestamp
+	(*ContentPart)(nil),                        // 93: colossus.api.v1alpha1.ContentPart
+	(*PageRequest)(nil),                        // 94: colossus.api.v1alpha1.PageRequest
+	(*PageResponse)(nil),                       // 95: colossus.api.v1alpha1.PageResponse
+	(*SessionMessage)(nil),                     // 96: colossus.api.v1alpha1.SessionMessage
+	(*ReadSessionTranscriptRequest)(nil),       // 97: colossus.api.v1alpha1.ReadSessionTranscriptRequest
+	(*ReadSessionTranscriptResponse)(nil),      // 98: colossus.api.v1alpha1.ReadSessionTranscriptResponse
 }
 var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	3,   // 0: colossus.api.v1alpha1.RunResult.plan_status:type_name -> colossus.api.v1alpha1.PlanStatus
-	90,  // 1: colossus.api.v1alpha1.RunFailure.outcome_certainty:type_name -> colossus.api.v1alpha1.OutcomeCertainty
+	91,  // 1: colossus.api.v1alpha1.RunFailure.outcome_certainty:type_name -> colossus.api.v1alpha1.OutcomeCertainty
 	3,   // 2: colossus.api.v1alpha1.RunCancellation.plan_status:type_name -> colossus.api.v1alpha1.PlanStatus
 	0,   // 3: colossus.api.v1alpha1.Run.mode:type_name -> colossus.api.v1alpha1.RunMode
 	5,   // 4: colossus.api.v1alpha1.Run.status:type_name -> colossus.api.v1alpha1.RunStatus
-	91,  // 5: colossus.api.v1alpha1.Run.created_at:type_name -> google.protobuf.Timestamp
-	91,  // 6: colossus.api.v1alpha1.Run.updated_at:type_name -> google.protobuf.Timestamp
-	91,  // 7: colossus.api.v1alpha1.Run.started_at:type_name -> google.protobuf.Timestamp
-	91,  // 8: colossus.api.v1alpha1.Run.finished_at:type_name -> google.protobuf.Timestamp
+	92,  // 5: colossus.api.v1alpha1.Run.created_at:type_name -> google.protobuf.Timestamp
+	92,  // 6: colossus.api.v1alpha1.Run.updated_at:type_name -> google.protobuf.Timestamp
+	92,  // 7: colossus.api.v1alpha1.Run.started_at:type_name -> google.protobuf.Timestamp
+	92,  // 8: colossus.api.v1alpha1.Run.finished_at:type_name -> google.protobuf.Timestamp
 	19,  // 9: colossus.api.v1alpha1.Run.result:type_name -> colossus.api.v1alpha1.RunResult
 	20,  // 10: colossus.api.v1alpha1.Run.failure:type_name -> colossus.api.v1alpha1.RunFailure
 	21,  // 11: colossus.api.v1alpha1.Run.cancellation:type_name -> colossus.api.v1alpha1.RunCancellation
-	92,  // 12: colossus.api.v1alpha1.CreateRunRequest.input:type_name -> colossus.api.v1alpha1.ContentPart
+	93,  // 12: colossus.api.v1alpha1.CreateRunRequest.input:type_name -> colossus.api.v1alpha1.ContentPart
 	0,   // 13: colossus.api.v1alpha1.CreateRunRequest.mode:type_name -> colossus.api.v1alpha1.RunMode
 	25,  // 14: colossus.api.v1alpha1.CreateRunRequest.plan_action:type_name -> colossus.api.v1alpha1.PlanRunAction
 	24,  // 15: colossus.api.v1alpha1.CreateRunRequest.branch:type_name -> colossus.api.v1alpha1.RunBranch
@@ -7242,25 +7364,25 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	22,  // 25: colossus.api.v1alpha1.GetRunResponse.run:type_name -> colossus.api.v1alpha1.Run
 	55,  // 26: colossus.api.v1alpha1.GetRunResponse.pending_interactions:type_name -> colossus.api.v1alpha1.Interaction
 	5,   // 27: colossus.api.v1alpha1.ListRunsRequest.statuses:type_name -> colossus.api.v1alpha1.RunStatus
-	93,  // 28: colossus.api.v1alpha1.ListRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	94,  // 28: colossus.api.v1alpha1.ListRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
 	22,  // 29: colossus.api.v1alpha1.ListRunsResponse.runs:type_name -> colossus.api.v1alpha1.Run
-	94,  // 30: colossus.api.v1alpha1.ListRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	95,  // 30: colossus.api.v1alpha1.ListRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
 	7,   // 31: colossus.api.v1alpha1.SessionActivity.lane:type_name -> colossus.api.v1alpha1.SessionActivityLane
 	8,   // 32: colossus.api.v1alpha1.SessionActivity.kind:type_name -> colossus.api.v1alpha1.SessionActivityKind
 	9,   // 33: colossus.api.v1alpha1.SessionActivity.status:type_name -> colossus.api.v1alpha1.SessionActivityStatus
-	91,  // 34: colossus.api.v1alpha1.SessionActivity.started_at:type_name -> google.protobuf.Timestamp
-	91,  // 35: colossus.api.v1alpha1.SessionActivity.completed_at:type_name -> google.protobuf.Timestamp
+	92,  // 34: colossus.api.v1alpha1.SessionActivity.started_at:type_name -> google.protobuf.Timestamp
+	92,  // 35: colossus.api.v1alpha1.SessionActivity.completed_at:type_name -> google.protobuf.Timestamp
 	35,  // 36: colossus.api.v1alpha1.SessionActivity.input:type_name -> colossus.api.v1alpha1.SessionActivityContent
 	35,  // 37: colossus.api.v1alpha1.SessionActivity.result:type_name -> colossus.api.v1alpha1.SessionActivityContent
-	89,  // 38: colossus.api.v1alpha1.SessionActivity.attributes:type_name -> colossus.api.v1alpha1.SessionActivity.AttributesEntry
+	90,  // 38: colossus.api.v1alpha1.SessionActivity.attributes:type_name -> colossus.api.v1alpha1.SessionActivity.AttributesEntry
 	7,   // 39: colossus.api.v1alpha1.ListSessionActivityRequest.lanes:type_name -> colossus.api.v1alpha1.SessionActivityLane
 	8,   // 40: colossus.api.v1alpha1.ListSessionActivityRequest.kinds:type_name -> colossus.api.v1alpha1.SessionActivityKind
 	9,   // 41: colossus.api.v1alpha1.ListSessionActivityRequest.statuses:type_name -> colossus.api.v1alpha1.SessionActivityStatus
-	93,  // 42: colossus.api.v1alpha1.ListSessionActivityRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
-	64,  // 43: colossus.api.v1alpha1.GetActivityStatisticsResponse.usage:type_name -> colossus.api.v1alpha1.TokenUsage
+	94,  // 42: colossus.api.v1alpha1.ListSessionActivityRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	65,  // 43: colossus.api.v1alpha1.GetActivityStatisticsResponse.usage:type_name -> colossus.api.v1alpha1.TokenUsage
 	36,  // 44: colossus.api.v1alpha1.ListSessionActivityResponse.activities:type_name -> colossus.api.v1alpha1.SessionActivity
-	94,  // 45: colossus.api.v1alpha1.ListSessionActivityResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
-	69,  // 46: colossus.api.v1alpha1.WatchRunResponse.update:type_name -> colossus.api.v1alpha1.RunUpdate
+	95,  // 45: colossus.api.v1alpha1.ListSessionActivityResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	70,  // 46: colossus.api.v1alpha1.WatchRunResponse.update:type_name -> colossus.api.v1alpha1.RunUpdate
 	22,  // 47: colossus.api.v1alpha1.CancelRunResponse.run:type_name -> colossus.api.v1alpha1.Run
 	45,  // 48: colossus.api.v1alpha1.ArchiveThreadResponse.thread:type_name -> colossus.api.v1alpha1.ThreadLifecycle
 	45,  // 49: colossus.api.v1alpha1.RestoreThreadResponse.thread:type_name -> colossus.api.v1alpha1.ThreadLifecycle
@@ -7269,8 +7391,8 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	54,  // 52: colossus.api.v1alpha1.ApprovalInteraction.command_context:type_name -> colossus.api.v1alpha1.CommandApprovalContext
 	10,  // 53: colossus.api.v1alpha1.Interaction.kind:type_name -> colossus.api.v1alpha1.InteractionKind
 	11,  // 54: colossus.api.v1alpha1.Interaction.status:type_name -> colossus.api.v1alpha1.InteractionStatus
-	91,  // 55: colossus.api.v1alpha1.Interaction.created_at:type_name -> google.protobuf.Timestamp
-	91,  // 56: colossus.api.v1alpha1.Interaction.expires_at:type_name -> google.protobuf.Timestamp
+	92,  // 55: colossus.api.v1alpha1.Interaction.created_at:type_name -> google.protobuf.Timestamp
+	92,  // 56: colossus.api.v1alpha1.Interaction.expires_at:type_name -> google.protobuf.Timestamp
 	51,  // 57: colossus.api.v1alpha1.Interaction.user_prompt:type_name -> colossus.api.v1alpha1.UserPromptInteraction
 	53,  // 58: colossus.api.v1alpha1.Interaction.approval:type_name -> colossus.api.v1alpha1.ApprovalInteraction
 	56,  // 59: colossus.api.v1alpha1.PromptAnswer.choice:type_name -> colossus.api.v1alpha1.PromptChoiceAnswer
@@ -7278,87 +7400,88 @@ var file_colossus_api_v1alpha1_agent_run_proto_depIdxs = []int32{
 	58,  // 61: colossus.api.v1alpha1.RespondInteractionRequest.approval_answer:type_name -> colossus.api.v1alpha1.ApprovalAnswer
 	55,  // 62: colossus.api.v1alpha1.RespondInteractionResponse.interaction:type_name -> colossus.api.v1alpha1.Interaction
 	13,  // 63: colossus.api.v1alpha1.ToolActivity.state:type_name -> colossus.api.v1alpha1.ToolActivityState
-	14,  // 64: colossus.api.v1alpha1.ProviderRetry.state:type_name -> colossus.api.v1alpha1.ProviderRetryState
-	5,   // 65: colossus.api.v1alpha1.RunStateChanged.status:type_name -> colossus.api.v1alpha1.RunStatus
-	5,   // 66: colossus.api.v1alpha1.RunFailed.status:type_name -> colossus.api.v1alpha1.RunStatus
-	20,  // 67: colossus.api.v1alpha1.RunFailed.failure:type_name -> colossus.api.v1alpha1.RunFailure
-	91,  // 68: colossus.api.v1alpha1.RunUpdate.created_at:type_name -> google.protobuf.Timestamp
-	67,  // 69: colossus.api.v1alpha1.RunUpdate.state:type_name -> colossus.api.v1alpha1.RunStateChanged
-	61,  // 70: colossus.api.v1alpha1.RunUpdate.output_delta:type_name -> colossus.api.v1alpha1.VisibleOutputDelta
-	62,  // 71: colossus.api.v1alpha1.RunUpdate.reasoning_summary:type_name -> colossus.api.v1alpha1.ReasoningSummary
-	63,  // 72: colossus.api.v1alpha1.RunUpdate.tool_activity:type_name -> colossus.api.v1alpha1.ToolActivity
-	64,  // 73: colossus.api.v1alpha1.RunUpdate.usage:type_name -> colossus.api.v1alpha1.TokenUsage
-	55,  // 74: colossus.api.v1alpha1.RunUpdate.interaction:type_name -> colossus.api.v1alpha1.Interaction
-	95,  // 75: colossus.api.v1alpha1.RunUpdate.message:type_name -> colossus.api.v1alpha1.SessionMessage
-	66,  // 76: colossus.api.v1alpha1.RunUpdate.notice:type_name -> colossus.api.v1alpha1.RunNotice
-	19,  // 77: colossus.api.v1alpha1.RunUpdate.result:type_name -> colossus.api.v1alpha1.RunResult
-	68,  // 78: colossus.api.v1alpha1.RunUpdate.failure:type_name -> colossus.api.v1alpha1.RunFailed
-	21,  // 79: colossus.api.v1alpha1.RunUpdate.cancellation:type_name -> colossus.api.v1alpha1.RunCancellation
-	65,  // 80: colossus.api.v1alpha1.RunUpdate.provider_retry:type_name -> colossus.api.v1alpha1.ProviderRetry
-	70,  // 81: colossus.api.v1alpha1.ProcessSessionSnapshot.session:type_name -> colossus.api.v1alpha1.ProcessSession
-	71,  // 82: colossus.api.v1alpha1.ProcessSessionSnapshot.chunks:type_name -> colossus.api.v1alpha1.ProcessOutputChunk
-	70,  // 83: colossus.api.v1alpha1.ListProcessSessionsResponse.sessions:type_name -> colossus.api.v1alpha1.ProcessSession
-	72,  // 84: colossus.api.v1alpha1.ReadProcessSessionResponse.snapshot:type_name -> colossus.api.v1alpha1.ProcessSessionSnapshot
-	72,  // 85: colossus.api.v1alpha1.StopProcessSessionResponse.snapshot:type_name -> colossus.api.v1alpha1.ProcessSessionSnapshot
-	5,   // 86: colossus.api.v1alpha1.ListVisibleRunsRequest.statuses:type_name -> colossus.api.v1alpha1.RunStatus
-	93,  // 87: colossus.api.v1alpha1.ListVisibleRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
-	22,  // 88: colossus.api.v1alpha1.VisibleRun.run:type_name -> colossus.api.v1alpha1.Run
-	82,  // 89: colossus.api.v1alpha1.ListVisibleRunsResponse.runs:type_name -> colossus.api.v1alpha1.VisibleRun
-	94,  // 90: colossus.api.v1alpha1.ListVisibleRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
-	0,   // 91: colossus.api.v1alpha1.ThreadSummary.mode:type_name -> colossus.api.v1alpha1.RunMode
-	5,   // 92: colossus.api.v1alpha1.ThreadSummary.status:type_name -> colossus.api.v1alpha1.RunStatus
-	91,  // 93: colossus.api.v1alpha1.ThreadSummary.created_at:type_name -> google.protobuf.Timestamp
-	91,  // 94: colossus.api.v1alpha1.ThreadSummary.updated_at:type_name -> google.protobuf.Timestamp
-	93,  // 95: colossus.api.v1alpha1.ListThreadsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
-	86,  // 96: colossus.api.v1alpha1.ListThreadsResponse.threads:type_name -> colossus.api.v1alpha1.ThreadSummary
-	94,  // 97: colossus.api.v1alpha1.ListThreadsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
-	15,  // 98: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:input_type -> colossus.api.v1alpha1.PredictNextPromptRequest
-	17,  // 99: colossus.api.v1alpha1.AgentRunService.HumanTerminal:input_type -> colossus.api.v1alpha1.HumanTerminalRequest
-	73,  // 100: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:input_type -> colossus.api.v1alpha1.ListProcessSessionsRequest
-	75,  // 101: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:input_type -> colossus.api.v1alpha1.ReadProcessSessionRequest
-	77,  // 102: colossus.api.v1alpha1.AgentRunService.StopProcessSession:input_type -> colossus.api.v1alpha1.StopProcessSessionRequest
-	23,  // 103: colossus.api.v1alpha1.AgentRunService.CreateRun:input_type -> colossus.api.v1alpha1.CreateRunRequest
-	28,  // 104: colossus.api.v1alpha1.AgentRunService.CreateRunWithToolInterface:input_type -> colossus.api.v1alpha1.CreateRunWithToolInterfaceRequest
-	31,  // 105: colossus.api.v1alpha1.AgentRunService.GetRun:input_type -> colossus.api.v1alpha1.GetRunRequest
-	33,  // 106: colossus.api.v1alpha1.AgentRunService.ListRuns:input_type -> colossus.api.v1alpha1.ListRunsRequest
-	87,  // 107: colossus.api.v1alpha1.AgentRunService.ListThreads:input_type -> colossus.api.v1alpha1.ListThreadsRequest
-	37,  // 108: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:input_type -> colossus.api.v1alpha1.ListSessionActivityRequest
-	38,  // 109: colossus.api.v1alpha1.AgentRunService.GetActivityStatistics:input_type -> colossus.api.v1alpha1.GetActivityStatisticsRequest
-	96,  // 110: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:input_type -> colossus.api.v1alpha1.ReadSessionTranscriptRequest
-	41,  // 111: colossus.api.v1alpha1.AgentRunService.WatchRun:input_type -> colossus.api.v1alpha1.WatchRunRequest
-	43,  // 112: colossus.api.v1alpha1.AgentRunService.CancelRun:input_type -> colossus.api.v1alpha1.CancelRunRequest
-	46,  // 113: colossus.api.v1alpha1.AgentRunService.ArchiveThread:input_type -> colossus.api.v1alpha1.ArchiveThreadRequest
-	48,  // 114: colossus.api.v1alpha1.AgentRunService.RestoreThread:input_type -> colossus.api.v1alpha1.RestoreThreadRequest
-	59,  // 115: colossus.api.v1alpha1.AgentRunService.RespondInteraction:input_type -> colossus.api.v1alpha1.RespondInteractionRequest
-	79,  // 116: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:input_type -> colossus.api.v1alpha1.SetWorkspaceSharingRequest
-	81,  // 117: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:input_type -> colossus.api.v1alpha1.ListVisibleRunsRequest
-	84,  // 118: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:input_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
-	16,  // 119: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:output_type -> colossus.api.v1alpha1.PredictNextPromptResponse
-	18,  // 120: colossus.api.v1alpha1.AgentRunService.HumanTerminal:output_type -> colossus.api.v1alpha1.HumanTerminalResponse
-	74,  // 121: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:output_type -> colossus.api.v1alpha1.ListProcessSessionsResponse
-	76,  // 122: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:output_type -> colossus.api.v1alpha1.ReadProcessSessionResponse
-	78,  // 123: colossus.api.v1alpha1.AgentRunService.StopProcessSession:output_type -> colossus.api.v1alpha1.StopProcessSessionResponse
-	30,  // 124: colossus.api.v1alpha1.AgentRunService.CreateRun:output_type -> colossus.api.v1alpha1.CreateRunResponse
-	29,  // 125: colossus.api.v1alpha1.AgentRunService.CreateRunWithToolInterface:output_type -> colossus.api.v1alpha1.CreateRunWithToolInterfaceResponse
-	32,  // 126: colossus.api.v1alpha1.AgentRunService.GetRun:output_type -> colossus.api.v1alpha1.GetRunResponse
-	34,  // 127: colossus.api.v1alpha1.AgentRunService.ListRuns:output_type -> colossus.api.v1alpha1.ListRunsResponse
-	88,  // 128: colossus.api.v1alpha1.AgentRunService.ListThreads:output_type -> colossus.api.v1alpha1.ListThreadsResponse
-	40,  // 129: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:output_type -> colossus.api.v1alpha1.ListSessionActivityResponse
-	39,  // 130: colossus.api.v1alpha1.AgentRunService.GetActivityStatistics:output_type -> colossus.api.v1alpha1.GetActivityStatisticsResponse
-	97,  // 131: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:output_type -> colossus.api.v1alpha1.ReadSessionTranscriptResponse
-	42,  // 132: colossus.api.v1alpha1.AgentRunService.WatchRun:output_type -> colossus.api.v1alpha1.WatchRunResponse
-	44,  // 133: colossus.api.v1alpha1.AgentRunService.CancelRun:output_type -> colossus.api.v1alpha1.CancelRunResponse
-	47,  // 134: colossus.api.v1alpha1.AgentRunService.ArchiveThread:output_type -> colossus.api.v1alpha1.ArchiveThreadResponse
-	49,  // 135: colossus.api.v1alpha1.AgentRunService.RestoreThread:output_type -> colossus.api.v1alpha1.RestoreThreadResponse
-	60,  // 136: colossus.api.v1alpha1.AgentRunService.RespondInteraction:output_type -> colossus.api.v1alpha1.RespondInteractionResponse
-	80,  // 137: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:output_type -> colossus.api.v1alpha1.SetWorkspaceSharingResponse
-	83,  // 138: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:output_type -> colossus.api.v1alpha1.ListVisibleRunsResponse
-	85,  // 139: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:output_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
-	119, // [119:140] is the sub-list for method output_type
-	98,  // [98:119] is the sub-list for method input_type
-	98,  // [98:98] is the sub-list for extension type_name
-	98,  // [98:98] is the sub-list for extension extendee
-	0,   // [0:98] is the sub-list for field type_name
+	64,  // 64: colossus.api.v1alpha1.ToolActivity.released_images:type_name -> colossus.api.v1alpha1.ToolActivityImage
+	14,  // 65: colossus.api.v1alpha1.ProviderRetry.state:type_name -> colossus.api.v1alpha1.ProviderRetryState
+	5,   // 66: colossus.api.v1alpha1.RunStateChanged.status:type_name -> colossus.api.v1alpha1.RunStatus
+	5,   // 67: colossus.api.v1alpha1.RunFailed.status:type_name -> colossus.api.v1alpha1.RunStatus
+	20,  // 68: colossus.api.v1alpha1.RunFailed.failure:type_name -> colossus.api.v1alpha1.RunFailure
+	92,  // 69: colossus.api.v1alpha1.RunUpdate.created_at:type_name -> google.protobuf.Timestamp
+	68,  // 70: colossus.api.v1alpha1.RunUpdate.state:type_name -> colossus.api.v1alpha1.RunStateChanged
+	61,  // 71: colossus.api.v1alpha1.RunUpdate.output_delta:type_name -> colossus.api.v1alpha1.VisibleOutputDelta
+	62,  // 72: colossus.api.v1alpha1.RunUpdate.reasoning_summary:type_name -> colossus.api.v1alpha1.ReasoningSummary
+	63,  // 73: colossus.api.v1alpha1.RunUpdate.tool_activity:type_name -> colossus.api.v1alpha1.ToolActivity
+	65,  // 74: colossus.api.v1alpha1.RunUpdate.usage:type_name -> colossus.api.v1alpha1.TokenUsage
+	55,  // 75: colossus.api.v1alpha1.RunUpdate.interaction:type_name -> colossus.api.v1alpha1.Interaction
+	96,  // 76: colossus.api.v1alpha1.RunUpdate.message:type_name -> colossus.api.v1alpha1.SessionMessage
+	67,  // 77: colossus.api.v1alpha1.RunUpdate.notice:type_name -> colossus.api.v1alpha1.RunNotice
+	19,  // 78: colossus.api.v1alpha1.RunUpdate.result:type_name -> colossus.api.v1alpha1.RunResult
+	69,  // 79: colossus.api.v1alpha1.RunUpdate.failure:type_name -> colossus.api.v1alpha1.RunFailed
+	21,  // 80: colossus.api.v1alpha1.RunUpdate.cancellation:type_name -> colossus.api.v1alpha1.RunCancellation
+	66,  // 81: colossus.api.v1alpha1.RunUpdate.provider_retry:type_name -> colossus.api.v1alpha1.ProviderRetry
+	71,  // 82: colossus.api.v1alpha1.ProcessSessionSnapshot.session:type_name -> colossus.api.v1alpha1.ProcessSession
+	72,  // 83: colossus.api.v1alpha1.ProcessSessionSnapshot.chunks:type_name -> colossus.api.v1alpha1.ProcessOutputChunk
+	71,  // 84: colossus.api.v1alpha1.ListProcessSessionsResponse.sessions:type_name -> colossus.api.v1alpha1.ProcessSession
+	73,  // 85: colossus.api.v1alpha1.ReadProcessSessionResponse.snapshot:type_name -> colossus.api.v1alpha1.ProcessSessionSnapshot
+	73,  // 86: colossus.api.v1alpha1.StopProcessSessionResponse.snapshot:type_name -> colossus.api.v1alpha1.ProcessSessionSnapshot
+	5,   // 87: colossus.api.v1alpha1.ListVisibleRunsRequest.statuses:type_name -> colossus.api.v1alpha1.RunStatus
+	94,  // 88: colossus.api.v1alpha1.ListVisibleRunsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	22,  // 89: colossus.api.v1alpha1.VisibleRun.run:type_name -> colossus.api.v1alpha1.Run
+	83,  // 90: colossus.api.v1alpha1.ListVisibleRunsResponse.runs:type_name -> colossus.api.v1alpha1.VisibleRun
+	95,  // 91: colossus.api.v1alpha1.ListVisibleRunsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	0,   // 92: colossus.api.v1alpha1.ThreadSummary.mode:type_name -> colossus.api.v1alpha1.RunMode
+	5,   // 93: colossus.api.v1alpha1.ThreadSummary.status:type_name -> colossus.api.v1alpha1.RunStatus
+	92,  // 94: colossus.api.v1alpha1.ThreadSummary.created_at:type_name -> google.protobuf.Timestamp
+	92,  // 95: colossus.api.v1alpha1.ThreadSummary.updated_at:type_name -> google.protobuf.Timestamp
+	94,  // 96: colossus.api.v1alpha1.ListThreadsRequest.page:type_name -> colossus.api.v1alpha1.PageRequest
+	87,  // 97: colossus.api.v1alpha1.ListThreadsResponse.threads:type_name -> colossus.api.v1alpha1.ThreadSummary
+	95,  // 98: colossus.api.v1alpha1.ListThreadsResponse.page:type_name -> colossus.api.v1alpha1.PageResponse
+	15,  // 99: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:input_type -> colossus.api.v1alpha1.PredictNextPromptRequest
+	17,  // 100: colossus.api.v1alpha1.AgentRunService.HumanTerminal:input_type -> colossus.api.v1alpha1.HumanTerminalRequest
+	74,  // 101: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:input_type -> colossus.api.v1alpha1.ListProcessSessionsRequest
+	76,  // 102: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:input_type -> colossus.api.v1alpha1.ReadProcessSessionRequest
+	78,  // 103: colossus.api.v1alpha1.AgentRunService.StopProcessSession:input_type -> colossus.api.v1alpha1.StopProcessSessionRequest
+	23,  // 104: colossus.api.v1alpha1.AgentRunService.CreateRun:input_type -> colossus.api.v1alpha1.CreateRunRequest
+	28,  // 105: colossus.api.v1alpha1.AgentRunService.CreateRunWithToolInterface:input_type -> colossus.api.v1alpha1.CreateRunWithToolInterfaceRequest
+	31,  // 106: colossus.api.v1alpha1.AgentRunService.GetRun:input_type -> colossus.api.v1alpha1.GetRunRequest
+	33,  // 107: colossus.api.v1alpha1.AgentRunService.ListRuns:input_type -> colossus.api.v1alpha1.ListRunsRequest
+	88,  // 108: colossus.api.v1alpha1.AgentRunService.ListThreads:input_type -> colossus.api.v1alpha1.ListThreadsRequest
+	37,  // 109: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:input_type -> colossus.api.v1alpha1.ListSessionActivityRequest
+	38,  // 110: colossus.api.v1alpha1.AgentRunService.GetActivityStatistics:input_type -> colossus.api.v1alpha1.GetActivityStatisticsRequest
+	97,  // 111: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:input_type -> colossus.api.v1alpha1.ReadSessionTranscriptRequest
+	41,  // 112: colossus.api.v1alpha1.AgentRunService.WatchRun:input_type -> colossus.api.v1alpha1.WatchRunRequest
+	43,  // 113: colossus.api.v1alpha1.AgentRunService.CancelRun:input_type -> colossus.api.v1alpha1.CancelRunRequest
+	46,  // 114: colossus.api.v1alpha1.AgentRunService.ArchiveThread:input_type -> colossus.api.v1alpha1.ArchiveThreadRequest
+	48,  // 115: colossus.api.v1alpha1.AgentRunService.RestoreThread:input_type -> colossus.api.v1alpha1.RestoreThreadRequest
+	59,  // 116: colossus.api.v1alpha1.AgentRunService.RespondInteraction:input_type -> colossus.api.v1alpha1.RespondInteractionRequest
+	80,  // 117: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:input_type -> colossus.api.v1alpha1.SetWorkspaceSharingRequest
+	82,  // 118: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:input_type -> colossus.api.v1alpha1.ListVisibleRunsRequest
+	85,  // 119: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:input_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureRequest
+	16,  // 120: colossus.api.v1alpha1.AgentRunService.PredictNextPrompt:output_type -> colossus.api.v1alpha1.PredictNextPromptResponse
+	18,  // 121: colossus.api.v1alpha1.AgentRunService.HumanTerminal:output_type -> colossus.api.v1alpha1.HumanTerminalResponse
+	75,  // 122: colossus.api.v1alpha1.AgentRunService.ListProcessSessions:output_type -> colossus.api.v1alpha1.ListProcessSessionsResponse
+	77,  // 123: colossus.api.v1alpha1.AgentRunService.ReadProcessSession:output_type -> colossus.api.v1alpha1.ReadProcessSessionResponse
+	79,  // 124: colossus.api.v1alpha1.AgentRunService.StopProcessSession:output_type -> colossus.api.v1alpha1.StopProcessSessionResponse
+	30,  // 125: colossus.api.v1alpha1.AgentRunService.CreateRun:output_type -> colossus.api.v1alpha1.CreateRunResponse
+	29,  // 126: colossus.api.v1alpha1.AgentRunService.CreateRunWithToolInterface:output_type -> colossus.api.v1alpha1.CreateRunWithToolInterfaceResponse
+	32,  // 127: colossus.api.v1alpha1.AgentRunService.GetRun:output_type -> colossus.api.v1alpha1.GetRunResponse
+	34,  // 128: colossus.api.v1alpha1.AgentRunService.ListRuns:output_type -> colossus.api.v1alpha1.ListRunsResponse
+	89,  // 129: colossus.api.v1alpha1.AgentRunService.ListThreads:output_type -> colossus.api.v1alpha1.ListThreadsResponse
+	40,  // 130: colossus.api.v1alpha1.AgentRunService.ListSessionActivity:output_type -> colossus.api.v1alpha1.ListSessionActivityResponse
+	39,  // 131: colossus.api.v1alpha1.AgentRunService.GetActivityStatistics:output_type -> colossus.api.v1alpha1.GetActivityStatisticsResponse
+	98,  // 132: colossus.api.v1alpha1.AgentRunService.ReadSessionTranscript:output_type -> colossus.api.v1alpha1.ReadSessionTranscriptResponse
+	42,  // 133: colossus.api.v1alpha1.AgentRunService.WatchRun:output_type -> colossus.api.v1alpha1.WatchRunResponse
+	44,  // 134: colossus.api.v1alpha1.AgentRunService.CancelRun:output_type -> colossus.api.v1alpha1.CancelRunResponse
+	47,  // 135: colossus.api.v1alpha1.AgentRunService.ArchiveThread:output_type -> colossus.api.v1alpha1.ArchiveThreadResponse
+	49,  // 136: colossus.api.v1alpha1.AgentRunService.RestoreThread:output_type -> colossus.api.v1alpha1.RestoreThreadResponse
+	60,  // 137: colossus.api.v1alpha1.AgentRunService.RespondInteraction:output_type -> colossus.api.v1alpha1.RespondInteractionResponse
+	81,  // 138: colossus.api.v1alpha1.AgentRunService.SetWorkspaceSharing:output_type -> colossus.api.v1alpha1.SetWorkspaceSharingResponse
+	84,  // 139: colossus.api.v1alpha1.AgentRunService.ListVisibleRuns:output_type -> colossus.api.v1alpha1.ListVisibleRunsResponse
+	86,  // 140: colossus.api.v1alpha1.AgentRunService.GetRuntimePolicyPosture:output_type -> colossus.api.v1alpha1.GetRuntimePolicyPostureResponse
+	120, // [120:141] is the sub-list for method output_type
+	99,  // [99:120] is the sub-list for method input_type
+	99,  // [99:99] is the sub-list for extension type_name
+	99,  // [99:99] is the sub-list for extension extendee
+	0,   // [0:99] is the sub-list for field type_name
 }
 
 func init() { file_colossus_api_v1alpha1_agent_run_proto_init() }
@@ -7399,9 +7522,9 @@ func file_colossus_api_v1alpha1_agent_run_proto_init() {
 		(*RespondInteractionRequest_ApprovalAnswer)(nil),
 	}
 	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[48].OneofWrappers = []any{}
-	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[49].OneofWrappers = []any{}
 	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[50].OneofWrappers = []any{}
-	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[54].OneofWrappers = []any{
+	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[51].OneofWrappers = []any{}
+	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[55].OneofWrappers = []any{
 		(*RunUpdate_State)(nil),
 		(*RunUpdate_OutputDelta)(nil),
 		(*RunUpdate_ReasoningSummary)(nil),
@@ -7415,17 +7538,17 @@ func file_colossus_api_v1alpha1_agent_run_proto_init() {
 		(*RunUpdate_Cancellation)(nil),
 		(*RunUpdate_ProviderRetry)(nil),
 	}
-	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[55].OneofWrappers = []any{}
-	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[58].OneofWrappers = []any{}
+	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[56].OneofWrappers = []any{}
 	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[59].OneofWrappers = []any{}
-	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[66].OneofWrappers = []any{}
+	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[60].OneofWrappers = []any{}
+	file_colossus_api_v1alpha1_agent_run_proto_msgTypes[67].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_colossus_api_v1alpha1_agent_run_proto_rawDesc), len(file_colossus_api_v1alpha1_agent_run_proto_rawDesc)),
 			NumEnums:      15,
-			NumMessages:   75,
+			NumMessages:   76,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

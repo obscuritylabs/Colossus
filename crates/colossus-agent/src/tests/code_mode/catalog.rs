@@ -186,6 +186,10 @@ impl CodeModeEvaluator for CatalogCells {
         broker: &mut dyn CodeModeBroker,
         _: &RunControl,
     ) -> Result<String, ToolError> {
+        let visual_input = super::visual_fixture_input(source, broker).await?;
+        let source = visual_input
+            .as_ref()
+            .map_or(source, |input| input["code"].as_str().unwrap());
         for name in source.split(',') {
             let original = &self.0[name];
             let hits = broker

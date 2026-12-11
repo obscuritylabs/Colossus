@@ -1,4 +1,4 @@
-use colossus_ports::{CodeModeBroker, CodeModeOperation, RunControl, ToolError};
+use colossus_ports::{CODE_VISUAL_INPUT, CodeModeBroker, CodeModeOperation, RunControl, ToolError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{future::Future, io, time::Duration};
@@ -9,6 +9,22 @@ pub(super) const OUTPUT_LIMIT: usize = 65_536;
 pub(super) const FRAME_LIMIT: usize = 1024 * 1024;
 const OPERATIONS: u32 = 64;
 const COMPUTE_TIME: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub(super) struct RequestLimit {
+    visual_input: bool,
+}
+
+impl RequestLimit {
+    pub(super) fn admit(&mut self, id: u32, operation: &CodeModeOperation) -> bool {
+        if id == 1
+            && matches!(operation, CodeModeOperation::Describe { name } if name == CODE_VISUAL_INPUT)
+        {
+            self.visual_input = true;
+        }
+        id <= OPERATIONS + u32::from(self.visual_input)
+    }
+}
 
 pub(super) const COMPUTE_BUDGET_VERSION: u32 = 2;
 /// The worker announces its framing version only after its containment is active.
@@ -147,6 +163,7 @@ pub async fn evaluate_stream<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin 
     .await?;
     let mut expected = 1;
     let mut dispatched = false;
+    let mut requests = RequestLimit::default();
     loop {
         match guarded(control, &mut remaining, receive(&mut input))
             .await
@@ -159,7 +176,9 @@ pub async fn evaluate_stream<R: AsyncRead + Unpin + Send, W: AsyncWrite + Unpin 
             FromWorker::Failed { message } if message.len() <= OUTPUT_LIMIT => {
                 return Err(ToolError::Failed(message));
             }
-            FromWorker::Request { id, operation } if id == expected && id <= OPERATIONS => {
+            FromWorker::Request { id, operation }
+                if id == expected && requests.admit(id, &operation) =>
+            {
                 if control.is_cancelled() {
                     return Err(unsettled(
                         dispatched,

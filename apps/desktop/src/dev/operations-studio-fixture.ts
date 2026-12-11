@@ -8,18 +8,20 @@ import type {
   Run,
   RunUpdate,
   SessionActivity,
+  SessionActivityContent,
   SessionActivityPage,
   SessionMap,
   TokenUsage,
+  ToolActivityImage,
 } from "../types";
 
 /** Explicit sample images for the real activity component's browser acceptance. */
 export function buildImageViewFixture(
-  screenshot?: "browser" | "computer",
+  source?: "browser" | "computer" | "code" | "code-text",
 ): ChatState {
   const state = buildActivityComparisonFixture();
   const view = state.views.get(state.activeRunId!)!;
-  const images = Array.from({ length: 5 }, (_, index) => ({
+  const images = Array.from({ length: 5 }, (_, index): ToolActivityImage => ({
     artifact_id: `artifact-${String(index + 1).padStart(64, "0")}`,
     file_name: `sample-screen-${index + 1}.png`,
     media_type: "image/png",
@@ -29,6 +31,11 @@ export function buildImageViewFixture(
     height_pixels: 480,
     detail: "auto",
   }));
+  const code = source === "code" || source === "code-text";
+  const preview =
+    source === "code"
+      ? "Browser before the click and computer after the click."
+      : JSON.stringify(source && !code ? { artifact: images[0] } : { images });
   const sequence = view.lastSequence + 1;
   view.updates.push({
     runId: view.run.runId,
@@ -38,12 +45,15 @@ export function buildImageViewFixture(
       type: "tool_activity",
       activity: {
         callId: "sample-image-view",
-        toolName: screenshot ? `${screenshot}.screenshot` : "image.view",
+        toolName: code
+          ? "code.exec"
+          : source
+            ? `${source}.screenshot`
+            : "image.view",
         state: "completed",
         summary: "Image inspection completed",
-        preview: JSON.stringify(
-          screenshot ? { artifact: images[0] } : { images },
-        ),
+        preview,
+        ...(source === "code" ? { releasedImages: images.slice(0, 2) } : {}),
       },
     },
   });
@@ -82,15 +92,24 @@ export async function readFixtureImagePreview(
 
 export function buildImageViewActivityFixture(
   request: ListSessionActivityRequest,
-  screenshot?: "browser" | "computer",
+  source?: "browser" | "computer" | "code" | "code-text",
 ): SessionActivityPage {
-  const state = buildImageViewFixture(screenshot);
+  const state = buildImageViewFixture(source);
   const view = state.views.get(state.activeRunId!)!;
   const update = view.updates.at(-1)!;
-  const preview =
-    update.update.type === "tool_activity"
-      ? update.update.activity.preview
-      : null;
+  const activity =
+    update.update.type === "tool_activity" ? update.update.activity : null;
+  const preview = activity?.preview ?? "";
+  const result: SessionActivityContent =
+    source === "code"
+      ? {
+          format: "json",
+          value: JSON.stringify({
+            images: activity?.releasedImages,
+            output: preview,
+          }),
+        }
+      : { format: source === "code-text" ? "text" : "json", value: preview };
   return {
     activities: [
       {
@@ -99,7 +118,7 @@ export function buildImageViewActivityFixture(
         turn: 1,
         lane: "tools",
         kind: "tool",
-        title: screenshot ? `${screenshot}.screenshot` : "image.view",
+        title: activity?.toolName ?? "image.view",
         summary: "Image inspection completed",
         actor: "Colossus",
         status: "completed",
@@ -107,8 +126,8 @@ export function buildImageViewActivityFixture(
         completedAt: update.createdAt,
         durationMs: 0,
         input: null,
-        result: { format: "json", value: preview ?? "" },
-        attributes: {},
+        result,
+        attributes: source === "code" ? { released_code_images: "true" } : {},
         sourceEventTypes: ["api.run.updated.v1"],
         firstSequence: update.sequence,
         lastSequence: update.sequence,

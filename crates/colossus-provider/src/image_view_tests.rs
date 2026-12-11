@@ -109,6 +109,15 @@ fn text_only_tool_parts_preserve_scalar_output_on_every_provider_wire() {
 
 #[test]
 fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
+    assert_visual_tool_wire("browser.screenshot", 1);
+}
+
+#[test]
+fn selected_code_cell_images_keep_pairing_on_all_provider_wires() {
+    assert_visual_tool_wire("code.exec", 2);
+}
+
+fn assert_visual_tool_wire(tool_name: &str, observation_images: usize) {
     let (mut request, image, images) = multipart_model_request();
     request.messages = vec![
         ModelMessage {
@@ -131,7 +140,7 @@ fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
                 },
                 ModelToolCall {
                     call_id: "other".into(),
-                    name: "browser.screenshot".into(),
+                    name: tool_name.into(),
                     arguments: json!({"text": "ok"}),
                 },
             ],
@@ -160,12 +169,15 @@ fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
         ModelMessage {
             agent_message_origin: None,
             role: ModelMessageRole::ToolObservation,
-            content: ModelContent::Parts(vec![
-                ModelContentPart::Text {
-                    text: "Policy-released browser screenshot".into(),
-                },
-                ModelContentPart::Image { image },
-            ]),
+            content: ModelContent::Parts(
+                std::iter::once(ModelContentPart::Text {
+                    text: "Policy-released visual evidence".into(),
+                })
+                .chain((0..observation_images).map(|_| ModelContentPart::Image {
+                    image: image.clone(),
+                }))
+                .collect(),
+            ),
             tool_call_id: Some("other".into()),
             tool_calls: vec![],
         },
@@ -190,6 +202,10 @@ fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
         );
         let screenshot = wire["input"].as_array().unwrap().last().unwrap();
         assert_eq!(screenshot["role"], "user");
+        assert_eq!(
+            screenshot["content"].as_array().unwrap().len(),
+            1 + observation_images
+        );
         assert_eq!(
             screenshot["content"][1]["image_url"],
             "data:image/png;base64,cG5n"
@@ -216,6 +232,10 @@ fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
         "data:image/png;base64,cG5n"
     );
     assert_eq!(messages[6]["role"], "user");
+    assert_eq!(
+        messages[6]["content"].as_array().unwrap().len(),
+        1 + observation_images
+    );
     assert_eq!(
         messages[6]["content"][1]["image_url"]["url"],
         "data:image/png;base64,cG5n"
@@ -250,7 +270,7 @@ fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
         assistant: assistant.clone(),
         hidden_reasoning: vec![json!({"message": assistant, "content": [
             {"type": "tool_use", "id": "view", "name": "image_view", "input": {"paths": ["diagram.png"]}},
-            {"type": "tool_use", "id": "other", "name": "browser_screenshot", "input": {"text": "ok"}}
+            {"type": "tool_use", "id": "other", "name": tool_name.replace('.', "_"), "input": {"text": "ok"}}
         ]})],
     };
     let wire = crate::anthropic::payload(
@@ -268,13 +288,26 @@ fn viewed_images_and_browser_screenshots_keep_pairing_on_all_provider_wires() {
         wire["messages"][2]["content"][0]["content"][1]["source"]["data"],
         "cG5n"
     );
-    let screenshot = wire["messages"][2]["content"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap();
+    let content = wire["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(
+        content
+            .iter()
+            .filter(|part| part["type"] == "image")
+            .count(),
+        observation_images
+    );
+    let screenshot = content.last().unwrap();
     assert_eq!(screenshot["type"], "image");
     assert_eq!(screenshot["source"]["data"], "cG5n");
     let diagnostics = crate::executor::redacted_image_payload(&wire).to_string();
     assert!(!diagnostics.contains("cG5n"));
+    if tool_name == "browser.screenshot"
+        && let Some(ModelMessage {
+            content: ModelContent::Parts(parts),
+            ..
+        }) = request.messages.last_mut()
+    {
+        parts.push(ModelContentPart::Image { image });
+        assert!(colossus_contracts::validate_model_transcript(&request.messages).is_err());
+    }
 }

@@ -91,6 +91,7 @@ fn terminal_tool_activity_cannot_be_mistaken_for_an_in_progress_wait() {
         summary: String::new(),
         input: None,
         preview: None,
+        released_images: Vec::new(),
     };
     assert!(pending(RunUpdateKind::ToolActivity(activity.clone())).is_ok());
     for state in [

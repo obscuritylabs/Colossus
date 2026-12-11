@@ -87,6 +87,7 @@ impl ActiveCell {
         outer: &ToolCall,
         context: &ExecutionContext,
         eligible: &[ModelToolDefinition],
+        interface: ToolInterface,
         state: &CodeCellState,
         control: RunControl,
         journal: Arc<dyn EventJournal>,
@@ -107,7 +108,14 @@ impl ActiveCell {
             });
             CellExecution::JavaScript { worker, requests }
         };
+        let mut visual_source = None;
         let (execution, workspace) = match input {
+            CellInput::JavaScript(source)
+                if interface != ToolInterface::WorkspaceOnly && visual::available(eligible) =>
+            {
+                visual_source = Some(source.to_owned());
+                (spawn_evaluator(visual::DRIVER), None)
+            }
             CellInput::JavaScript(source) => (spawn_evaluator(source), None),
             CellInput::Workspace(request) if request.input.is_object() => (
                 CellExecution::Command(request.input),
@@ -124,6 +132,7 @@ impl ActiveCell {
             execution,
             progress: CellProgress {
                 state: state.clone(),
+                visual_source,
                 workspace,
                 ..Default::default()
             },
@@ -321,6 +330,7 @@ impl CodeCells {
                 outer,
                 context,
                 eligible,
+                run.interface,
                 &self.state,
                 control.clone(),
                 service.journal.clone(),
@@ -388,7 +398,10 @@ impl CodeCells {
             cell.record("cancelled", true)?;
             return Err(closed());
         }
-        let (output, images) = match cell.progress.select_output(output) {
+        let (output, images) = match cell
+            .progress
+            .select_output(output, context.image_input_budget.as_ref())
+        {
             Ok(selection) => selection,
             Err(error) => {
                 cell.record("failed", true)?;

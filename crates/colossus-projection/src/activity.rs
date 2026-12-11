@@ -351,11 +351,36 @@ fn project_released_tool(
             if let Some(input) = activity.get("input").and_then(Value::as_str) {
                 record.input = Some(content("json", bounded(input, MAX_TEXT_BYTES)));
             }
-            if let Some(preview) = activity.get("preview").and_then(Value::as_str) {
+            let preview = activity.get("preview").and_then(Value::as_str);
+            if let Some(images) = activity.get("released_images").and_then(Value::as_array)
+                && !images.is_empty()
+                && record.title == "code.exec"
+                && record.status.as_deref() == Some("completed")
+                && let Some(result) = code_image_result(images, preview.unwrap_or_default())
+            {
+                record
+                    .attributes
+                    .insert("released_code_images".into(), "true".into());
+                record.result = Some(result);
+            } else if let Some(preview) = preview {
+                record.attributes.remove("released_code_images");
                 record.result = Some(content("text", bounded(preview, MAX_TEXT_BYTES)));
             }
         },
     )
+}
+
+fn code_image_result(images: &[Value], preview: &str) -> Option<ProjectedActivityContent> {
+    let mut result = serde_json::json!({ "images": images, "output": preview });
+    let mut value = result.to_string();
+    if value.len() > MAX_TEXT_BYTES {
+        result["output"] = Value::String(String::new());
+        // JSON can escape a single byte as six. Leave space for the truncation suffix.
+        let available = MAX_TEXT_BYTES.saturating_sub(result.to_string().len() + 12) / 6;
+        result["output"] = Value::String(bounded(preview, available));
+        value = result.to_string();
+    }
+    (value.len() <= MAX_TEXT_BYTES).then(|| content("json", value))
 }
 
 fn project_released_message(
@@ -1661,6 +1686,55 @@ mod tests {
         let encoded = serde_json::to_string(activity).expect("encode");
         assert!(!encoded.contains("must-not-project"));
         assert_eq!(activity.duration_ms, Some(1_000));
+    }
+
+    #[test]
+    fn retained_code_image_provenance_comes_from_the_typed_update_field() {
+        let store = InMemoryProjectionStore::default();
+        let mut position = 0;
+        let images = json!([{"file_name":"before.png"},{"file_name":"after.png"}]);
+        let apparent_result = json!({"images":images,"output":"unverified"}).to_string();
+        for (sequence, call_id, released_images, preview) in [
+            (1, "older", json!([]), apparent_result.as_str()),
+            (2, "selected", images.clone(), "Compare these screenshots"),
+        ] {
+            apply(
+                &store,
+                &mut position,
+                &event(sequence, "api.run.update.v1", "run-a"),
+                json!({"kind":{
+                    "type":"tool_activity","activity":{
+                        "call_id":call_id,"tool_name":"code.exec","state":"completed",
+                        "preview":preview,"released_images":released_images
+                    }
+                }}),
+            );
+        }
+        let reader = ProjectedSessionActivityReader::new(Arc::new(store));
+        let page = reader.list_page("session-a", None, 10).expect("page");
+        assert_eq!(page.records.len(), 2);
+        let (_, selected) = page
+            .records
+            .iter()
+            .find(|(_, record)| {
+                record
+                    .attributes
+                    .get("released_code_images")
+                    .is_some_and(|value| value == "true")
+            })
+            .expect("selected image activity");
+        let result = selected.result.as_ref().unwrap();
+        assert_eq!(result.format, "json");
+        let parsed: Value = serde_json::from_str(&result.value).unwrap();
+        assert_eq!(parsed["images"], images);
+        assert_eq!(parsed["output"], "Compare these screenshots");
+        let (_, older) = page
+            .records
+            .iter()
+            .find(|(_, record)| !record.attributes.contains_key("released_code_images"))
+            .expect("old activity");
+        assert_eq!(older.result.as_ref().unwrap().format, "text");
+        assert_eq!(older.result.as_ref().unwrap().value, apparent_result);
     }
 
     #[test]

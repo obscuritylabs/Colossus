@@ -1169,6 +1169,18 @@ export interface ToolActivity {
   summary: string;
   input?: string | null;
   preview?: string | null;
+  releasedImages?: ToolActivityImage[];
+}
+
+export interface ToolActivityImage {
+  artifact_id: string;
+  file_name: string;
+  media_type: string;
+  size_bytes: number;
+  sha256: string;
+  width_pixels: number;
+  height_pixels: number;
+  detail: "auto";
 }
 
 export interface TokenUsage {

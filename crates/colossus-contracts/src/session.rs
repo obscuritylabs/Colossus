@@ -1,5 +1,10 @@
 use super::*;
-use std::{borrow::Cow, collections::BTreeSet, error::Error, fmt};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt,
+};
 
 /// Maximum UTF-8 size of one provider-issued tool-call identifier.
 pub const MAX_MODEL_TOOL_CALL_ID_BYTES: usize = 128;
@@ -394,9 +399,9 @@ impl Error for ModelTranscriptIntegrityError {}
 pub fn validate_model_transcript(
     messages: &[ModelMessage],
 ) -> Result<(), ModelTranscriptIntegrityError> {
-    let mut pending = BTreeSet::<String>::new();
+    let mut pending = BTreeMap::<String, &str>::new();
     let mut seen = BTreeSet::<String>::new();
-    let mut settled = BTreeSet::<String>::new();
+    let mut settled = BTreeMap::<String, &str>::new();
     let mut observed = BTreeSet::<String>::new();
 
     for (message_index, message) in messages.iter().enumerate() {
@@ -409,13 +414,13 @@ pub fn validate_model_transcript(
                     .tool_call_id
                     .as_deref()
                     .ok_or_else(|| transcript_error(message_index, "tool result has no call id"))?;
-                if !pending.remove(call_id) {
+                let Some(name) = pending.remove(call_id) else {
                     return Err(transcript_error(
                         message_index,
                         format!("tool result references non-pending call {call_id}"),
                     ));
-                }
-                settled.insert(call_id.to_owned());
+                };
+                settled.insert(call_id.to_owned(), name);
             }
             ModelMessageRole::ToolObservation => {
                 if !pending.is_empty() {
@@ -424,11 +429,13 @@ pub fn validate_model_transcript(
                 let call_id = message.tool_call_id.as_deref().ok_or_else(|| {
                     transcript_error(message_index, "tool image observation has no call id")
                 })?;
-                if !settled.contains(call_id)
+                let name = settled.get(call_id).copied();
+                let image_limit = if name == Some("code.exec") { 16 } else { 1 };
+                if name.is_none()
                     || !observed.insert(call_id.to_owned())
                     || !message.tool_calls.is_empty()
                     || message.agent_message_origin.is_some()
-                    || message.content.images().count() != 1
+                    || !(1..=image_limit).contains(&message.content.images().count())
                 {
                     return Err(transcript_error(
                         message_index,
@@ -450,7 +457,7 @@ pub fn validate_model_transcript(
                             format!("assistant reused tool call id {}", call.call_id),
                         ));
                     }
-                    pending.insert(call.call_id.clone());
+                    pending.insert(call.call_id.clone(), &call.name);
                 }
             }
             ModelMessageRole::System | ModelMessageRole::User => {
@@ -557,13 +564,13 @@ fn transcript_error(
 
 fn unsettled_error(
     message_index: usize,
-    pending: &BTreeSet<String>,
+    pending: &BTreeMap<String, &str>,
 ) -> ModelTranscriptIntegrityError {
     transcript_error(
         message_index,
         format!(
             "message arrived before tool calls [{}] were settled",
-            pending.iter().cloned().collect::<Vec<_>>().join(", ")
+            pending.keys().cloned().collect::<Vec<_>>().join(", ")
         ),
     )
 }

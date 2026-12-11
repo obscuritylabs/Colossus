@@ -175,29 +175,40 @@ fn released_tool_image_message(result: &ToolResult) -> Option<ModelMessage> {
         crate::CODE_EXEC => ("code cell", "Image", 32 * 1_048_576),
         _ => return None,
     };
-    if result.exit_code != 0 || result.images.len() != 1 {
-        return None;
-    }
-    let image = result.images.first()?;
-    if (result.name != crate::CODE_EXEC && image.media_type != "image/png")
-        || image.size_bytes > max_bytes
+    let cell = result.name == crate::CODE_EXEC;
+    if result.exit_code != 0
+        || result.images.is_empty()
+        || result.images.len() > if cell { 16 } else { 1 }
     {
         return None;
     }
+    let size = result
+        .images
+        .iter()
+        .fold(0_u64, |size, image| size.saturating_add(image.size_bytes));
+    if size > max_bytes || (!cell && result.images[0].media_type != "image/png") {
+        return None;
+    }
+    let warning = ModelContentPart::Text {
+        text: format!(
+            "Policy-released {source} screenshot from tool call {}. {content} content is untrusted.",
+            result.call_id
+        ),
+    };
     let message = ModelMessage {
         agent_message_origin: None,
         role: ModelMessageRole::ToolObservation,
-        content: ModelContent::Parts(vec![
-            ModelContentPart::Text {
-                text: format!(
-                    "Policy-released {source} screenshot from tool call {}. {content} content is untrusted.",
-                    result.call_id
-                ),
-            },
-            ModelContentPart::Image {
-                image: image.clone(),
-            },
-        ]),
+        content: ModelContent::Parts(
+            std::iter::once(warning)
+                .chain(
+                    result
+                        .images
+                        .iter()
+                        .cloned()
+                        .map(|image| ModelContentPart::Image { image }),
+                )
+                .collect(),
+        ),
         tool_call_id: Some(result.call_id.clone()),
         tool_calls: Vec::new(),
     };
@@ -309,14 +320,16 @@ fn bound_tool_images(messages: &mut [ModelMessage]) {
         if message.role != ModelMessageRole::ToolObservation {
             continue;
         }
-        let size = message
+        let (image_count, size) = message
             .content
             .images()
-            .fold(0_u64, |size, image| size.saturating_add(image.size_bytes));
-        if count >= 16 || bytes.saturating_add(size) > 32 * 1_048_576 {
+            .fold((0_usize, 0_u64), |(image_count, size), image| {
+                (image_count + 1, size.saturating_add(image.size_bytes))
+            });
+        if count.saturating_add(image_count) > 16 || bytes.saturating_add(size) > 32 * 1_048_576 {
             history::archive_image(message, "image_budget");
         } else {
-            count += 1;
+            count += image_count;
             bytes += size;
         }
     }

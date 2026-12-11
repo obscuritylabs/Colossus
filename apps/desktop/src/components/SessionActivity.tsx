@@ -33,7 +33,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { viewedImages, type ImagePreviewLoader } from "../viewed-images";
+import {
+  retainedCodeImages,
+  viewedImages,
+  type ImagePreviewLoader,
+} from "../viewed-images";
 
 import type {
   KeyboardEvent,
@@ -881,19 +885,20 @@ function ActivityInspector({
   onLoadViewedImage?: ImagePreviewLoader | undefined;
 }) {
   const [tab, setTab] = useState<ActivityInspectorTab>("summary");
-  const images = useMemo(
-    () =>
-      activity?.kind === "tool"
-        ? viewedImages({
-            callId: activity.activityId,
-            toolName: activity.title,
-            state: activity.status === "completed" ? "completed" : "started",
-            summary: activity.summary,
-            preview: activity.result?.value ?? null,
-          })
-        : [],
-    [activity],
-  );
+  const { images, caption } = useMemo(() => {
+    if (activity?.kind !== "tool") return { images: [] };
+    const result = retainedCodeImages(activity);
+    if (result) return { images: result.images, caption: result.output };
+    return {
+      images: viewedImages({
+        callId: activity.activityId,
+        toolName: activity.title,
+        state: activity.status === "completed" ? "completed" : "started",
+        summary: activity.summary,
+        preview: activity.result?.value ?? null,
+      }),
+    };
+  }, [activity]);
   useEffect(() => setTab("summary"), [activity?.activityId]);
   if (activity === null) {
     return (
@@ -907,7 +912,15 @@ function ActivityInspector({
       </aside>
     );
   }
-  const content = tab === "input" ? activity.input : activity.result;
+  const content =
+    tab === "input"
+      ? activity.input
+      : caption === undefined
+        ? activity.result
+        : { format: "text", value: caption };
+  const releasedMetadata = Object.entries(activity.attributes).filter(
+    ([key]) => key !== "released_code_images",
+  );
   return (
     <aside className="activity-inspector" aria-label="Activity inspector">
       <header>
@@ -980,11 +993,11 @@ function ActivityInspector({
               <h4>Summary</h4>
               <p>{activity.summary || "No released summary."}</p>
             </section>
-            {Object.keys(activity.attributes).length > 0 ? (
+            {releasedMetadata.length > 0 ? (
               <section>
                 <h4>Released metadata</h4>
                 <dl className="activity-attributes">
-                  {Object.entries(activity.attributes).map(([key, value]) => (
+                  {releasedMetadata.map(([key, value]) => (
                     <div key={key}>
                       <dt>{key.replaceAll("_", " ")}</dt>
                       <dd>{value}</dd>
@@ -1036,9 +1049,15 @@ function ActivityInspector({
               </button>
             </header>
             {tab === "result" && images.length > 0 ? (
-              <Suspense fallback={<p>Loading images…</p>}>
-                <ViewedImageGallery images={images} load={onLoadViewedImage} />
-              </Suspense>
+              <>
+                <Suspense fallback={<p>Loading images…</p>}>
+                  <ViewedImageGallery
+                    images={images}
+                    load={onLoadViewedImage}
+                  />
+                </Suspense>
+                {caption ? <pre>{caption}</pre> : null}
+              </>
             ) : (
               <pre>{content.value}</pre>
             )}

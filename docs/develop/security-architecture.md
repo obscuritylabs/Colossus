@@ -305,10 +305,13 @@ result before it can enter provider history or commit staged scratch. A pinned
 access profile needs to permit this action. A policy can independently deny
 release or lower its size ceiling. Receipts identify the cell, the call that
 started it and the call that received the output. They retain a digest and
-size for the computed value. A returned image handle references an image the
-child has already released under its own image policy and size ceiling. The
-outer decision governs the handle and caption, and the host resolves the
-handle only within the originating cell. Hosted Chat binds its evaluator connection to the execution lease,
+size for the computed value. Each returned image handle references an image
+the child has already released under its own image policy and size ceiling.
+The outer decision governs the selection and caption. The host resolves
+handles within the originating cell and checks the delivery call's image
+budget. The activity feed receives typed metadata for selected images from
+the outer result. Intermediate children expose their execution state.
+Hosted Chat binds its evaluator connection to the execution lease,
 tenant, run and cell. The fenced runtime retains the credentials and performs
 each authorized operation. [Run tool interfaces](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
 

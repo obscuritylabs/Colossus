@@ -340,6 +340,19 @@ pub(super) fn run_update(
                 summary: activity.summary,
                 input: activity.input,
                 preview: activity.preview,
+                released_images: activity
+                    .released_images
+                    .into_iter()
+                    .map(|image| crate::ToolActivityImage {
+                        artifact_id: image.artifact_id,
+                        file_name: image.file_name,
+                        media_type: image.media_type,
+                        size_bytes: image.size_bytes,
+                        sha256: image.sha256,
+                        width_pixels: image.width_pixels,
+                        height_pixels: image.height_pixels,
+                    })
+                    .collect(),
             })
         }
         core::RunUpdateKind::Usage { usage } => RunUpdateKind::Usage(TokenUsage {

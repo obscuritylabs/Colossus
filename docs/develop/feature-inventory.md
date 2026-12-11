@@ -71,6 +71,21 @@ own functions. A named tool shared across runs uses the existing
 cover record filtering and bounded computation. [Catalog tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-agent/src/tests/code_mode/catalog.rs)
 cover which signatures reach the model.
 
+Hybrid and Code-only JavaScript cells can use browser and computer helpers
+when that run's worker offers the underlying tools. CLI, TUI, Desktop, VS Code,
+and web runs use the same broker, and Workspace-only omits these helpers.
+The provider receives ordered selected images. The public API and SDK expose
+their released artifact metadata on completed cell activity. Desktop previews
+those images in Work and retained Activity. The terminal clients, VS Code,
+and web keep their existing activity presentation. App Shots remain a
+human capture and attachment workflow.
+
+Agent tests cover ordered selection, invalid handles, the delivery budget,
+and existing replay declarations. Desktop renderer tests cover previews in
+Work and Activity and reject image references embedded in ordinary cell text.
+`desktop_owner` and `test_owner` own the packaged Windows acceptance for
+an owned browser and a synthetic native window chained through one cell.
+
 Foreground Code Mode workspace commands and run-scoped helper files use
 the Hybrid, Code-only, and Workspace-only selectors in CLI, TUI, Desktop, VS Code
 and the public API/SDK. All use the agent and execution owner's shell and file
