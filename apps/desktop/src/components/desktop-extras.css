@@ -143,17 +143,38 @@
 .pet-attention .pet-status-icon {
   fill: var(--amber);
 }
-.pet-status {
+.pet-thought {
+  position: relative;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-tight);
-  color: var(--text);
-  padding: 2px 5px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pet-thought::before,
+.pet-thought::after {
+  content: "";
+  position: absolute;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 50%;
+}
+.pet-thought::before {
+  left: calc(50% + 12px);
+  bottom: -5px;
+  width: 5px;
+  height: 5px;
+}
+.pet-thought::after {
+  left: calc(50% + 9px);
+  bottom: -9px;
+  width: 3px;
+  height: 3px;
 }
 .pet-controls {
   display: flex;
@@ -200,10 +221,25 @@
 }
 .pet-motion .pet-eyes {
   animation: pet-blink 7s infinite;
+  transform-box: fill-box;
   transform-origin: center;
 }
-.pet-motion.pet-working .pet-prompt {
-  animation: pet-pulse 1s steps(2) infinite;
+.pet-motion.pet-working .pet-hands path {
+  animation: pet-type 640ms steps(1) infinite;
+}
+.pet-motion.pet-working .pet-hands path + path {
+  animation-delay: 320ms;
+}
+.pet-motion.pet-working .pet-cursor {
+  animation: pet-cursor-blink 1s steps(1) infinite;
+}
+.pet-motion.pet-attention .pet-status-icon {
+  animation: pet-perk 360ms ease-out;
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.pet-motion.pet-complete .hacker-art {
+  animation: pet-hop 460ms ease-in-out;
 }
 @keyframes pet-blink {
   0%,
@@ -216,9 +252,27 @@
     transform: scaleY(0.1);
   }
 }
-@keyframes pet-pulse {
+@keyframes pet-type {
+  25% {
+    transform: translateY(3px);
+  }
   50% {
-    opacity: 0.35;
+    transform: translateY(0);
+  }
+}
+@keyframes pet-cursor-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes pet-perk {
+  45% {
+    transform: translateY(-2px) scale(1.12);
+  }
+}
+@keyframes pet-hop {
+  45% {
+    transform: translateY(-6px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

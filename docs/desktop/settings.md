@@ -86,14 +86,15 @@ Define reusable standalone MCP servers under **Global → MCP**, then enable and
 ## Developer companion
 
 In **Global → Composer & companion**, enable **Show mini hacker** for a small floating
-companion. It starts off and makes no sound. Its label follows the selected chat:
-ready, working, needs your input, or complete. Drag the character to move it. **Open**
-returns to Colossus; **Hide** turns it off until you enable it again.
+companion. It starts off and makes no sound. Its thought bubble follows the selected
+chat as it works, needs your input, or finishes. The character types while working,
+perks up when it needs you, and hops when work completes. Drag the character to move
+it. **Open** returns to Colossus. **Hide** turns it off until you enable it again.
 
 Choose **Mini** or **Comfortable**, toggle **Keep companion on top**, or turn animation
 off. Animation always respects your operating system’s reduced-motion preference.
-The companion receives status labels only, not prompts or response content. Its
-position is restored when it still fits a connected monitor.
+The companion receives a chat status and displays a matching preset phrase. Its position
+is restored when it still fits a connected monitor.
 
 See [Work](work.md#capture-another-windows-app) for the App Shots shortcut and
 [next-prompt settings](work.md#suggest-the-next-prompt).
