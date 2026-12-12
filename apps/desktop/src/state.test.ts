@@ -195,6 +195,174 @@ describe("chatReducer", () => {
     );
   });
 
+  it.each([false, true])(
+    "keeps tool commentary in order and the response separate (reopened: %s)",
+    (reopened) => {
+      const terminalRun = {
+        ...runFixture(baseRun.runId, "completed", 13),
+        sessionId: baseRun.sessionId,
+      };
+      const terminal = terminalRun.terminal;
+      if (terminal?.type !== "result") throw new Error("Expected a result");
+      let state = reopened
+        ? chatReducer(initialChatState, {
+            type: "hydrate_run",
+            details: { run: terminalRun, pendingInteractions: [] },
+          })
+        : withRun();
+      const scan = {
+        callId: "call-scan-" + "x".repeat(160),
+        toolName: "filesystem.list",
+        state: "requested" as const,
+        summary: "Scan the workspace",
+      };
+      const inspect = {
+        callId: "call-inspect-" + "y".repeat(160),
+        toolName: "code.exec",
+        state: "requested" as const,
+        summary: "Inspect the matching files",
+      };
+      const updates: RunUpdate[] = [
+        update(1, { type: "output_delta", delta: "I will locate " }),
+        update(2, { type: "output_delta", delta: "the matching files." }),
+        update(3, { type: "tool_activity", activity: scan }),
+        update(4, {
+          type: "output_delta",
+          delta: "I found the matching files.",
+        }),
+        update(5, {
+          type: "reasoning_summary",
+          summary: "The filenames match.",
+        }),
+        update(6, {
+          type: "tool_activity",
+          activity: { ...scan, state: "completed" },
+        }),
+        update(7, {
+          type: "output_delta",
+          delta: "I will inspect their contents.",
+        }),
+        update(8, { type: "tool_activity", activity: inspect }),
+        update(9, { type: "output_delta", delta: "The cell is ready." }),
+        update(10, {
+          type: "tool_activity",
+          activity: {
+            ...scan,
+            callId: "nested-call",
+            parentCallId: inspect.callId,
+            childOrdinal: 0,
+          },
+        }),
+        update(11, {
+          type: "notice",
+          reason: "run.phase.waiting_for_model",
+          message: "Waiting for model: example",
+        }),
+        update(12, { type: "output_delta", delta: "Streaming answer" }),
+        update(13, { type: "result", result: terminal.result }),
+      ];
+      for (const event of updates) {
+        state = chatReducer(state, { type: "ingest_update", update: event });
+        if (reopened) {
+          expect(state.views.get(baseRun.runId)?.output).toBe(
+            terminal.result.output,
+          );
+        }
+        if (!reopened) {
+          const output = state.views.get(baseRun.runId)?.output;
+          if (event.sequence === 6)
+            expect(output).toBe("I found the matching files.");
+          if (event.sequence === 8) expect(output).toBe("");
+          if (event.sequence === 10) expect(output).toBe("The cell is ready.");
+        }
+      }
+
+      const view = state.views.get(baseRun.runId);
+      expect(view?.output).toBe(terminal.result.output);
+      expect(
+        view?.updates.flatMap((event) =>
+          event.update.type === "output_delta"
+            ? [[event.sequence, event.update.delta]]
+            : [],
+        ),
+      ).toEqual([
+        [1, "I will locate the matching files."],
+        [4, "I found the matching files."],
+        [7, "I will inspect their contents."],
+        [9, "The cell is ready."],
+      ]);
+    },
+  );
+
+  it("keeps request-first commentary in the feed without changing sequence or swallowing the answer", () => {
+    const tool = {
+      callId: "read",
+      toolName: "repo.read_many",
+      summary: "Read the proposal",
+    };
+    const waiting = {
+      type: "notice" as const,
+      reason: "run.phase.waiting_for_model",
+      message: "Waiting",
+    };
+    const responding = {
+      type: "notice" as const,
+      reason: "run.phase.responding",
+      message: "Responding",
+    };
+    let state = withRun();
+    for (const event of [
+      update(1, waiting),
+      ...(["retrying", "recovered"] as const).map((state, index) =>
+        update(index + 2, {
+          type: "provider_retry",
+          retry: {
+            attempt: 2,
+            max_retries: 5,
+            http_status: 503,
+            state,
+            retry_at: null,
+          },
+        }),
+      ),
+      update(4, {
+        type: "tool_activity",
+        activity: { ...tool, state: "requested" },
+      }),
+      update(5, responding),
+      update(6, { type: "output_delta", delta: "Checking " }),
+      update(7, { type: "output_delta", delta: "the proposal." }),
+      update(8, {
+        type: "tool_activity",
+        activity: { ...tool, state: "started" },
+      }),
+    ]) {
+      state = chatReducer(state, { type: "ingest_update", update: event });
+    }
+    const view = state.views.get(baseRun.runId);
+    expect(view?.output).toBe("");
+    expect(view?.updates.map((event) => event.sequence)).toEqual([
+      1, 2, 3, 4, 5, 6, 8,
+    ]);
+    expect(view?.updates[5]?.update).toEqual({
+      type: "output_delta",
+      delta: "Checking the proposal.",
+    });
+    for (const event of [
+      update(9, waiting),
+      update(10, responding),
+      update(11, { type: "output_delta", delta: "Done." }),
+      update(12, {
+        type: "notice",
+        reason: "model.final_output",
+        message: "Final",
+      }),
+    ]) {
+      state = chatReducer(state, { type: "ingest_update", update: event });
+    }
+    expect(state.views.get(baseRun.runId)?.output).toBe("Done.");
+  });
+
   it("rebuilds streamed output when a terminal summary omits its text", () => {
     const result = {
       output: "",

@@ -8,6 +8,8 @@ import {
   IconTerminal2,
   IconGitCompare,
   IconLayoutSidebarRight,
+  IconLayoutSidebarRightCollapse,
+  IconLayoutSidebarRightExpand,
   IconMenu2,
   IconMessageCirclePlus,
   IconBooks,
@@ -85,8 +87,8 @@ import {
   SessionSnapshotsView,
   SessionSourcesView,
   SessionTopology,
-  SessionWorkspaceTabs,
 } from "./SessionWorkspace";
+import { SessionViewBar } from "./tools/SessionViewBar";
 import type { SessionWorkspaceView } from "./SessionWorkspace";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
 import { GitIndicator, GitPane } from "./git/GitPane";
@@ -326,12 +328,17 @@ export function WorkSurface({
   const [activeDrawer, setActiveDrawer] = useState<WorkTool | null>(() =>
     window.matchMedia("(min-width: 1200px)").matches ? "details" : null,
   );
+  const [paneExpanded, setPaneExpanded] = useState(false);
+  const [lastTool, setLastTool] = useState<WorkTool | null>(null);
   const [openedTools, setOpenedTools] = useState<readonly WorkTool[]>([]);
   useEffect(() => {
     if (activeDrawer !== null) {
+      setLastTool(activeDrawer);
       setOpenedTools((current) =>
         current.includes(activeDrawer) ? current : [...current, activeDrawer],
       );
+    } else {
+      setPaneExpanded(false);
     }
   }, [activeDrawer]);
   const toolsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -339,7 +346,6 @@ export function WorkSurface({
     if (terminalRequest) setActiveDrawer("terminal");
   }, [terminalRequest]);
   const [asideDraft, setAsideDraft] = useState<AsideDraft | null>(null);
-  const [paneExpanded, setPaneExpanded] = useState(false);
   const browser = useBrowser(
     browserScope,
     activeDrawer === "browser",
@@ -718,7 +724,10 @@ export function WorkSurface({
       element.setAttribute("inert", "");
     }
     const focusTimer = window.setTimeout(() => {
-      if (!document.activeElement?.closest('[role="menu"]'))
+      if (
+        !drawerRef.current?.contains(document.activeElement) &&
+        !document.activeElement?.closest('[role="menu"]')
+      )
         drawerCloseRef.current?.focus();
     }, 180);
     function onDrawerKeyDown(event: globalThis.KeyboardEvent) {
@@ -838,15 +847,24 @@ export function WorkSurface({
     closeDrawer();
   }
 
-  function toggleDrawer(drawer: WorkTool, switchOnly = false) {
-    if (drawer === "terminal") onOpenGenericTerminal();
+  function toggleDrawer(
+    drawer: WorkTool,
+    source: "shortcut" | "menu" | "tab" = "shortcut",
+  ) {
+    if (
+      drawer === "terminal" &&
+      source !== "tab" &&
+      (source === "menu" || activeDrawer !== drawer)
+    )
+      onOpenGenericTerminal();
     const trigger =
-      !switchOnly && document.activeElement instanceof HTMLButtonElement
+      source === "shortcut" &&
+      document.activeElement instanceof HTMLButtonElement
         ? document.activeElement
         : toolsTriggerRef.current;
     lastDrawerTriggerRef.current = trigger;
     if (activeDrawer === drawer) {
-      if (switchOnly) return;
+      if (source !== "shortcut") return;
       if (drawer === "aside") {
         return;
       }
@@ -856,7 +874,11 @@ export function WorkSurface({
     onCloseWorkNavigation();
     if (drawer === "files") {
       setFilesDrawerMounted(true);
-    } else if (drawer === "artifacts" && artifacts[0] !== undefined) {
+    } else if (
+      drawer === "artifacts" &&
+      source !== "tab" &&
+      artifacts[0] !== undefined
+    ) {
       onSelectArtifact(artifacts[0].id);
     }
     if (drawer === "aside" && run !== undefined) {
@@ -1134,6 +1156,7 @@ export function WorkSurface({
         : [
             {
               id: tool,
+              icon: <option.icon size={16} aria-hidden />,
               label:
                 tool === "details" && selectedPlan !== null
                   ? "Plan"
@@ -1141,6 +1164,9 @@ export function WorkSurface({
             },
           ];
     });
+
+  const hiddenTab =
+    openedTabs.find((tab) => tab.id === lastTool) ?? openedTabs.at(-1);
 
   function closeToolTab(tool: string) {
     const remaining = openedTabs.filter((tab) => tab.id !== tool);
@@ -1151,7 +1177,8 @@ export function WorkSurface({
         setSelectedSessionResource(null);
         onBackToThreadDetails();
       }
-      setActiveDrawer(remaining.at(-1)?.id ?? null);
+      const index = openedTabs.findIndex((tab) => tab.id === tool);
+      setActiveDrawer(remaining[index]?.id ?? remaining.at(-1)?.id ?? null);
       if (remaining.length === 0) {
         requestAnimationFrame(() => toolsTriggerRef.current?.focus());
       }
@@ -1185,6 +1212,160 @@ export function WorkSurface({
         </button>
       ) : null}
 
+      <WorkSurfaceHeader
+        variant="compact"
+        leading={
+          <button
+            ref={workNavigationTriggerRef}
+            className="button secondary compact work-navigation-button"
+            type="button"
+            aria-label="Open work navigation"
+            aria-controls="work-navigation"
+            aria-expanded={workNavigationOpen}
+            onClick={onOpenWorkNavigation}
+          >
+            <IconMenu2 size={16} stroke={1.8} aria-hidden="true" />
+            <span className="compact-action-copy">Work</span>
+          </button>
+        }
+        title={title}
+        statusLabel={forkDraft ? "Fork draft" : (status?.label ?? "New work")}
+        status={status ?? undefined}
+        startedLabel={startedLabel}
+        modeLabel={run ? `${runModeLabel(run.mode)} mode` : undefined}
+        details={
+          <span
+            className={`connection-badge connection-${connection.state}`}
+            title={connection.message}
+            data-browser-occluded
+          >
+            <IconPlugConnected size={15} stroke={1.8} aria-hidden="true" />
+            {connection.state === "connected" ? "Agent online" : "Disconnected"}
+          </span>
+        }
+        actions={
+          <>
+            {!composerVisible ? gitControl : null}
+            {alwaysOnControl}
+            {view && conversationExport ? (
+              <ConversationExport
+                key={`${connection.targetId}:${view.run.sessionId}`}
+                host={conversationExport}
+                onOpen={() => setActiveDrawer(null)}
+              />
+            ) : null}
+            {activeDrawer === null && hiddenTab ? (
+              <button
+                type="button"
+                className="icon-button restore-tool-pane"
+                aria-label={`Restore panel with ${hiddenTab.label}`}
+                title={`Restore panel with ${hiddenTab.label}`}
+                aria-controls="work-side-drawer"
+                onClick={() => {
+                  toggleDrawer(hiddenTab.id, "tab");
+                  if (!compactLayout)
+                    requestAnimationFrame(() =>
+                      drawerRef.current
+                        ?.querySelector<HTMLButtonElement>(
+                          '[data-workspace-tab][aria-selected="true"]',
+                        )
+                        ?.focus(),
+                    );
+                }}
+              >
+                <IconLayoutSidebarRightExpand size={18} aria-hidden />
+              </button>
+            ) : null}
+            <div
+              className="work-tool-shortcuts"
+              role="group"
+              aria-label="Quick tools"
+            >
+              {filesAvailable ? (
+                <button
+                  ref={filesTriggerRef}
+                  type="button"
+                  className="icon-button"
+                  title="Files"
+                  aria-label={
+                    activeDrawer === "files"
+                      ? "Close files panel"
+                      : "Open files panel"
+                  }
+                  aria-controls="work-side-drawer"
+                  aria-expanded={activeDrawer === "files"}
+                  onClick={() => toggleDrawer("files")}
+                >
+                  <IconFiles size={18} aria-hidden="true" />
+                  <span className="shortcut-label">Files</span>
+                </button>
+              ) : null}
+              {browser.snapshot.available ? (
+                <button
+                  ref={browserTriggerRef}
+                  type="button"
+                  className="icon-button"
+                  title="Browser"
+                  aria-label="Open browser"
+                  aria-controls="work-side-drawer"
+                  aria-expanded={activeDrawer === "browser"}
+                  onClick={() => toggleDrawer("browser")}
+                >
+                  <IconBrowser size={18} aria-hidden="true" />
+                  <span className="shortcut-label">Browser</span>
+                </button>
+              ) : null}
+              {browserScope &&
+              !shells.error &&
+              !shells.loading &&
+              shells.sessions.some((session) =>
+                shellIsActive(session.status),
+              ) ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  title="Active shells"
+                  aria-label={`Open active shells (${shells.sessions.filter((session) => shellIsActive(session.status)).length})`}
+                  aria-expanded={activeDrawer === "shells"}
+                  aria-controls="work-side-drawer"
+                  onClick={() => toggleDrawer("shells")}
+                >
+                  <IconTerminal2 size={16} aria-hidden="true" />
+                  <span className="tool-count">
+                    {
+                      shells.sessions.filter((session) =>
+                        shellIsActive(session.status),
+                      ).length
+                    }
+                  </span>
+                </button>
+              ) : null}
+              {terminalSupported ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  title="Terminal"
+                  aria-label="Open terminal"
+                  aria-controls="work-side-drawer"
+                  aria-expanded={activeDrawer === "terminal"}
+                  onClick={() => toggleDrawer("terminal")}
+                >
+                  <IconTerminal2 size={18} aria-hidden="true" />
+                  <span className="shortcut-label">Terminal</span>
+                </button>
+              ) : null}
+              <ToolSwitcher
+                options={toolOptions}
+                opened={openedTabs}
+                active={activeDrawer}
+                onSelect={(tool) => toggleDrawer(tool, "menu")}
+                triggerRef={toolsTriggerRef}
+              />
+            </div>
+          </>
+        }
+      />
+
       <div
         ref={workLayoutRef}
         className={`work-layout${activeDrawer !== null ? " is-work-drawer-open" : ""}${resizableDrawer ? " is-aside-open" : ""}${activeDrawer === "browser" ? " is-browser-open" : ""}${activeDrawer !== null && paneExpanded && !compactLayout ? " is-tool-expanded" : ""}`}
@@ -1200,133 +1381,8 @@ export function WorkSurface({
           className={`work-thread${sessionWorkspaceView === "topology" ? " is-topology-view" : ""}${sessionWorkspaceView === "activity" ? " is-activity-view" : ""}${sessionWorkspaceView === "inboxes" ? " is-inboxes-view" : ""}`}
           aria-label="Work conversation"
         >
-          <WorkSurfaceHeader
-            variant="compact"
-            title={title}
-            statusLabel={
-              forkDraft ? "Fork draft" : (status?.label ?? "New work")
-            }
-            status={status ?? undefined}
-            startedLabel={startedLabel}
-            modeLabel={run ? `${runModeLabel(run.mode)} mode` : undefined}
-            details={
-              <span
-                className={`connection-badge connection-${connection.state}`}
-                title={connection.message}
-              >
-                <IconPlugConnected size={15} stroke={1.8} aria-hidden="true" />
-                {connection.state === "connected"
-                  ? "Agent online"
-                  : "Disconnected"}
-              </span>
-            }
-            actions={
-              <>
-                {!composerVisible ? gitControl : null}
-                {alwaysOnControl}
-                {view && conversationExport ? (
-                  <ConversationExport
-                    key={`${connection.targetId}:${view.run.sessionId}`}
-                    host={conversationExport}
-                    onOpen={() => setActiveDrawer(null)}
-                  />
-                ) : null}
-                <button
-                  ref={workNavigationTriggerRef}
-                  className="button secondary compact work-navigation-button"
-                  type="button"
-                  aria-label="Open work navigation"
-                  aria-controls="work-navigation"
-                  aria-expanded={workNavigationOpen}
-                  onClick={onOpenWorkNavigation}
-                >
-                  <IconMenu2 size={16} stroke={1.8} aria-hidden="true" />
-                  <span className="compact-action-copy">Work</span>
-                </button>
-                <div className="work-tool-shortcuts" aria-label="Quick tools">
-                  {filesAvailable ? (
-                    <button
-                      ref={filesTriggerRef}
-                      type="button"
-                      className="icon-button"
-                      title="Files"
-                      aria-label={
-                        activeDrawer === "files"
-                          ? "Close files panel"
-                          : "Open files panel"
-                      }
-                      aria-controls="work-side-drawer"
-                      aria-expanded={activeDrawer === "files"}
-                      onClick={() => toggleDrawer("files")}
-                    >
-                      <IconFiles size={18} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  {browser.snapshot.available ? (
-                    <button
-                      ref={browserTriggerRef}
-                      type="button"
-                      className="icon-button"
-                      title="Browser"
-                      aria-label="Open browser"
-                      aria-controls="work-side-drawer"
-                      aria-expanded={activeDrawer === "browser"}
-                      onClick={() => toggleDrawer("browser")}
-                    >
-                      <IconBrowser size={18} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  {browserScope &&
-                  !shells.error &&
-                  !shells.loading &&
-                  shells.sessions.some((session) =>
-                    shellIsActive(session.status),
-                  ) ? (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="Active shells"
-                      aria-label={`Open active shells (${shells.sessions.filter((session) => shellIsActive(session.status)).length})`}
-                      aria-expanded={activeDrawer === "shells"}
-                      aria-controls="work-side-drawer"
-                      onClick={() => toggleDrawer("shells")}
-                    >
-                      <IconTerminal2 size={16} aria-hidden="true" />
-                      <span className="tool-count">
-                        {
-                          shells.sessions.filter((session) =>
-                            shellIsActive(session.status),
-                          ).length
-                        }
-                      </span>
-                    </button>
-                  ) : null}
-                  {terminalSupported ? (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="Terminal"
-                      aria-label="Open terminal"
-                      aria-controls="work-side-drawer"
-                      aria-expanded={activeDrawer === "terminal"}
-                      onClick={() => toggleDrawer("terminal")}
-                    >
-                      <IconTerminal2 size={18} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  <ToolSwitcher
-                    options={toolOptions}
-                    active={activeDrawer}
-                    onSelect={(tool) => toggleDrawer(tool, true)}
-                    triggerRef={toolsTriggerRef}
-                  />
-                </div>
-              </>
-            }
-          />
-
           {view === undefined ? null : (
-            <SessionWorkspaceTabs
+            <SessionViewBar
               active={sessionWorkspaceView}
               onChange={changeSessionWorkspaceView}
             />
@@ -1724,18 +1780,23 @@ export function WorkSurface({
               <WorkspacePaneHeader
                 tabs={openedTabs}
                 activeTab={activeDrawer}
-                onTabChange={(tool) => toggleDrawer(tool as WorkTool, true)}
+                onTabChange={(tool) => toggleDrawer(tool as WorkTool, "tab")}
                 onTabClose={closeToolTab}
                 title="Workspace tools"
                 expandLabel="Expand tool pane"
                 restoreLabel="Restore tool pane"
                 closeLabel="Close tool pane"
+                closeTitle="Hide panel and keep tabs open"
+                closeIcon={
+                  <IconLayoutSidebarRightCollapse size={18} aria-hidden />
+                }
                 actions={
                   <ToolSwitcher
                     pane
                     options={toolOptions}
+                    opened={openedTabs}
                     active={activeDrawer}
-                    onSelect={(tool) => toggleDrawer(tool, true)}
+                    onSelect={(tool) => toggleDrawer(tool, "menu")}
                   />
                 }
                 expanded={paneExpanded}

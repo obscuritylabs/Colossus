@@ -15,10 +15,15 @@ test("tool switching preserves browser tabs and the conversation draft", async (
   await expect(
     paneTabs.getByRole("tab", { name: "Terminal", exact: true }),
   ).toHaveCount(0);
-  const mainHeader = await page.locator(".work-surface-header").boundingBox();
+  const bar = await page.locator(".work-surface-header").boundingBox();
+  const mainHeader = await page.locator(".session-view-bar").boundingBox();
   const paneHeader = await page
     .locator(".shared-workspace-pane-header")
     .boundingBox();
+  expect(Math.abs(bar!.y + bar!.height - paneHeader!.y)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(bar!.x + bar!.width - paneHeader!.x - paneHeader!.width),
+  ).toBeLessThanOrEqual(1);
   expect(Math.abs(mainHeader!.y - paneHeader!.y)).toBeLessThanOrEqual(1);
   expect(Math.abs(mainHeader!.height - paneHeader!.height)).toBeLessThanOrEqual(
     1,
@@ -536,4 +541,125 @@ test("opened tool tabs and expansion preserve both conversation drafts", async (
   await page.screenshot({
     path: "output/playwright/desktop-workspace-aside.png",
   });
+});
+
+test("the command bar stays put and every view remains reachable with a wide file pane", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/?fixture=operations-studio");
+  const browser = page.getByRole("button", {
+    name: "Open browser",
+    exact: true,
+  });
+  const files = page.getByRole("button", {
+    name: "Open files panel",
+    exact: true,
+  });
+  const tabs = page.getByRole("tablist", { name: "Workspace tabs" });
+  await expect(tabs.getByRole("tab", { name: "Thread details" })).toBeVisible();
+  await expect(browser).toBeVisible();
+  await expect(files).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("workspace.png") });
+  const before = await browser.boundingBox();
+  await files.click();
+  await expect(tabs.getByRole("tab", { name: "Files" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(browser).toBeInViewport({ ratio: 1 });
+  expect(await browser.boundingBox()).toEqual(before);
+  const picker = page.getByRole("button", { name: "All session views" });
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath("files.png") });
+  await picker.press("ArrowDown");
+  await page.keyboard.press("End");
+  await expect(
+    page.getByRole("menuitemradio", { name: "Resources", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  const selected = page
+    .getByRole("navigation", { name: "Session views" })
+    .getByRole("button", { name: "Resources" });
+  await expect(selected).toHaveAttribute("aria-current", "page");
+  await expect(selected).toBeInViewport({ ratio: 1 });
+  await browser.click();
+  await page.getByRole("button", { name: "Switch pane tool" }).click();
+  const menu = page.getByRole("menu", { name: "Workspace tools" });
+  await expect(menu.getByRole("group", { name: "Conversation" })).toBeVisible();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /^Files/ }),
+  ).toContainText("Open");
+  await page.screenshot({ path: testInfo.outputPath("tools.png") });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Expand tool pane" }).click();
+  await page.getByRole("button", { name: "Close tool pane" }).click();
+  await expect(tabs).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Restore panel with Browser" })
+    .press("Enter");
+  await expect(selected).toBeVisible();
+  const selectedTab = tabs.getByRole("tab", { selected: true });
+  await expect(selectedTab).toHaveAccessibleName("Browser");
+  await expect(selectedTab).toBeFocused();
+  await selectedTab.press("Home");
+  await expect(selectedTab).toHaveAccessibleName("Thread details");
+  await selectedTab.press("Delete");
+  await expect(selectedTab).toHaveAccessibleName("Files");
+  await expect(selectedTab).toBeFocused();
+});
+
+test("workspace controls fit every text size on a narrow display", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?fixture=operations-studio");
+  const header = page.locator(".work-surface-header");
+  await expect(
+    header.getByRole("button", { name: "Open files panel" }),
+  ).toBeVisible();
+  for (const textSize of ["compact", "comfortable", "large"]) {
+    await page.evaluate((size) => {
+      document.documentElement.dataset.textSize = size;
+    }, textSize);
+    await expect(
+      page.getByRole("button", { name: "All session views" }),
+    ).toBeInViewport({ ratio: 1 });
+    for (const name of [
+      "Open work navigation",
+      "Open files panel",
+      "Open browser",
+      "Open terminal",
+      "Open tools",
+    ]) {
+      await expect(
+        header.getByRole("button", { name, exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+    }
+    expect(
+      await header.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  await page.screenshot({ path: testInfo.outputPath("compact.png") });
+  await header.getByRole("button", { name: "Open files panel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Workspace files" });
+  await expect(
+    dialog.getByRole("button", { name: "Close tool pane" }),
+  ).toBeFocused();
+  await dialog.getByRole("button", { name: "Switch pane tool" }).click();
+  await page.getByRole("menuitemradio", { name: /^Browser/ }).click();
+  const activeTab = page
+    .getByRole("tablist", { name: "Workspace tabs" })
+    .getByRole("tab", { selected: true });
+  await expect(activeTab).toHaveAccessibleName("Browser");
+  await page.clock.install();
+  await activeTab.press("ArrowLeft");
+  await expect(activeTab).toHaveAccessibleName("Files");
+  await page.clock.runFor(300);
+  await expect(activeTab).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.clock.runFor(50);
+  await expect(
+    header.getByRole("button", { name: "Open tools" }),
+  ).toBeFocused();
 });

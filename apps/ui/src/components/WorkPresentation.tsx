@@ -26,19 +26,33 @@ export const SESSION_WORKSPACE_VIEWS: readonly {
 export function SessionWorkspaceTabs({
   active,
   onChange,
+  icons,
+  inlineLimit = SESSION_WORKSPACE_VIEWS.length,
+  navRef,
 }: {
   active: SessionWorkspaceView;
+  icons?: Partial<Record<SessionWorkspaceView, ReactNode>>;
+  navRef?: Ref<HTMLElement>;
+  inlineLimit?: number;
   onChange: (view: SessionWorkspaceView) => void;
 }) {
   return (
-    <nav className="session-workspace-tabs" aria-label="Session views">
-      {SESSION_WORKSPACE_VIEWS.map((tab) => (
+    <nav
+      ref={navRef}
+      className="session-workspace-tabs"
+      aria-label="Session views"
+    >
+      {SESSION_WORKSPACE_VIEWS.map((tab, index) => (
         <button
           key={tab.id}
+          data-overflow={
+            index >= inlineLimit && active !== tab.id ? true : undefined
+          }
           type="button"
           aria-current={active === tab.id ? "page" : undefined}
           onClick={() => onChange(tab.id)}
         >
+          {icons?.[tab.id]}
           {tab.label}
         </button>
       ))}
@@ -154,6 +168,7 @@ export function WorkSurfaceHeader({
   title,
   titleId,
   titleRef,
+  leading,
   statusLabel,
   status,
   startedLabel,
@@ -167,6 +182,7 @@ export function WorkSurfaceHeader({
   title: string;
   titleId?: string;
   titleRef?: Ref<HTMLHeadingElement>;
+  leading?: ReactNode;
   statusLabel: string;
   status?: WorkStatusPresentation | undefined;
   startedLabel?: string | null | undefined;
@@ -182,6 +198,7 @@ export function WorkSurfaceHeader({
     <header
       className={`surface-header work-surface-header shared-work-header${compact ? " is-compact" : ""}`}
     >
+      {leading}
       <div className="surface-title-copy">
         {!compact ? (
           <p className="surface-breadcrumb">
@@ -192,7 +209,12 @@ export function WorkSurfaceHeader({
           </p>
         ) : null}
         {editing ?? (
-          <h2 id={titleId} ref={titleRef} tabIndex={titleRef ? -1 : undefined}>
+          <h2
+            title={title}
+            id={titleId}
+            ref={titleRef}
+            tabIndex={titleRef ? -1 : undefined}
+          >
             {title}
           </h2>
         )}

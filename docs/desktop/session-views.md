@@ -8,7 +8,7 @@ icon: lucide/panels-top-left
 
 # Inspect a session
 
-Open a thread from **Work**. Above the conversation, Desktop shows views for the different records associated with that session. You can move between them without starting another run.
+Open a thread from **Work**. Above the conversation, Desktop shows views for the different records associated with that session. You can move between them without starting another run. When the row is too narrow for every view, select **Views** to see the full list. The selected view stays visible beside the conversation as you resize the [tools panel](tools.md).
 
 | View | What you will find |
 | --- | --- |
@@ -23,6 +23,11 @@ Open a thread from **Work**. Above the conversation, Desktop shows views for the
 [![A completed live Desktop session with Conversation, Topology, Plans, Snapshots, Activity, Sources, and Resources tabs](../assets/screenshots/desktop-conversation.png)](../assets/screenshots/desktop-conversation.png)
 
 The right-side **Thread details** tool shows the run type, status, duration, selected workspace, participants, and resource counts. Its resource links open the matching session view. Delegated agents appear when the runtime releases them for the thread.
+
+In **Conversation**, one Colossus icon marks the progress updates and final answer
+for each turn. Each update starts a new paragraph with its tool calls indented
+below it. Expand a tool row to inspect its details. Reopening the conversation
+preserves this order. **Copy** on the response copies only the answer.
 
 ## Read session totals
 

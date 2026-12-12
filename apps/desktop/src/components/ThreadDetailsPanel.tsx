@@ -472,9 +472,9 @@ export function ThreadDetailsPanel({
       className="thread-details-panel"
       aria-labelledby="thread-details-title"
     >
-      <header>
-        <h2 id="thread-details-title">Thread details</h2>
-      </header>
+      <h2 className="sr-only" id="thread-details-title">
+        Thread details
+      </h2>
 
       <dl className="thread-details-list">
         <div>
@@ -527,7 +527,9 @@ export function ThreadDetailsPanel({
       </dl>
 
       <section className="thread-details-section">
-        <h3>Participants</h3>
+        <h3>
+          Participants <span>{displayedParticipants.length}</span>
+        </h3>
         <div className="thread-detail-participants">
           {displayedParticipants.map((participant, index) => (
             <button

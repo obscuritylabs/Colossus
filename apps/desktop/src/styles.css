@@ -1716,7 +1716,8 @@ p {
 }
 
 .work-surface {
-  grid-template-rows: minmax(0, 1fr);
+  container: desktop-workspace / inline-size;
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .operations-surface {
@@ -1940,12 +1941,6 @@ p {
   display: none;
 }
 
-@container desktop-conversation (max-width: 520px) {
-  .work-tool-shortcuts > .icon-button {
-    display: none;
-  }
-}
-
 .work-layout:has(.run-controls[open]) {
   overflow: visible;
 }
@@ -1967,19 +1962,19 @@ p {
   min-width: 0;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr) minmax(0, auto);
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, auto);
   background: var(--main);
   container: desktop-conversation / inline-size;
 }
 
 .work-surface.is-new-work .work-thread {
-  grid-template-rows: auto minmax(0, 1fr) minmax(0, auto);
+  grid-template-rows: minmax(0, 1fr) minmax(0, auto);
 }
 
 .work-thread.is-topology-view,
 .work-thread.is-inboxes-view,
 .work-thread.is-activity-view {
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .work-thread.is-inboxes-view .work-feed-scroll {
@@ -3210,8 +3205,7 @@ p {
 }
 
 .message-body,
-.process-row p,
-.reasoning-card > p {
+.process-row p {
   color: var(--text);
   font-size: var(--font-size-body);
   line-height: 1.58;
@@ -3557,13 +3551,11 @@ p {
 }
 
 .run-activity-thread .compact-tool-activity,
-.run-activity-thread .activity-thought,
 .run-activity-thread .feed-entry {
   position: relative;
 }
 
 .run-activity-thread .compact-tool-activity::before,
-.run-activity-thread .activity-thought::before,
 .run-activity-thread .feed-entry::before {
   position: absolute;
   z-index: 1;
@@ -3621,32 +3613,32 @@ p {
   color: var(--text);
 }
 
-.activity-thought {
+.conversation-progress-group {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: start;
+  min-width: 0;
+  gap: 6px;
 }
 
-.activity-thread-marker {
-  display: grid;
-  width: 25px;
-  height: 25px;
-  place-items: center;
-  color: var(--purple);
+.conversation-progress-group + .conversation-progress-group,
+.conversation-progress-group + .live-run-status {
+  margin-block-start: 14px;
 }
 
-.activity-thought p {
-  margin: 3px 0 0;
-  color: var(--text);
-  font-size: 0.7rem;
-  line-height: 1.45;
+.conversation-progress-group + .shared-message-body {
+  margin-block-start: 20px;
 }
 
-.activity-thought time {
-  margin-top: 4px;
+.conversation-summary-label {
   color: var(--muted);
   font-size: var(--font-size-caption);
+}
+
+.conversation-progress-activity {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
 }
 
 .compact-tool-activity {
@@ -4001,65 +3993,6 @@ p {
 .failure-metadata dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.reasoning-card {
-  display: block;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-editor);
-}
-
-.reasoning-card summary {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  padding: 10px;
-  list-style: none;
-}
-
-.reasoning-card summary::-webkit-details-marker {
-  display: none;
-}
-
-.reasoning-card summary > span:last-child {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.reasoning-card summary strong {
-  color: var(--text);
-  font-size: 0.75rem;
-}
-
-.reasoning-card summary small {
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-}
-
-.plan-steps {
-  display: grid;
-  gap: 0;
-  padding: 0 12px 10px 51px;
-  margin: 0;
-  list-style: none;
-}
-
-.plan-steps li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 7px;
-  align-items: center;
-  padding: 7px 0;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 0.7rem;
-}
-
-.plan-steps li svg {
-  color: var(--faint);
 }
 
 .plan-result-card {
@@ -5449,21 +5382,32 @@ textarea {
 
 .thread-details-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 9px;
-  padding: 17px 18px 16px;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 12px 18px;
+  align-items: baseline;
+  padding: 20px 18px;
   margin: 0;
 }
 
 .thread-details-list > div {
-  display: grid;
-  min-width: 0;
-  align-content: start;
-  gap: 5px;
-  padding: 10px 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
+  display: contents;
+}
+
+.thread-details-list dd > svg {
+  flex: none;
+}
+
+.thread-details-list dd.tone-success {
+  color: var(--green);
+}
+.thread-details-list dd.tone-danger {
+  color: var(--red);
+}
+.thread-details-list dd.tone-progress {
+  color: var(--blue-strong);
+}
+.thread-details-list dd.tone-attention {
+  color: var(--amber);
 }
 
 .thread-details-list dt,
@@ -8355,7 +8299,6 @@ textarea {
 
 @media (max-width: 760px) {
   .run-activity-thread .compact-tool-activity::before,
-  .run-activity-thread .activity-thought::before,
   .run-activity-thread .feed-entry::before {
     left: -27px;
   }

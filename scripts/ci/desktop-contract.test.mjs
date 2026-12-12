@@ -421,7 +421,7 @@ test("conversation activity markers stay centered on their timeline rail", () =>
   const styles = read("apps/desktop/src/styles.css");
   assert.match(
     styles,
-    /\.run-activity-thread \.compact-tool-activity::before,\s*\.run-activity-thread \.activity-thought::before,\s*\.run-activity-thread \.feed-entry::before\s*\{[^}]*left:\s*-39px;[^}]*box-sizing:\s*border-box;[^}]*width:\s*8px;[^}]*height:\s*8px;/su,
+    /\.run-activity-thread \.compact-tool-activity::before,\s*\.run-activity-thread \.feed-entry::before\s*\{[^}]*left:\s*-39px;[^}]*box-sizing:\s*border-box;[^}]*width:\s*8px;[^}]*height:\s*8px;/su,
   );
 });
 

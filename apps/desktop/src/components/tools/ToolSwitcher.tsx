@@ -1,13 +1,16 @@
 import {
   IconCheck,
   IconChevronDown,
-  IconLayoutSidebarRight,
+  IconLayoutGrid,
+  IconPlus,
 } from "@tabler/icons-react";
 import { useRef, useState, type ComponentType, type RefObject } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@colossus/ui/components/ui/dropdown-menu";
 import "./tools.css";
@@ -33,12 +36,14 @@ export interface ToolOption {
 
 export function ToolSwitcher({
   options,
+  opened,
   active,
   onSelect,
   pane = false,
   triggerRef,
 }: {
   options: ToolOption[];
+  opened: readonly { id: WorkTool }[];
   active: WorkTool | null;
   onSelect: (tool: WorkTool) => void;
   pane?: boolean;
@@ -47,8 +52,15 @@ export function ToolSwitcher({
   const [open, setOpen] = useState(false);
   const localTrigger = useRef<HTMLButtonElement>(null);
   const trigger = triggerRef ?? localTrigger;
-  const selected = options.find((option) => option.id === active);
-  const Icon = pane && selected ? selected.icon : IconLayoutSidebarRight;
+  const workspace = (option: ToolOption) =>
+    ["files", "browser", "shells", "terminal", "git"].includes(option.id);
+  const groups = [
+    { name: "Workspace", tools: options.filter(workspace) },
+    {
+      name: "Conversation",
+      tools: options.filter((option) => !workspace(option)),
+    },
+  ];
   if (options.length === 0) return null;
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
@@ -57,42 +69,64 @@ export function ToolSwitcher({
           ref={trigger}
           className="button secondary compact tool-switcher-trigger"
           type="button"
+          title={pane ? "Open or switch tools" : "All tools"}
           aria-label={pane ? "Switch pane tool" : "Open tools"}
         >
-          <Icon size={17} aria-hidden />
-          <span>{pane ? (selected?.label ?? "Tools") : "Tools"}</span>
-          <IconChevronDown size={13} aria-hidden />
+          {pane ? (
+            <IconPlus size={18} aria-hidden />
+          ) : (
+            <>
+              <IconLayoutGrid size={17} aria-hidden />
+              <span>Tools</span>
+              <IconChevronDown size={14} aria-hidden />
+            </>
+          )}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         className="tool-switcher-menu"
         aria-label="Workspace tools"
         aria-labelledby={undefined}
-        align={pane ? "start" : "end"}
+        align="end"
         sideOffset={7}
       >
-        {options.map((option) => (
-          <DropdownMenuItem
-            key={option.id}
-            className="tool-option"
-            role="menuitemradio"
-            aria-checked={active === option.id}
-            disabled={option.disabled === true}
-            onSelect={() => onSelect(option.id)}
-          >
-            <option.icon size={18} aria-hidden />
-            <span>
-              <strong>
-                {option.label}
-                {option.count === undefined ? null : (
-                  <span className="tool-count">{option.count}</span>
-                )}
-              </strong>
-              <small>{option.description}</small>
-            </span>
-            {active === option.id ? <IconCheck size={16} aria-hidden /> : null}
-          </DropdownMenuItem>
-        ))}
+        {groups.map(
+          ({ name, tools }) =>
+            tools.length > 0 && (
+              <DropdownMenuGroup key={name} aria-label={name}>
+                <DropdownMenuLabel>{name}</DropdownMenuLabel>
+                {tools.map((option) => (
+                  <DropdownMenuItem
+                    key={option.id}
+                    textValue={option.label}
+                    className="tool-option"
+                    role="menuitemradio"
+                    aria-checked={active === option.id}
+                    disabled={option.disabled === true}
+                    onSelect={() => onSelect(option.id)}
+                  >
+                    <option.icon size={18} aria-hidden />
+                    <span>
+                      <strong>
+                        {option.label}
+                        {option.count === undefined ? null : (
+                          <span className="tool-count">{option.count}</span>
+                        )}
+                      </strong>
+                      <small>{option.description}</small>
+                    </span>
+                    {active === option.id ? (
+                      <IconCheck size={16} aria-hidden />
+                    ) : opened.some((tab) => tab.id === option.id) ? (
+                      <small className="tool-open-label" aria-hidden>
+                        Open
+                      </small>
+                    ) : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            ),
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

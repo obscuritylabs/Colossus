@@ -87,10 +87,19 @@ license is in `assets/shadcn-LICENSE.txt` and accompanies renderer builds.
 Import conversation components from `@colossus/ui/conversation` to keep Markdown
 parser dependencies outside unrelated settings bundles. `ConversationEntry` owns
 message geometry, avatar, typography, timestamps, and bounded Markdown rendering.
+Pass ordered progress and tool rows through its optional `activity` prop to keep them
+under one author heading and outside the response’s quote and copy boundaries.
 `ConversationTimeline` provides a common feed container. `ReleasedRunActivity` renders
 released tool lifecycle details, previews, and reasoning summaries for Web;
 hosts bind each update to its exact task/run before passing it to the shared renderer. Hosts supply only released
 content and retain event cursors, ordering, scrolling, tools, and interaction authority.
+
+The optional `leading` slot in `WorkSurfaceHeader` holds host navigation.
+`SessionWorkspaceTabs` accepts view icons and a navigation ref. A host that supplies
+`inlineLimit` styles the extra buttons marked with `data-overflow` and provides
+a picker. The active view stays inline. `WorkspacePaneHeader` accepts tab icons and
+a custom panel close icon and title so the host can distinguish hiding a pane
+from closing one tab.
 
 `ConversationComposer` is a controlled composer with context, controls, queue, notice,
 and stop callbacks. Rich native editors can use `ConversationComposerFrame` around

@@ -644,10 +644,17 @@ test("light theme keeps session inspection surfaces readable", async ({
     name: "Thread details",
   });
   await expect(details).toHaveCSS("background-color", "rgb(240, 244, 248)");
-  await expect(details.locator(".thread-details-list > div").first()).toHaveCSS(
-    "background-color",
-    "rgb(247, 249, 252)",
+  const summary = details.locator(".thread-details-list");
+  await expect(summary).toHaveCSS("display", "grid");
+  await expect(summary.locator("dd.tone-attention")).toHaveCSS(
+    "color",
+    await page
+      .locator(".work-header-details summary")
+      .evaluate((label) => getComputedStyle(label).color),
   );
+  await expect(
+    details.getByRole("heading", { name: /Participants/ }),
+  ).toBeInViewport();
 
   await expectReadable(".thread-details-panel");
 

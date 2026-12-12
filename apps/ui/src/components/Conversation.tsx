@@ -20,6 +20,8 @@ export interface ConversationEntryProps {
   markdown?: boolean;
   streaming?: boolean;
   status?: ReactNode;
+  /** Released activity before the response, outside its quote and copy boundaries. */
+  activity?: ReactNode;
   actions?: ReactNode;
   copyText?: string | false | undefined;
   copyLabel?: string | undefined;
@@ -40,6 +42,7 @@ export const ConversationEntry = /* @__PURE__ */ memo(
     markdown = role === "assistant",
     streaming = false,
     status,
+    activity,
     actions,
     copyText,
     copyLabel,
@@ -96,20 +99,23 @@ export const ConversationEntry = /* @__PURE__ */ memo(
               ) : null}
             </div>
           </header>
-          <div className="shared-message-body" data-aside-selectable="true">
-            {content !== undefined ? (
-              markdown ? (
-                <MarkdownContent
-                  content={content}
-                  linkComponent={linkComponent}
-                  isStreaming={streaming}
-                />
-              ) : (
-                <div className="shared-preserve-lines">{content}</div>
-              )
-            ) : null}
-            {children}
-          </div>
+          {activity}
+          {content !== undefined || children != null ? (
+            <div className="shared-message-body" data-aside-selectable="true">
+              {content !== undefined ? (
+                markdown ? (
+                  <MarkdownContent
+                    content={content}
+                    linkComponent={linkComponent}
+                    isStreaming={streaming}
+                  />
+                ) : (
+                  <div className="shared-preserve-lines">{content}</div>
+                )
+              ) : null}
+              {children}
+            </div>
+          ) : null}
           {actions || usage || copiedContent ? (
             <footer className="shared-message-footer">
               {usage ? (

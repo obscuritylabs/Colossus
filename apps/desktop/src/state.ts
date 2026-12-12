@@ -22,11 +22,24 @@ export const MAX_CONVERSATION_RUNS = MAX_CACHED_RUN_VIEWS;
 // and message bodies have independent bounded caches below.
 export const MAX_CACHED_IDEMPOTENCY_ATTEMPTS = 256;
 const MAX_TRACKED_SEQUENCES = 512;
+const MAX_PENDING_OUTPUT_NOTES = Math.floor(
+  MAX_OUTPUT_CHARACTERS / MAX_FEED_TEXT_CHARACTERS,
+);
+const MAX_TOOL_CALL_ID_CHARACTERS = 128;
 const MAX_MESSAGE_CONTENT_PARTS = 64;
 const OUTPUT_OMISSION = "[Earlier output omitted from this view]\n";
 const TEXT_OMISSION = "\n[Content truncated in this desktop view]";
 
 export type StreamState = "idle" | "watching" | "complete" | "error";
+
+type OutputDeltaUpdate = RunUpdate & {
+  update: Extract<RunUpdate["update"], { type: "output_delta" }>;
+};
+
+interface PendingOutput {
+  notes: readonly OutputDeltaUpdate[];
+  current: OutputDeltaUpdate | null;
+}
 
 export interface RunView {
   run: Run;
@@ -35,7 +48,9 @@ export interface RunView {
   /** Accepted renderer request, retained across snapshots until lifecycle metadata arrives. */
   localPlanContinuation?: { planId: string; revision: number };
   output: string;
-  /** Output deltas at or before this snapshot cursor are already represented. */
+  /** The current model exchange, held until it becomes commentary or a response. */
+  pendingOutput?: PendingOutput | undefined;
+  /** Output deltas at or before this cursor are already represented in the response. */
   outputSnapshotSequence?: number;
   updates: RunUpdate[];
   seenSequences: ReadonlySet<number>;
@@ -418,7 +433,18 @@ function feedProjection(update: RunUpdate): RunUpdate | null {
           type: "tool_activity",
           activity: {
             ...update.update.activity,
-            callId: boundedFeedText(update.update.activity.callId, 128),
+            callId: boundedFeedText(
+              update.update.activity.callId,
+              MAX_TOOL_CALL_ID_CHARACTERS,
+            ),
+            ...(update.update.activity.parentCallId === undefined
+              ? {}
+              : {
+                  parentCallId: boundedFeedText(
+                    update.update.activity.parentCallId,
+                    MAX_TOOL_CALL_ID_CHARACTERS,
+                  ),
+                }),
             toolName: boundedFeedText(update.update.activity.toolName, 512),
             summary: boundedFeedText(update.update.activity.summary),
             input:
@@ -507,6 +533,90 @@ function feedProjection(update: RunUpdate): RunUpdate | null {
   }
 }
 
+// Some buffered responses release all requests before the accompanying text.
+// Require the complete phase boundary so a previous exchange or a partial
+// history can never lend its tools to the next paragraph.
+export function requestsBeforeResponse(
+  updates: readonly RunUpdate[],
+  textIndex: number,
+): number | null {
+  const phase = updates[textIndex - 1]?.update;
+  if (phase?.type !== "notice" || phase.reason !== "run.phase.responding") {
+    return null;
+  }
+  let start = textIndex - 1;
+  while (start > 0) {
+    const previous = updates[start - 1]?.update;
+    if (
+      previous?.type !== "tool_activity" ||
+      previous.activity.state !== "requested" ||
+      previous.activity.parentCallId
+    )
+      break;
+    start--;
+  }
+  let boundary = start - 1;
+  while (updates[boundary]?.update.type === "provider_retry") boundary--;
+  const waiting = updates[boundary]?.update;
+  return start < textIndex - 1 &&
+    waiting?.type === "notice" &&
+    waiting.reason === "run.phase.waiting_for_model"
+    ? start
+    : null;
+}
+
+function startsActivityAfterOutput(
+  update: RunUpdate["update"],
+  previous: readonly RunUpdate[],
+): boolean {
+  if (update.type === "notice") {
+    return update.reason === "run.phase.waiting_for_model";
+  }
+  if (update.type !== "tool_activity") return false;
+  const { callId, parentCallId } = update.activity;
+  const hasCallId = callId.trim() !== "";
+  // Later phases and nested Code Mode calls update an existing row.
+  return !previous.some(
+    ({ update }) =>
+      update.type === "tool_activity" &&
+      ((hasCallId && update.activity.callId === callId) ||
+        (parentCallId !== undefined &&
+          update.activity.callId === parentCallId)),
+  );
+}
+
+export function isLifecycleNotice(update: RunUpdate["update"]): boolean {
+  return (
+    update.type === "notice" &&
+    (update.reason.startsWith("run.phase.") ||
+      update.reason === "model.final_output")
+  );
+}
+
+function splitsOutputNote(update: RunUpdate["update"]): boolean {
+  return (
+    update.type === "reasoning_summary" ||
+    (update.type === "notice" && !isLifecycleNotice(update)) ||
+    (update.type === "message" &&
+      (update.message.role === "tool" || update.message.role === "system"))
+  );
+}
+
+function finishOutputNote({
+  notes,
+  current,
+}: PendingOutput): readonly OutputDeltaUpdate[] {
+  if (current === null || current.update.delta.trim() === "") return notes;
+  const note: OutputDeltaUpdate = {
+    ...current,
+    update: {
+      type: "output_delta",
+      delta: boundedFeedText(current.update.delta),
+    },
+  };
+  return [...notes, note].slice(-MAX_PENDING_OUTPUT_NOTES);
+}
+
 function applyUpdate(view: RunView, update: RunUpdate): RunView {
   if (view.seenSequences.has(update.sequence)) {
     return view;
@@ -528,18 +638,59 @@ function applyUpdate(view: RunView, update: RunUpdate): RunView {
     updatedAt: update.createdAt,
   };
   let output = view.output;
+  let pendingOutput = view.pendingOutput;
+  let outputSnapshotSequence = view.outputSnapshotSequence ?? 0;
+  let updates = view.updates;
   let pendingInteractions = view.pendingInteractions;
   let usage = view.usage;
+  const feedUpdate = feedProjection(update);
+
+  if (pendingOutput && feedUpdate) {
+    if (
+      startsActivityAfterOutput(feedUpdate.update, updates) ||
+      (pendingOutput.current &&
+        requestsBeforeResponse(updates, updates.length) !== null)
+    ) {
+      for (const note of finishOutputNote(pendingOutput)) {
+        updates = insertOrdered(updates, note);
+      }
+      pendingOutput = undefined;
+      if (update.sequence > outputSnapshotSequence) output = "";
+    } else if (pendingOutput.current && splitsOutputNote(feedUpdate.update)) {
+      pendingOutput = { notes: finishOutputNote(pendingOutput), current: null };
+    }
+  }
 
   switch (update.update.type) {
     case "state":
       run = { ...run, status: update.update.status };
       break;
-    case "output_delta":
-      if (update.sequence > (view.outputSnapshotSequence ?? 0)) {
-        output = boundedOutput(output + update.update.delta);
+    case "output_delta": {
+      if (update.update.delta === "") break;
+      const source = pendingOutput?.current;
+      const notes = pendingOutput?.notes ?? [];
+      const delta = boundedOutput(
+        (source?.update.delta ?? "") + update.update.delta,
+      );
+      pendingOutput = {
+        notes,
+        current: {
+          runId: view.run.runId,
+          sequence: source?.sequence ?? update.sequence,
+          createdAt:
+            source?.createdAt ?? boundedFeedText(update.createdAt, 128),
+          update: { type: "output_delta", delta },
+        },
+      };
+      // Replay reconstructs commentary even when the snapshot already has the answer.
+      if (update.sequence > outputSnapshotSequence) {
+        output =
+          notes.length === 0
+            ? delta
+            : boundedOutput(output + update.update.delta);
       }
       break;
+    }
     case "interaction":
       pendingInteractions = upsertInteraction(
         pendingInteractions,
@@ -567,9 +718,14 @@ function applyUpdate(view: RunView, update: RunUpdate): RunView {
           },
         },
       };
-      if (output.length === 0) {
+      if (
+        update.update.result.output !== "" &&
+        update.sequence > outputSnapshotSequence
+      ) {
         output = boundedOutput(update.update.result.output);
+        outputSnapshotSequence = update.sequence;
       }
+      pendingOutput = undefined;
       break;
     case "failure":
       run = {
@@ -611,15 +767,13 @@ function applyUpdate(view: RunView, update: RunUpdate): RunView {
     run = { ...run, pendingInteractionCount: 0 };
   }
 
-  const feedUpdate = feedProjection(update);
   return {
     ...view,
     run,
     output,
-    updates:
-      feedUpdate === null
-        ? view.updates
-        : insertOrdered(view.updates, feedUpdate),
+    outputSnapshotSequence,
+    pendingOutput,
+    updates: feedUpdate === null ? updates : insertOrdered(updates, feedUpdate),
     seenSequences,
     lastSequence: Math.max(view.lastSequence, update.sequence),
     pendingInteractions,
