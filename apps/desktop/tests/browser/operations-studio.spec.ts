@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { openSessionResources } from "./support/session-views";
 
 const FIXTURE = "/?fixture=operations-studio";
 
@@ -628,7 +629,7 @@ test("light theme keeps session inspection surfaces readable", async ({
   ).toBeVisible();
   await expectReadable(".session-resource-view");
 
-  await page.getByRole("button", { name: "Resources", exact: true }).click();
+  await openSessionResources(page);
   await expect(
     page.locator(".session-resource-groups > button").first(),
   ).toBeVisible();
@@ -2005,7 +2006,7 @@ test("session snapshots and every durable record family are listable and inspect
   expect(scrollState.scrollTop).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Back to thread details" }).click();
 
-  await page.getByRole("button", { name: "Resources", exact: true }).click();
+  await openSessionResources(page);
   const resources = page.getByRole("region", { name: "Resources" });
   for (const label of [
     "Delegated agents",
