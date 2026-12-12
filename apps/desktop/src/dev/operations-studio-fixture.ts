@@ -1,4 +1,4 @@
-import { MAX_FEED_ITEMS } from "../state";
+import { chatReducer, MAX_FEED_ITEMS } from "../state";
 import type { ChatState, RunView } from "../state";
 import type {
   ArtifactReference,
@@ -1611,6 +1611,106 @@ export function buildProviderRetryFixture(variant: string | null): ChatState {
       run.runId === SELECTED_RUN_ID ? view.run : run,
     ),
   };
+}
+
+export function buildTranscriptOrderFixture(reopened: boolean): ChatState {
+  const fixture = buildActivityComparisonFixture();
+  const current = fixture.views.get(SELECTED_RUN_ID);
+  const terminal = current?.run.terminal;
+  if (!current || terminal?.type !== "result") {
+    throw new Error("The transcript fixture requires a completed turn.");
+  }
+  const run: Run = reopened
+    ? { ...current.run, lastSequence: 13 }
+    : {
+        ...current.run,
+        status: "running",
+        finishedAt: null,
+        terminal: null,
+        lastSequence: 0,
+      };
+  let state = chatReducer(
+    { ...fixture, views: new Map() },
+    { type: "hydrate_run", details: { run, pendingInteractions: [] } },
+  );
+  state = chatReducer(state, { type: "watch_started", runId: run.runId });
+  const updates = [
+    ...current.updates.slice(0, 1),
+    update(2, "2026-08-15T14:42:01Z", {
+      type: "output_delta",
+      delta: "I will map the workspace before choosing files to inspect.",
+    }),
+    ...current.updates.slice(2, 4),
+    update(5, "2026-08-15T14:42:02Z", {
+      type: "tool_activity",
+      activity: {
+        callId: "find-proposal",
+        toolName: "repo.search",
+        state: "completed",
+        summary: "Located the proposal",
+        input: '{"query":"proposal"}',
+        preview: '{"path":"proposal.md"}',
+      },
+    }),
+    update(6, "2026-08-15T14:42:03Z", {
+      type: "notice",
+      reason: "run.phase.waiting_for_model",
+      message: "Waiting for model",
+    }),
+    update(7, "2026-08-15T14:42:04Z", {
+      type: "tool_activity",
+      activity: {
+        callId: "comparison-read",
+        toolName: "repo.read_many",
+        state: "requested",
+        summary: "Requested six proposal files",
+      },
+    }),
+    update(8, "2026-08-15T14:42:04Z", {
+      type: "notice",
+      reason: "run.phase.responding",
+      message: "Responding",
+    }),
+    update(9, "2026-08-15T14:42:04Z", {
+      type: "output_delta",
+      delta: "I found the proposal. I will read the submission checklist next.",
+    }),
+    update(10, "2026-08-15T14:42:05Z", {
+      type: "tool_activity",
+      activity: {
+        callId: "comparison-read",
+        toolName: "repo.read_many",
+        state: "started",
+        summary: "Reading the submission checklist",
+      },
+    }),
+  ];
+  if (reopened) {
+    updates.push(
+      update(11, "2026-08-15T14:42:06Z", {
+        type: "tool_activity",
+        activity: {
+          callId: "comparison-read",
+          toolName: "repo.read_many",
+          state: "completed",
+          summary: "Inspected 6 proposal files",
+          preview:
+            '{"files_read":6,"required_sections":12,"missing_sections":0}',
+        },
+      }),
+      update(12, run.updatedAt, {
+        type: "output_delta",
+        delta: terminal.result.output,
+      }),
+      update(13, run.updatedAt, { type: "result", result: terminal.result }),
+    );
+  }
+  for (const event of updates) {
+    state = chatReducer(state, { type: "ingest_update", update: event });
+  }
+  return reopened
+    ? chatReducer(state, { type: "watch_complete", runId: run.runId })
+    : state;
 }
 
 export function buildActivityComparisonFixture(): ChatState {

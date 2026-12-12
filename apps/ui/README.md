@@ -87,10 +87,19 @@ license is in `assets/shadcn-LICENSE.txt` and accompanies renderer builds.
 Import conversation components from `@colossus/ui/conversation` to keep Markdown
 parser dependencies outside unrelated settings bundles. `ConversationEntry` owns
 message geometry, avatar, typography, timestamps, and bounded Markdown rendering.
+Pass ordered progress and tool rows through its optional `activity` prop to keep them
+under one author heading and outside the response’s quote and copy boundaries.
 `ConversationTimeline` provides a common feed container. `ReleasedRunActivity` renders
 released tool lifecycle details, previews, and reasoning summaries for Web;
 hosts bind each update to its exact task/run before passing it to the shared renderer. Hosts supply only released
 content and retain event cursors, ordering, scrolling, tools, and interaction authority.
+
+The optional `leading` slot in `WorkSurfaceHeader` holds host navigation.
+`SessionWorkspaceTabs` accepts view icons and a navigation ref. A host that supplies
+`inlineLimit` styles the extra buttons marked with `data-overflow` and provides
+a picker. The active view stays inline. `WorkspacePaneHeader` accepts tab icons and
+a custom panel close icon and title so the host can distinguish hiding a pane
+from closing one tab.
 
 `ConversationComposer` is a controlled composer with context, controls, queue, notice,
 and stop callbacks. Rich native editors can use `ConversationComposerFrame` around
@@ -149,6 +158,17 @@ and text allowlist into React, never inserted as HTML.
 footer. Hosts supply counts only from released updates bound to that run; missing
 counts remain unavailable. The footer labels this as reported run usage and shows it
 once on the final assistant message rather than attributing it to every message.
+
+The workspace sidebar components use `styles/workspace-sidebar.css`. Use
+`WorkspaceSidebarHeading` with a host-owned heading or the default Workspaces
+label, and `WorkspaceSidebarCreate` for the current workspace action.
+`WorkspaceSidebarSearch` restores focus after clearing. Pass `shortcut` only
+when the host binds Ctrl+K and ⌘K. The optional disclosure on
+`WorkspaceSidebarGroupHeading` lets the host control folding and paging.
+`WorkspaceNavigation` uses two columns and keeps DOM and keyboard order aligned.
+Its navigation buttons and Settings sections share the same geometry and focus styles.
+Web supplies route links. Desktop supplies local buttons and Always On Agents.
+Each host owns selection, history, disabled states and navigation effects.
 
 `ControlPlaneFrame` uses the owned shadcn sidebar, menu, sheet and tooltip
 foundations. Import `styles/control-plane.css` in the web host; its

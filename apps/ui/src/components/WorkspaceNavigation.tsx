@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import {
   IconBriefcase2,
+  IconRoute,
+  IconPuzzle,
   IconTopologyStar3,
   IconPlugConnected,
   IconCalendarTime,
@@ -10,8 +12,8 @@ import {
 export const WORKSPACE_DESTINATIONS = [
   { id: "work", label: "Work", Icon: IconBriefcase2 },
   { id: "fleet", label: "Capabilities", Icon: IconTopologyStar3 },
-  { id: "plugins", label: "Plugins", Icon: IconPlugConnected },
-  { id: "workflows", label: "Workflows", Icon: IconTopologyStar3 },
+  { id: "plugins", label: "Plugins", Icon: IconPuzzle },
+  { id: "workflows", label: "Workflows", Icon: IconRoute },
   { id: "schedules", label: "Schedules", Icon: IconCalendarTime },
   { id: "library", label: "Library", Icon: IconLibrary },
   { id: "connections", label: "Connections", Icon: IconPlugConnected },
@@ -45,7 +47,7 @@ export function WorkspaceNavigation({
             <span>{label}</span>
             {id === "work" && workAttention > 0 ? (
               <span className="space-attention-badge">
-                {Math.min(workAttention, 99)}
+                {workAttention > 99 ? "99+" : workAttention}
               </span>
             ) : null}
           </>

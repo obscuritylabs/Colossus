@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { openSessionResources } from "./support/session-views";
 
 const FIXTURE = "/?fixture=operations-studio";
 
@@ -628,7 +629,7 @@ test("light theme keeps session inspection surfaces readable", async ({
   ).toBeVisible();
   await expectReadable(".session-resource-view");
 
-  await page.getByRole("button", { name: "Resources", exact: true }).click();
+  await openSessionResources(page);
   await expect(
     page.locator(".session-resource-groups > button").first(),
   ).toBeVisible();
@@ -644,10 +645,17 @@ test("light theme keeps session inspection surfaces readable", async ({
     name: "Thread details",
   });
   await expect(details).toHaveCSS("background-color", "rgb(240, 244, 248)");
-  await expect(details.locator(".thread-details-list > div").first()).toHaveCSS(
-    "background-color",
-    "rgb(247, 249, 252)",
+  const summary = details.locator(".thread-details-list");
+  await expect(summary).toHaveCSS("display", "grid");
+  await expect(summary.locator("dd.tone-attention")).toHaveCSS(
+    "color",
+    await page
+      .locator(".work-header-details summary")
+      .evaluate((label) => getComputedStyle(label).color),
   );
+  await expect(
+    details.getByRole("heading", { name: /Participants/ }),
+  ).toBeInViewport();
 
   await expectReadable(".thread-details-panel");
 
@@ -1998,7 +2006,7 @@ test("session snapshots and every durable record family are listable and inspect
   expect(scrollState.scrollTop).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Back to thread details" }).click();
 
-  await page.getByRole("button", { name: "Resources", exact: true }).click();
+  await openSessionResources(page);
   const resources = page.getByRole("region", { name: "Resources" });
   for (const label of [
     "Delegated agents",
@@ -3018,27 +3026,28 @@ test("Workspace folders disclose thread summaries without switching context", as
   ).toBeVisible();
 });
 
-test("selected Workspace keeps its create action on the trailing edge", async ({
+test("new thread stays in reach while the selected workspace is folded or scrolled", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.setViewportSize({ width: 1280, height: 680 });
   await page.goto(FIXTURE);
-
-  const activeSpace = page.locator(".space-shelf.is-active");
-  const disclosure = activeSpace.getByRole("button", {
-    name: "Collapse Colossus threads",
-  });
-  const create = activeSpace.getByRole("button", {
+  const sidebar = page.locator(".work-sidebar");
+  const create = sidebar.getByRole("button", {
     name: "New thread in Colossus",
   });
-  const [disclosureBox, createBox] = await Promise.all([
-    disclosure.boundingBox(),
-    create.boundingBox(),
-  ]);
-
-  expect(disclosureBox).not.toBeNull();
-  expect(createBox).not.toBeNull();
-  expect(createBox!.x).toBeGreaterThan(disclosureBox!.x + disclosureBox!.width);
+  await expect(create).toHaveText("New thread");
+  const before = await create.boundingBox();
+  await sidebar
+    .getByRole("button", { name: "Personal", exact: true })
+    .scrollIntoViewIfNeeded();
+  await expect(create).toBeInViewport();
+  expect(await create.boundingBox()).toEqual(before);
+  await sidebar
+    .getByRole("button", { name: "Collapse Colossus threads" })
+    .click();
+  await expect(create).toBeEnabled();
+  await create.press("Enter");
+  await expect(page.locator(".work-item[aria-current=page]")).toHaveCount(0);
 });
 
 test("terminal threads can be archived from the Workspace sidebar", async ({

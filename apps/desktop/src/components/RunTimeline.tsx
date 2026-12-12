@@ -9,12 +9,10 @@ import { toolInterfaceLabel } from "@colossus/ui/lib/tool-interface";
 import {
   IconAlertTriangle,
   IconArrowRight,
-  IconBrain,
   IconBrowser,
   IconBooks,
   IconCheck,
   IconChevronDown,
-  IconCircle,
   IconEdit,
   IconFile,
   IconFolderOpen,
@@ -28,7 +26,6 @@ import {
   IconPlug,
   IconRefresh,
   IconSearch,
-  IconSparkles,
   IconTargetArrow,
   IconTerminal2,
   IconWorld,
@@ -43,7 +40,11 @@ import {
   presentToolActivity,
   type ActivityLabelKind,
 } from "../activity-labels";
-import type { RunView } from "../state";
+import {
+  isLifecycleNotice,
+  requestsBeforeResponse,
+  type RunView,
+} from "../state";
 import { canContinuePlan } from "../session-resources";
 import type {
   MessageContentPart,
@@ -244,57 +245,6 @@ function Message({ message }: { message: SessionMessage }) {
   );
 }
 
-function planSteps(summary: string): string[] {
-  const lines = summary.split("\n").map((line) => line.trim());
-  if (lines[0]?.toLocaleLowerCase() !== "plan") {
-    return [];
-  }
-  return lines
-    .slice(1)
-    .map((line) => line.replace(/^\d+[.)]\s*/, ""))
-    .filter(Boolean);
-}
-
-function ReasoningSummary({ item }: { item: RunUpdate }) {
-  if (item.update.type !== "reasoning_summary") {
-    return null;
-  }
-  const steps = planSteps(item.update.summary);
-  return (
-    <details className="feed-entry reasoning-card" open={steps.length > 0}>
-      <summary>
-        <span className="feed-marker" aria-hidden="true">
-          <IconBrain size={17} stroke={1.7} />
-        </span>
-        <span>
-          <strong>{steps.length > 0 ? "Plan" : "Reasoning summary"}</strong>
-          <small>{compactTime(item.createdAt)}</small>
-        </span>
-      </summary>
-      {steps.length > 0 ? (
-        <ol className="plan-steps">
-          {steps.map((step) => (
-            <li key={step}>
-              <IconCircle size={14} stroke={1.7} aria-hidden="true" />
-              <span>{step}</span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="preserve-lines">{item.update.summary}</p>
-      )}
-    </details>
-  );
-}
-
-function isLifecycleNotice(item: RunUpdate): boolean {
-  return (
-    item.update.type === "notice" &&
-    (item.update.reason.startsWith("run.phase.") ||
-      item.update.reason === "model.final_output")
-  );
-}
-
 function toolActivityKey(activity: ToolActivity, sequence: number): string {
   return activity.callId.trim() === ""
     ? "sequence-" + sequence
@@ -337,10 +287,24 @@ function compactTimelineItems(updates: readonly RunUpdate[]): TimelineItem[] {
     );
   }
 
+  // Move only the displayed paragraph. The sequenced feed and the lifecycle
+  // history shown inside each tool keep their original ordering.
+  const ordered: RunUpdate[] = [];
+  for (const [index, item] of updates.entries()) {
+    const start =
+      item.update.type === "output_delta"
+        ? requestsBeforeResponse(updates, index)
+        : null;
+    if (start === null) ordered.push(item);
+    else ordered.splice(start, 0, item);
+  }
   const emittedTools = new Set<string>();
   const items: TimelineItem[] = [];
-  for (const item of updates) {
-    if (isLifecycleNotice(item) || item.update.type === "provider_retry") {
+  for (const item of ordered) {
+    if (
+      isLifecycleNotice(item.update) ||
+      item.update.type === "provider_retry"
+    ) {
       continue;
     }
     if (item.update.type !== "tool_activity") {
@@ -567,6 +531,7 @@ function isVisibleActivityItem(item: TimelineItem): boolean {
   }
   switch (item.update.update.type) {
     case "reasoning_summary":
+    case "output_delta":
     case "notice":
     case "failure":
     case "cancellation":
@@ -578,7 +543,6 @@ function isVisibleActivityItem(item: TimelineItem): boolean {
       );
     case "provider_retry":
     case "state":
-    case "output_delta":
     case "usage":
     case "interaction":
     case "result":
@@ -626,21 +590,6 @@ function activityStatus(view: RunView): {
   }
 }
 
-function ActivityThought({ item }: { item: RunUpdate }) {
-  if (item.update.type !== "reasoning_summary") {
-    return null;
-  }
-  return (
-    <article className="activity-thought">
-      <span className="activity-thread-marker" aria-hidden="true">
-        <IconSparkles size={16} stroke={1.8} />
-      </span>
-      <p className="preserve-lines">{item.update.summary}</p>
-      <time dateTime={item.createdAt}>{compactTime(item.createdAt)}</time>
-    </article>
-  );
-}
-
 function ActivityItem({
   item,
   onInspectSchedule,
@@ -677,24 +626,52 @@ function ActivityItem({
       </>
     );
   }
-  if (item.update.update.type === "reasoning_summary") {
-    return <ActivityThought item={item.update} />;
-  }
   return <FeedItem item={item.update} />;
 }
 
-function RunActivity({
+type ProgressUpdate = Extract<
+  RunUpdate["update"],
+  { type: "output_delta" | "reasoning_summary" }
+>;
+
+function groupRunActivity(items: readonly TimelineItem[]) {
+  const leadingActivity: TimelineItem[] = [];
+  const progressMessages: {
+    sequence: number;
+    createdAt: string;
+    update: ProgressUpdate;
+    activity: TimelineItem[];
+  }[] = [];
+  let activity = leadingActivity;
+  for (const item of items) {
+    const entry = item.type === "update" ? item.update : undefined;
+    if (
+      entry?.update.type === "output_delta" ||
+      entry?.update.type === "reasoning_summary"
+    ) {
+      const { sequence, createdAt, update } = entry;
+      activity = [];
+      progressMessages.push({ sequence, createdAt, update, activity });
+    } else {
+      activity.push(item);
+    }
+  }
+
+  return { leadingActivity, progressMessages };
+}
+
+function LeadingActivity({
   view,
   items,
   comparison,
-  onInspectSchedule,
-  onLoadViewedImage,
+  showDuration,
+  children,
 }: {
   view: RunView;
   items: readonly TimelineItem[];
   comparison: boolean;
-  onInspectSchedule?: InspectSchedule | undefined;
-  onLoadViewedImage?: ImagePreviewLoader | undefined;
+  showDuration: boolean;
+  children: ReactNode;
 }) {
   const toolActions = items.flatMap((item) =>
     item.type === "tool_activity" ? [item.group, ...item.group.children] : [],
@@ -706,16 +683,12 @@ function RunActivity({
       item.update.update.reason.startsWith("research."),
   ).length;
   const actionCount = toolActions.length + researchStepCount;
-  const noteCount = items.filter(
-    (item) =>
-      item.type === "update" && item.update.update.type === "reasoning_summary",
-  ).length;
   const failedActionCount = toolActions.filter((group) =>
     ["failed", "outcome_unknown"].includes(
       group.updates.at(-1)?.update.activity.state ?? "",
     ),
   ).length;
-  const duration = activityDuration(view);
+  const duration = showDuration ? activityDuration(view) : "";
   const status = activityStatus(view);
   const active = ["queued", "running", "waiting", "cancelling"].includes(
     view.run.status,
@@ -724,32 +697,44 @@ function RunActivity({
     view.run.mode === "research"
       ? `${actionCount} ${actionCount === 1 ? "step" : "steps"}`
       : `${actionCount} ${actionCount === 1 ? "action" : "actions"}`,
-    noteCount > 0 ? `${noteCount} ${noteCount === 1 ? "note" : "notes"}` : null,
     duration === "" ? null : duration,
   ].filter((part): part is string => part !== null);
 
   return (
     <ConversationActivity
-      className={`run-state-${view.run.status}`}
+      className={"run-state-" + view.run.status}
       description={summaryParts.join(" · ")}
       statusLabel={status.label}
       tone={status.tone}
       exceptionCount={failedActionCount}
       open={comparison || active || failedActionCount > 0}
     >
-      {items.map((item) => (
-        <ActivityItem
-          onInspectSchedule={onInspectSchedule}
-          onLoadViewedImage={onLoadViewedImage}
-          item={item}
-          key={
-            item.type === "tool_activity"
-              ? `tool-${item.group.key}`
-              : item.update.sequence
-          }
-        />
-      ))}
+      {children}
     </ConversationActivity>
+  );
+}
+
+function ProgressGroup({
+  update,
+  children,
+}: {
+  update: ProgressUpdate;
+  children: ReactNode;
+}) {
+  return (
+    <div className="conversation-progress-group">
+      {update.type === "reasoning_summary" ? (
+        <span className="conversation-summary-label">Reasoning summary</span>
+      ) : null}
+      <div className="shared-message-body" data-aside-selectable="true">
+        {update.type === "output_delta" ? (
+          <MarkdownContent content={update.delta} />
+        ) : (
+          <div className="preserve-lines">{update.summary}</div>
+        )}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -808,8 +793,6 @@ function FeedItem({ item }: { item: RunUpdate }): ReactNode {
       return null;
     case "message":
       return <Message message={update.message} />;
-    case "reasoning_summary":
-      return <ReasoningSummary item={item} />;
     case "tool_activity":
       return null;
     case "notice": {
@@ -880,6 +863,7 @@ function FeedItem({ item }: { item: RunUpdate }): ReactNode {
         </article>
       );
     case "state":
+    case "reasoning_summary":
     case "output_delta":
     case "usage":
     case "interaction":
@@ -1194,12 +1178,18 @@ export function RunTimeline({
     (view.run.status === "queued" || view.run.status === "running");
   const timelineItems = compactTimelineItems(view.updates);
   const userTimelineItems = timelineItems.filter(isUserMessageItem);
-  const activityItems = timelineItems.filter(isVisibleActivityItem);
+  const { leadingActivity, progressMessages } = groupRunActivity(
+    timelineItems.filter(isVisibleActivityItem),
+  );
+  const firstProgress = progressMessages[0];
+  const hasOutput = view.output !== "";
   const retryProgress = isGenerating ? currentProviderRetry(view) : null;
-  const showLiveStatus =
-    isGenerating && view.output === "" && retryProgress === null;
+  const liveStatus =
+    isGenerating && !hasOutput && retryProgress === null ? (
+      <LiveRunStatus view={view} />
+    ) : null;
   const partialResponse =
-    view.output !== "" &&
+    hasOutput &&
     !isGenerating &&
     (view.run.status === "failed" ||
       view.run.status === "outcome_unknown" ||
@@ -1214,6 +1204,19 @@ export function RunTimeline({
   const usageLabel = usageReports.length
     ? "Reported run usage"
     : "Latest model usage";
+  const renderActivity = (entries: readonly TimelineItem[]) =>
+    entries.map((item) => (
+      <ActivityItem
+        onInspectSchedule={onInspectSchedule}
+        onLoadViewedImage={onLoadViewedImage}
+        item={item}
+        key={
+          item.type === "tool_activity"
+            ? "tool-" + item.group.key
+            : item.update.sequence
+        }
+      />
+    ));
 
   return (
     <div className="timeline">
@@ -1242,32 +1245,55 @@ export function RunTimeline({
           <strong>{toolInterfaceLabel(view.run.toolInterface)}</strong>
         </p>
       ) : null}
-      {activityItems.length > 0 ? (
-        <RunActivity
+      {leadingActivity.length > 0 ? (
+        <LeadingActivity
           view={view}
-          items={activityItems}
+          items={leadingActivity}
           comparison={activityComparison}
-          onInspectSchedule={onInspectSchedule}
-          onLoadViewedImage={onLoadViewedImage}
-        />
+          showDuration={!firstProgress}
+        >
+          {renderActivity(leadingActivity)}
+        </LeadingActivity>
       ) : null}
-      {showLiveStatus ? <LiveRunStatus view={view} /> : null}
-      {view.output !== "" ? (
+      {firstProgress || hasOutput ? (
         <ConversationEntry
           role="assistant"
-          streaming={isGenerating}
+          {...(firstProgress ? { createdAt: firstProgress.createdAt } : {})}
+          streaming={isGenerating && hasOutput}
           copyText={view.output}
-          usage={usage}
+          usage={hasOutput ? usage : null}
           usageLabel={usageLabel}
           status={
-            isGenerating
-              ? "Working"
-              : partialResponse
-                ? "Partial response"
-                : "Response"
+            partialResponse
+              ? "Partial response"
+              : isGenerating && hasOutput
+                ? "Working"
+                : firstProgress
+                  ? undefined
+                  : "Response"
+          }
+          activity={
+            firstProgress ? (
+              <>
+                {progressMessages.map(({ sequence, update, activity }) => (
+                  <ProgressGroup key={sequence} update={update}>
+                    {activity.length > 0 ? (
+                      <div
+                        className="conversation-progress-activity"
+                        role="group"
+                        aria-label="Message activity"
+                      >
+                        {renderActivity(activity)}
+                      </div>
+                    ) : null}
+                  </ProgressGroup>
+                ))}
+                {liveStatus}
+              </>
+            ) : null
           }
         >
-          {isGenerating ? (
+          {!hasOutput ? null : isGenerating ? (
             <MarkdownContent content={view.output} isStreaming />
           ) : view.run.mode === "research" ? (
             <ResearchResponse
@@ -1279,6 +1305,7 @@ export function RunTimeline({
           )}
         </ConversationEntry>
       ) : null}
+      {!firstProgress ? liveStatus : null}
       {retryProgress !== null ? <RetryStatus retry={retryProgress} /> : null}
       {!hasTerminalFeedItem && view.run.terminal !== null ? (
         <TerminalSummary terminal={view.run.terminal} />
@@ -1312,7 +1339,7 @@ export function RunTimeline({
           onExecute={onExecutePlan}
         />
       ) : null}
-      {usage !== null && view.output === "" ? (
+      {usage !== null && !hasOutput ? (
         <div className="response-utilities">
           <ConversationUsageDetails usage={usage} label={usageLabel} />
         </div>

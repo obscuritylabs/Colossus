@@ -1,10 +1,40 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 950 });
   await page.goto("/?fixture=operations-studio");
   await page.getByRole("button", { name: "Open browser", exact: true }).click();
+});
+
+async function viewport(page: Page) {
+  return page.evaluate(async () => {
+    // Development-only fixture module observes the production viewport hook.
+    const modulePath = "/src/dev/browser-fixture.ts";
+    const module = await import(modulePath);
+    return module.latestBrowserFixtureViewport();
+  });
+}
+
+test("conversation details stay above an expanded native browser", async ({
+  page,
+}) => {
+  const address = page.getByRole("textbox", { name: "Web address" });
+  await address.fill("https://example.com/");
+  await address.press("Enter");
+  await page.getByRole("button", { name: "Expand tool pane" }).click();
+  await expect
+    .poll(async () => (await viewport(page))?.rect?.width ?? 0)
+    .toBeGreaterThan(800);
+  const details = page.locator(".work-header-details summary");
+  await details.press("Enter");
+  await expect(page.locator(".work-header-details-content")).toBeVisible();
+  await expect.poll(async () => (await viewport(page))?.rect).toBeNull();
+  await details.press("Escape");
+  await expect(details).toBeFocused();
+  await expect
+    .poll(async () => (await viewport(page))?.rect?.width ?? 0)
+    .toBeGreaterThan(800);
 });
 
 test("certificate setup hides the native viewport and reports native capability limits", async ({
@@ -13,19 +43,13 @@ test("certificate setup hides the native viewport and reports native capability 
   const address = page.getByRole("textbox", { name: "Web address" });
   await address.fill("https://example.com/");
   await address.press("Enter");
-  async function viewport() {
-    return page.evaluate(async () => {
-      // Development-only fixture module observes the production viewport hook.
-      const modulePath = "/src/dev/browser-fixture.ts";
-      const module = await import(modulePath);
-      return module.latestBrowserFixtureViewport();
-    });
-  }
-  await expect.poll(async () => (await viewport())?.rect !== null).toBe(true);
+  await expect
+    .poll(async () => (await viewport(page))?.rect !== null)
+    .toBe(true);
   await page.getByRole("button", { name: "Certificates", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Browser certificates" });
   await expect(panel).toBeVisible();
-  await expect.poll(async () => (await viewport())?.rect).toBeNull();
+  await expect.poll(async () => (await viewport(page))?.rect).toBeNull();
   await expect(
     panel.getByRole("button", { name: "Import CA certificate" }),
   ).toBeDisabled();

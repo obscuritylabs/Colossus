@@ -12,7 +12,7 @@ A Desktop workspace is a folder selected through the native picker. Its name app
 
 ## Add and switch workspaces
 
-Open **Manage Workspaces → Add Workspace from folder**, choose a folder you own, and complete its provider, model, and access setup. Select a workspace name in the sidebar to make it the context for new work. **Connections** lists the folder-backed runtimes and their states if you want a wider view.
+Open **Workspaces → Add Workspace from folder** at the top of the sidebar, choose a folder you own, and complete its provider, model, and access setup. Use **Workspaces → Switch workspace** to jump straight to another folder. The menu shows paths so you can distinguish folders with the same name. Press **Esc** to close the menu. You can also select a folder in the list or expand its arrow to preview its threads without switching. **Connections** lists the folder-backed runtimes and their states if you want a wider view.
 
 The selected workspace determines the working directory for tools, file browsing, Git inspection, and local terminal sessions. A folder alone does not limit every authorized effect to that path; choose the [execution boundary](settings.md#access-and-execution-boundaries) that fits the project. Desktop keeps CLI/TUI and Desktop state separate even if both use the same repository.
 
@@ -26,17 +26,19 @@ defaults, CLI commands, archive behavior and safe removal.
 
 ## Find and organize work
 
-Use **Search threads** in the sidebar to match indexed titles, modes, statuses, and workspace names. **This Workspace** narrows results to the selected folder; **All Workspaces** searches the saved index across your Desktop workspaces. With **All Workspaces** selected, enable **Include archived Workspaces and threads** when searching older work. Select a result to open it, or restore it if archived.
+Press **Ctrl+K** (**⌘K** on macOS) or use **Search threads** in the sidebar to match indexed titles, modes, statuses, and workspace names. **This Workspace** narrows results to the selected folder; **All Workspaces** searches the saved index across your Desktop workspaces. With **All Workspaces** selected, enable **Include archived Workspaces and threads** when searching older work. Select a result to open it, or restore it if archived.
 
 Search uses conversation metadata accumulated from authorized discovery. A workspace that has been offline, a refresh that has not finished, or an External runtime can have incomplete indexed history. To browse older available conversations in the selected runtime, clear the search and [scroll the thread list](work.md#return-to-a-conversation).
 
-Each workspace row can start a new thread, expand or collapse its threads, and open a menu for renaming or archiving. Thread menus also support rename, pin or unpin, and archive. Pinned threads are grouped for quick access. Archived items are kept in Desktop state and can be restored from search or workspace management; archiving is different from deleting the project folder.
+Choose **New thread** at the top of the sidebar to start work in the selected folder. Open **Workspaces** to rename or archive that folder. Select a group heading such as **Pinned** or **Recent** to fold or reopen that group. Folding **Recent** pauses automatic loading of older threads. **Clear search** returns to the grouped list and keeps focus in search.
+
+Thread menus support rename, pin or unpin, and archive. Pinned threads are grouped for quick access. Archived items are kept in Desktop state and can be restored from search or workspace management; archiving is different from deleting the project folder.
 
 Switching workspaces closes that workspace's open local terminal sessions and changes which managed runtime receives new Work actions. A run already in progress keeps the configuration revision it accepted when it started. If you apply settings during active work, Desktop waits for that work to drain before restarting the workspace.
 
 ## View lifetime activity
 
-Select a ready Managed Local workspace, open its sidebar menu, and choose
+Select a ready Managed Local workspace, open **Workspaces**, and choose
 **Workspace activity**. The totals cover sessions and runs recorded in that workspace,
 including archived threads. The dialog shows provider-reported tokens and elapsed run
 time for records with those measurements.

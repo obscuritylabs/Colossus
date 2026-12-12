@@ -13,6 +13,7 @@ function renderOutput(
   updates: RunUpdate[] = [],
   runOverrides: Partial<Run> = {},
   planContinuationAvailable = true,
+  activityComparison = true,
 ): string {
   const run: Run = {
     runId: "run-markdown-test",
@@ -49,7 +50,7 @@ function renderOutput(
     createElement(RunTimeline, {
       view,
       showToolInterface: true,
-      activityComparison: true,
+      activityComparison,
       planContinuationAvailable,
       planWorkflowAvailable: true,
       onInspectPlan: vi.fn(),
@@ -583,7 +584,7 @@ describe("RunTimeline assistant output", () => {
     },
   );
 
-  it("interleaves released reasoning summaries with tool actions in the working thread", () => {
+  it("keeps released summaries, their tools, and the answer under one assistant heading", () => {
     const updates: RunUpdate[] = [
       {
         runId: "run-markdown-test",
@@ -628,10 +629,20 @@ describe("RunTimeline assistant output", () => {
       true,
     );
 
-    expect(markup).toContain("run-activity-thread");
-    expect(markup).toContain("run-state-completed");
+    expect(markup.match(/class="conversation-progress-group"/gu)).toHaveLength(
+      2,
+    );
+    expect(markup.match(/data-role="assistant"/gu)).toHaveLength(1);
+    expect(markup.match(/shared-assistant-marker/gu)).toHaveLength(1);
+    expect(markup.match(/data-aside-selectable="true"/gu)).toHaveLength(3);
+    expect(markup.match(/aria-label="Copy Colossus response"/gu)).toHaveLength(
+      1,
+    );
+    expect(markup.indexOf("The package is nearly complete")).toBeLessThan(
+      markup.indexOf("Done"),
+    );
     expect(markup).toContain("activity-state-completed");
-    expect(markup).toContain("2 notes");
+    expect(markup).toContain("Reasoning summary");
     expect(markup.indexOf("Checking the workspace boundary")).toBeLessThan(
       markup.indexOf("Mapped repository structure"),
     );
@@ -706,13 +717,64 @@ describe("RunTimeline assistant output", () => {
       true,
     );
 
-    expect(markup).toContain("run-activity-thread");
-    expect(markup).not.toContain("run-activity-capsule");
-    expect(markup).toContain("1 action");
-    expect(markup).toContain("1 note");
+    expect(markup).toContain("conversation-progress-group");
+    expect(markup).toContain("conversation-progress-activity");
+    expect(markup).toContain("activity-state-failed");
     expect(markup).toContain("Command denied by workspace policy");
     expect(markup).toContain("ps");
-    expect(markup).toContain("run-activity-exceptions");
+  });
+
+  it("keeps commentary visible after a model failure following successful tools", () => {
+    const note: RunUpdate = {
+      runId: "run-markdown-test",
+      sequence: 1,
+      createdAt: "2026-07-21T12:00:00Z",
+      update: { type: "output_delta", delta: "I will inspect the workspace." },
+    };
+    const tool: RunUpdate = {
+      ...note,
+      sequence: 2,
+      update: {
+        type: "tool_activity",
+        activity: {
+          callId: "call-map",
+          toolName: "repo.map",
+          state: "completed",
+          summary: "Mapped the workspace",
+        },
+      },
+    };
+    const failure: RunUpdate = {
+      ...note,
+      sequence: 3,
+      update: {
+        type: "failure",
+        status: "failed",
+        failure: {
+          reason: "provider.failed",
+          message: "The model stopped responding.",
+          outcomeCertainty: "known",
+        },
+      },
+    };
+    const markup = renderOutput(
+      "",
+      "failed",
+      "complete",
+      [note, tool, failure],
+      {},
+      true,
+      false,
+    );
+    expect(markup).not.toContain('aria-label="Run activity"');
+    expect(markup).toContain('role="alert"');
+    expect(markup).toContain("The model stopped responding.");
+    expect(markup.match(/data-role="assistant"/gu)).toHaveLength(1);
+    expect(markup.match(/data-aside-selectable="true"/gu)).toHaveLength(1);
+    expect(markup).not.toContain('aria-label="Copy Colossus response"');
+    expect(markup.indexOf("I will inspect the workspace.")).toBeLessThan(
+      markup.indexOf("Mapped the workspace"),
+    );
   });
 
   it("does not create thinking rows when the runtime released none", () => {
@@ -733,8 +795,8 @@ describe("RunTimeline assistant output", () => {
       },
     ]);
 
-    expect(markup).not.toContain("activity-thought");
-    expect(markup).not.toContain("note</small>");
+    expect(markup).not.toContain("conversation-progress-group");
+    expect(markup).toContain("run-activity-thread");
   });
 
   it("labels an unstarted tool as cancelled instead of failed", () => {

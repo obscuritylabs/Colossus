@@ -169,18 +169,16 @@ describe("WorkSidebar", () => {
     expect(markup).not.toContain("<strong>Primary</strong>");
   });
 
-  it("keeps the selected Space create action at the trailing edge", () => {
+  it("keeps the labeled create action available above search and outside scrolling history", () => {
     const markup = renderSidebar();
-    const shelfStart = markup.indexOf('class="space-shelf is-active"');
-    const shelfEnd = markup.indexOf("</div>", shelfStart);
-    const shelfRow = markup.slice(shelfStart, shelfEnd);
-
-    expect(shelfRow.indexOf('class="space-shelf-state"')).toBeLessThan(
-      shelfRow.indexOf('class="space-shelf-chevron"'),
+    const create = markup.indexOf('aria-label="New thread in Colossus"');
+    expect(create).toBeGreaterThan(markup.indexOf('id="spaces-heading"'));
+    expect(create).toBeLessThan(markup.indexOf('aria-label="Search threads"'));
+    expect(markup).toContain("New thread</button>");
+    expect(markup.indexOf('aria-label="Search threads"')).toBeLessThan(
+      markup.indexOf('class="space-tree-scroll"'),
     );
-    expect(shelfRow.indexOf('class="space-shelf-chevron"')).toBeLessThan(
-      shelfRow.indexOf('class="space-compose-action"'),
-    );
+    expect(markup).toContain('aria-label="Collapse Colossus threads"');
   });
 
   it("surfaces Space lifecycle progress and failures beside the Space controls", () => {
@@ -308,12 +306,18 @@ describe("WorkSidebar", () => {
       spaceThreadPreviews: new Map([[researchSpace.spaceId, [preview]]]),
     });
 
-    expect(openingButtonTag(markup, "Research Lab")).toContain(
+    const folders = markup.slice(
+      markup.indexOf('aria-label="Other Workspaces"'),
+    );
+    expect(openingButtonTag(folders, "Research Lab")).toContain(
       'title="~/tools/research"',
     );
     expect(markup).toContain('aria-label="Expand Research Lab threads"');
     expect(markup).toContain('aria-expanded="false"');
-    expect(markup).not.toContain('aria-label="Switch to Research Lab"');
+    expect(folders).not.toContain('aria-label="Switch to Research Lab"');
+    expect(openingButtonTag(markup, "Switch to Research Lab")).toContain(
+      'title="~/tools/research"',
+    );
     expect(markup).toContain("Review source provenance");
     expect(markup).toContain(
       'aria-label="Open Review source provenance in Research Lab"',

@@ -15,6 +15,7 @@ import { Button } from "./ui/button.js";
 export interface WorkspacePaneTab {
   id: string;
   label: string;
+  icon?: ReactNode;
 }
 
 /** Presentation only: hosts own opened tools, selection, closing and expansion. */
@@ -27,6 +28,8 @@ export function WorkspacePaneHeader({
   onToggleExpanded,
   onClose,
   closeRef,
+  closeIcon,
+  closeTitle,
   actions,
   title = "Workspace",
   panelId,
@@ -48,6 +51,8 @@ export function WorkspacePaneHeader({
   expandLabel?: string;
   restoreLabel?: string;
   closeLabel?: string;
+  closeTitle?: string;
+  closeIcon?: ReactNode;
 }) {
   const id = useId();
   const root = useRef<HTMLElement>(null);
@@ -131,6 +136,7 @@ export function WorkspacePaneHeader({
               title={tab.label}
               onClick={() => onTabChange(tab.id)}
             >
+              {tab.icon}
               {tab.label}
             </button>
           ))}
@@ -143,6 +149,7 @@ export function WorkspacePaneHeader({
                 className={`shared-workspace-tab-close${activeTab === tab.id ? " is-active" : ""}`}
                 style={{ order: index * 2 + 1 }}
                 aria-label={`Close ${tab.label} tab`}
+                title={`Close ${tab.label} tab`}
                 onClick={() => {
                   onTabClose(tab.id);
                   requestAnimationFrame(() =>
@@ -169,6 +176,7 @@ export function WorkspacePaneHeader({
             variant="ghost"
             size="icon"
             aria-label={expanded ? restoreLabel : expandLabel}
+            title={expanded ? restoreLabel : expandLabel}
             aria-pressed={expanded}
             onClick={onToggleExpanded}
           >
@@ -185,9 +193,10 @@ export function WorkspacePaneHeader({
             variant="ghost"
             size="icon"
             aria-label={closeLabel}
+            title={closeTitle ?? closeLabel}
             onClick={onClose}
           >
-            <IconX size={17} aria-hidden="true" />
+            {closeIcon ?? <IconX size={17} aria-hidden="true" />}
           </Button>
         ) : null}
       </div>

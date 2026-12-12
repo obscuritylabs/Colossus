@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { openSessionResources } from "./support/session-views";
 
 async function installInventory(page: Page, fail = false) {
   await page.evaluate((fail) => {
@@ -157,7 +158,7 @@ test("Capabilities reads the selected native runtime inventory and keeps artifac
     .getByRole("navigation", { name: "Workspace destinations" })
     .getByRole("button", { name: "Work", exact: true })
     .click();
-  await page.getByRole("button", { name: "Resources", exact: true }).click();
+  await openSessionResources(page);
   await expect(
     page.getByRole("heading", { name: "Resources", exact: true }),
   ).toBeVisible();

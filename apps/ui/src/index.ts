@@ -21,6 +21,7 @@ export type {
 export { Button, TextInput } from "./components/Controls.js";
 export {
   WorkspaceSidebarHeading,
+  WorkspaceSidebarCreate,
   WorkspaceSidebarSearch,
   WorkspaceSidebarScope,
   WorkspaceSidebarWorkspace,

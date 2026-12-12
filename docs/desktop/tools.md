@@ -8,7 +8,13 @@ icon: lucide/panel-right-open
 
 # Tools beside your work
 
-Select **Tools** above a conversation to open a pane on the right. The tool switcher changes the pane without leaving your thread. Files and Terminal also have quick buttons in the Work header when available. Close the pane to give the conversation more room; opening it again restores its current context. Available tools depend on the platform, selected runtime, and workspace capabilities.
+The bar above your conversation stays in place as you resize the right panel. Use **Files**, **Browser**, or **Terminal** for quick access. Select **Tools** for the full list, grouped by workspace and conversation. Availability depends on your platform, runtime, and workspace.
+
+- Select **+** in the panel to open a tool or switch to an open tab. A check marks the active tool.
+- Use **Expand tool pane** to give a tool more room. Select **Restore tool pane** to bring the conversation back.
+- Use the panel icon at the far right to hide the panel and keep its tabs. The matching icon in the top bar reopens your last tool. The **×** on a tab closes just that tab.
+- With a tab focused, use **Left** or **Right** to switch tabs, **Home** or **End** to jump to the first or last tab, and **Delete** to close the selected tab.
+- Drag the divider to resize the panel or focus it and use the arrow keys. Double-click the divider to reset the width.
 
 ## Files
 

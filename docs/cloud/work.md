@@ -85,6 +85,12 @@ hide the preceding turn's suggestion.
 3. Submit a message and follow its task/run. Wait for the first turn to establish
    its session before sending a follow-up.
 
+Use **Search threads** to find a conversation and **Clear search** to return
+to the list. On an agent page, select **Recent** to fold its history. On a
+host page, each workspace has its own expand arrow and new conversation
+action. Workspace links such as **Work** and **Settings** stay together
+below the history.
+
 A conversation stays assigned to its original agent and workspace. Saved history
 remains readable while the agent is offline; later messages queue for that same
 agent. Disconnection does not move accepted work to another machine.

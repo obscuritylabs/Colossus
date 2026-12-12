@@ -302,6 +302,7 @@ const FIXTURE_MODE =
     FIXTURE_SCENARIO === "operations-studio" ||
     FIXTURE_SCENARIO === "command-approval" ||
     FIXTURE_SCENARIO === "activity-comparison" ||
+    FIXTURE_SCENARIO === "transcript-order" ||
     FIXTURE_SCENARIO === "interaction-question" ||
     FIXTURE_SCENARIO === "thread-history" ||
     FIXTURE_SCENARIO === "plan-workflow");
@@ -1011,16 +1012,20 @@ export default function App() {
                   fixtureImageSource(),
                 )
               : developmentFixtures().buildActivityComparisonFixture()
-            : FIXTURE_SCENARIO === "plan-workflow"
-              ? developmentFixtures().buildPlanWorkflowFixture()
-              : FIXTURE_QUERY.get("scheduleActivity") === "1"
-                ? developmentFixtures().buildWorkflowScheduleFixture()
-                : developmentFixtures().buildOperationsStudioFixture(
-                    FIXTURE_SCENARIO === "interaction-question"
-                      ? "user_prompt"
-                      : "approval",
-                    FIXTURE_SCENARIO === "command-approval",
-                  )
+            : FIXTURE_SCENARIO === "transcript-order"
+              ? developmentFixtures().buildTranscriptOrderFixture(
+                  FIXTURE_QUERY.get("reopened") === "1",
+                )
+              : FIXTURE_SCENARIO === "plan-workflow"
+                ? developmentFixtures().buildPlanWorkflowFixture()
+                : FIXTURE_QUERY.get("scheduleActivity") === "1"
+                  ? developmentFixtures().buildWorkflowScheduleFixture()
+                  : developmentFixtures().buildOperationsStudioFixture(
+                      FIXTURE_SCENARIO === "interaction-question"
+                        ? "user_prompt"
+                        : "approval",
+                      FIXTURE_SCENARIO === "command-approval",
+                    )
       : initialChatState,
   );
   const chatRef = useRef(chat);
@@ -6765,7 +6770,18 @@ export default function App() {
           onLoadSpaceThreadPreview={(spaceId) =>
             void loadSpaceThreadPreview(spaceId)
           }
-          onSelectSpace={(spaceId) => void handleSelectSpace(spaceId)}
+          onSelectSpace={(spaceId) => {
+            void handleSelectSpace(spaceId).then(() => {
+              // Switching replaces the keyed sidebar. Restore only lost focus.
+              requestAnimationFrame(() => {
+                if (document.activeElement !== document.body) return;
+                const selector = window.matchMedia("(max-width: 980px)").matches
+                  ? 'button[aria-controls="work-navigation"]'
+                  : "#workspace-menu-trigger";
+                document.querySelector<HTMLElement>(selector)?.focus();
+              });
+            });
+          }}
           onCreateSpace={() => void handleCreateSpace()}
           onRenameSpace={(spaceId, displayName) =>
             void handleRenameSpace(spaceId, displayName)

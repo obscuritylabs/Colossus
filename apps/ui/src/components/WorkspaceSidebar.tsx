@@ -1,28 +1,57 @@
 import {
   IconActivity,
+  IconChevronDown,
+  IconPencilPlus,
+  IconX,
   IconFolder,
   IconSearch,
   IconWorld,
 } from "@tabler/icons-react";
-import type { ReactNode, Ref } from "react";
+import { useRef, type ReactNode, type Ref } from "react";
 import { Input } from "./ui/input.js";
 import { Button } from "./ui/button.js";
 
 /** Sidebar data, navigation, shortcuts, and workspace authority stay in the host. */
 export function WorkspaceSidebarHeading({
   actions,
+  heading,
   id,
   className = "",
 }: {
   actions?: ReactNode;
+  heading?: ReactNode;
   id?: string;
   className?: string;
 }) {
   return (
     <div className={`shared-workspace-sidebar-heading ${className}`}>
-      <span id={id}>Workspaces</span>
+      {heading ?? <span id={id}>Workspaces</span>}
       {actions}
     </div>
+  );
+}
+export function WorkspaceSidebarCreate({
+  label,
+  title = label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  title?: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      className="shared-workspace-create"
+      aria-label={title}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <IconPencilPlus size={16} stroke={1.8} aria-hidden="true" />
+      {label}
+    </Button>
   );
 }
 export function WorkspaceSidebarSearch({
@@ -44,8 +73,9 @@ export function WorkspaceSidebarSearch({
   label?: string;
   placeholder?: string;
 }) {
+  const container = useRef<HTMLDivElement>(null);
   return (
-    <div className={`shared-workspace-search ${className}`}>
+    <div ref={container} className={`shared-workspace-search ${className}`}>
       <IconSearch size={17} stroke={1.7} aria-hidden="true" />
       <Input
         ref={inputRef}
@@ -56,7 +86,29 @@ export function WorkspaceSidebarSearch({
         maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
       />
-      {shortcut ? <kbd aria-hidden="true">{shortcut}</kbd> : null}
+      {value ? (
+        <Button
+          className="shared-workspace-clear"
+          variant="ghost"
+          size="icon"
+          aria-label="Clear search"
+          onClick={() => {
+            container.current?.querySelector("input")?.focus();
+            onChange("");
+          }}
+        >
+          <IconX size={15} stroke={1.8} aria-hidden="true" />
+        </Button>
+      ) : shortcut ? (
+        <kbd aria-hidden="true">
+          {shortcut === true
+            ? typeof navigator !== "undefined" &&
+              navigator.platform?.toLowerCase().includes("mac")
+              ? "⌘K"
+              : "Ctrl K"
+            : shortcut}
+        </kbd>
+      ) : null}
     </div>
   );
 }
@@ -123,12 +175,18 @@ export function WorkspaceSidebarGroupHeading({
   className = "",
   icon = <IconActivity size={14} stroke={1.6} aria-hidden="true" />,
   headingLevel = 3,
+  disclosure,
 }: {
   label: string;
   count: number;
   className?: string;
   icon?: ReactNode;
   headingLevel?: 2 | 3;
+  disclosure?: {
+    expanded: boolean;
+    label: string;
+    onToggle: () => void;
+  };
 }) {
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
@@ -136,6 +194,16 @@ export function WorkspaceSidebarGroupHeading({
       {icon}
       <Heading>{label}</Heading>
       <span>{count}</span>
+      {disclosure ? (
+        <Button
+          variant="ghost"
+          aria-label={disclosure.label}
+          aria-expanded={disclosure.expanded}
+          onClick={disclosure.onToggle}
+        >
+          <IconChevronDown size={15} stroke={1.8} aria-hidden="true" />
+        </Button>
+      ) : null}
     </div>
   );
 }
