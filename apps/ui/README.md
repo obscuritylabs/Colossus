@@ -159,6 +159,17 @@ footer. Hosts supply counts only from released updates bound to that run; missin
 counts remain unavailable. The footer labels this as reported run usage and shows it
 once on the final assistant message rather than attributing it to every message.
 
+The workspace sidebar components use `styles/workspace-sidebar.css`. Use
+`WorkspaceSidebarHeading` with a host-owned heading or the default Workspaces
+label, and `WorkspaceSidebarCreate` for the current workspace action.
+`WorkspaceSidebarSearch` restores focus after clearing. Pass `shortcut` only
+when the host binds Ctrl+K and ⌘K. The optional disclosure on
+`WorkspaceSidebarGroupHeading` lets the host control folding and paging.
+`WorkspaceNavigation` uses two columns and keeps DOM and keyboard order aligned.
+Its navigation buttons and Settings sections share the same geometry and focus styles.
+Web supplies route links. Desktop supplies local buttons and Always On Agents.
+Each host owns selection, history, disabled states and navigation effects.
+
 `ControlPlaneFrame` uses the owned shadcn sidebar, menu, sheet and tooltip
 foundations. Import `styles/control-plane.css` in the web host; its
 workbench styles stay out of Desktop and editor bundles. Shared controls retain

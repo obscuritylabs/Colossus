@@ -89,7 +89,7 @@ async function workspaceLayout(page: Page) {
 
 test("personal hosted chats use the chat workspace from Home, host history, and saved Fleet links", async ({
   page,
-}) => {
+}, testInfo) => {
   const fixture = await browserFixture(page, {
     managedChat: true,
     hostLabel: "Browser test host",
@@ -118,6 +118,17 @@ test("personal hosted chats use the chat workspace from Home, host history, and 
   await expect(
     page.getByText("Retained personal chat question", { exact: true }),
   ).toBeVisible();
+  const chatSidebar = page.locator(".chat-history-sidebar");
+  const chatSearch = chatSidebar.getByRole("searchbox", {
+    name: "Search your chats",
+  });
+  await chatSearch.fill("Browser");
+  await chatSidebar.getByRole("button", { name: "Clear search" }).click();
+  await expect(chatSearch).toBeFocused();
+  await expect(chatSearch).toHaveValue("");
+  await chatSidebar.screenshot({
+    path: testInfo.outputPath("sidebar-web-chat.png"),
+  });
   await page.goBack();
   await expect(page).toHaveURL("/?project=browser-project");
 
@@ -126,10 +137,31 @@ test("personal hosted chats use the chat workspace from Home, host history, and 
     .locator(".host-workspace-threads")
     .getByRole("link", { name: /Browser model conversation/ });
   await expect(hostConversation).toHaveAttribute("href", destination);
+  const hostSidebar = page.locator(".host-sidebar");
+  const hostSearch = hostSidebar.getByRole("searchbox", {
+    name: "Search threads",
+  });
+  await hostSearch.fill("Browser");
+  await hostSidebar.getByRole("button", { name: "Clear search" }).click();
+  await expect(hostSearch).toBeFocused();
+  await expect(hostSearch).toHaveValue("");
+  await hostSidebar.screenshot({
+    path: testInfo.outputPath("sidebar-web-host.png"),
+  });
   await hostConversation.click();
   await expect(page).toHaveURL(destination);
   await expect(page.locator(".chat-workspace")).toBeVisible();
   await expect(page.locator(".host-sidebar")).toHaveCount(0);
+  // The chat shell can paint before the thread and its model catalog arrive.
+  // Wait for both before the next document navigation cancels WebKit requests.
+  const model = page.getByRole("button", {
+    name: "Choose model and reasoning: Careful browser model",
+    exact: true,
+  });
+  await expect(
+    page.getByText("Retained personal chat question", { exact: true }),
+  ).toBeVisible();
+  await expect(model).toBeVisible();
 
   // A bookmarked/copied Fleet URL is canonicalized only after its authorized read.
   await page.goto("/fleet?project=browser-project");
@@ -148,6 +180,7 @@ test("personal hosted chats use the chat workspace from Home, host history, and 
   await expect(
     page.getByText("Retained personal chat question", { exact: true }),
   ).toBeVisible();
+  await expect(model).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL("/fleet?project=browser-project");
   fixture.verify();
@@ -1223,3 +1256,75 @@ for (const appearance of appearanceCases.slice(0, 2)) {
     fixture.verify();
   });
 }
+
+test("shared agent sidebar keeps route links and keyboard search at Large size", async ({
+  page,
+}, testInfo) => {
+  const fixture = await browserFixture(page, { managedChat: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/projects/browser-project/agents/${fixture.nodeId}/threads`);
+  const sidebar = page.locator(".agent-sidebar");
+  const nav = sidebar.getByRole("navigation", {
+    name: "Workspace destinations",
+  });
+  const conversation = sidebar.getByRole("link", {
+    name: /Browser model conversation/,
+  });
+  await expect(conversation).toHaveAttribute(
+    "href",
+    "/projects/browser-project/chat/browser-thread",
+  );
+  await expect(nav.getByRole("link")).toHaveCount(8);
+  await expect(
+    sidebar.getByRole("button", { name: "New conversation" }),
+  ).toHaveText("New conversation");
+  await page.screenshot({ path: testInfo.outputPath("sidebar-web-agent.png") });
+  await sidebar
+    .getByRole("button", { name: "Collapse recent threads" })
+    .press("Enter");
+  await expect(conversation).toBeHidden();
+  const search = sidebar.getByRole("searchbox", { name: "Search threads" });
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeFocused();
+  await search.fill("Browser");
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse search results" }),
+  ).toBeVisible();
+  await expect(conversation).toBeVisible();
+  await sidebar.getByRole("button", { name: "Clear search" }).press("Enter");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await page.evaluate(() => {
+    document.documentElement.dataset.textSize = "large";
+  });
+  await page.setViewportSize({ width: 1230, height: 620 });
+  const settings = nav.getByRole("link", { name: "Settings" });
+  await settings.focus();
+  await expect(settings).toBeInViewport();
+  expect(
+    await sidebar.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await sidebar.screenshot({
+    path: testInfo.outputPath("sidebar-web-large.png"),
+  });
+  await expect(settings).toHaveAttribute(
+    "href",
+    `/projects/browser-project/agents/${fixture.nodeId}/policy`,
+  );
+  await page.route(`**/nodes/${fixture.nodeId}/policy`, (route) =>
+    route.fulfill({
+      json: {
+        connected: true,
+        stale: false,
+        description: "Fixture runtime policy",
+        evaluation: { status: "aligned", findings: [] },
+      },
+    }),
+  );
+  await settings.press("Enter");
+  await expect(settings).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("heading", { name: "Runtime policy posture" }),
+  ).toBeVisible();
+  fixture.verify();
+});

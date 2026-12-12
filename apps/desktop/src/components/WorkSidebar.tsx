@@ -11,7 +11,6 @@ import {
   IconLoader2,
   IconDots,
   IconPencil,
-  IconPencilPlus,
   IconPin,
   IconPlus,
   IconPointFilled,
@@ -23,6 +22,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   WorkspaceNavigation,
   WorkspaceSidebarGroupHeading,
+  WorkspaceSidebarCreate,
   WorkspaceSidebarHeading,
   WorkspaceSidebarScope,
   WorkspaceSidebarSearch,
@@ -279,6 +279,18 @@ export function WorkSidebar({
   const [renameThreadDraft, setRenameThreadDraft] = useState("");
   const [threadShelfOpen, setThreadShelfOpen] = useState(true);
   const [showAllRecent, setShowAllRecent] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const loadRecent = showAllRecent && !collapsedGroups.has("recent");
+  function toggleGroup(key: string) {
+    setCollapsedGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
   const historyScroll = useRef<HTMLDivElement>(null);
   const historyBoundary = useRef<HTMLDivElement>(null);
   const [nearHistoryEnd, setNearHistoryEnd] = useState(false);
@@ -304,7 +316,7 @@ export function WorkSidebar({
         connectionState === "connected" &&
         query.trim() === "" &&
         threadShelfOpen &&
-        showAllRecent
+        loadRecent
       )
         onAutoLoadMore?.();
     });
@@ -363,7 +375,7 @@ export function WorkSidebar({
       !scroll ||
       query.trim() !== "" ||
       !threadShelfOpen ||
-      !showAllRecent
+      !loadRecent
     ) {
       setNearHistoryEnd(false);
       return;
@@ -376,7 +388,7 @@ export function WorkSidebar({
     );
     observer.observe(boundary);
     return () => observer.disconnect();
-  }, [query, threadShelfOpen, showAllRecent, drawerOpen]);
+  }, [query, threadShelfOpen, loadRecent, drawerOpen]);
   useEffect(() => {
     if (
       !nearHistoryEnd ||
@@ -388,7 +400,7 @@ export function WorkSidebar({
       connectionState !== "connected" ||
       query.trim() !== "" ||
       !threadShelfOpen ||
-      !showAllRecent
+      !loadRecent
     )
       return;
     const bounds = historyScroll.current?.getBoundingClientRect();
@@ -422,7 +434,7 @@ export function WorkSidebar({
     connectionState,
     query,
     threadShelfOpen,
-    showAllRecent,
+    loadRecent,
     drawerOpen,
     onAutoLoadMore,
   ]);
@@ -468,6 +480,7 @@ export function WorkSidebar({
 
   useEffect(() => {
     setThreadShelfOpen(true);
+    setCollapsedGroups(new Set());
     setRenameThreadSessionId(null);
     setRenameThreadDraft("");
   }, [displayedSpace?.spaceId]);
@@ -482,11 +495,11 @@ export function WorkSidebar({
         if (activeModal !== null && activeModal.id !== "work-navigation") {
           return;
         }
+        setThreadShelfOpen(true);
         if (window.matchMedia("(max-width: 980px)").matches && !drawerOpen) {
           focusSearchWhenOpened.current = true;
           onDrawerOpen();
         } else {
-          setThreadShelfOpen(true);
           window.requestAnimationFrame(() => searchRef.current?.focus());
         }
       }
@@ -542,7 +555,11 @@ export function WorkSidebar({
         sidebarRef.current?.querySelectorAll<HTMLElement>(
           'button:not(:disabled), input:not(:disabled), summary, [tabindex]:not([tabindex="-1"])',
         ) ?? [],
-      ).filter((element) => !element.hidden);
+      ).filter(
+        (element) =>
+          element.getClientRects().length > 0 &&
+          getComputedStyle(element).visibility === "visible",
+      );
       const first = focusable[0];
       const last = focusable.at(-1);
       if (first === undefined || last === undefined) {
@@ -598,6 +615,7 @@ export function WorkSidebar({
   }
 
   function chooseSearchScope(scope: SpaceSearchScope) {
+    setThreadShelfOpen(true);
     onSearchScopeChange(scope);
     searchRef.current?.focus();
   }
@@ -712,11 +730,18 @@ export function WorkSidebar({
 
       <section className="space-shelves" aria-labelledby="spaces-heading">
         <WorkspaceSidebarHeading
-          id="spaces-heading"
           className="space-shelves-heading"
-          actions={
+          heading={
             <details
               className="space-library-menu"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && event.currentTarget.open) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.currentTarget.open = false;
+                  workspaceMenuTrigger.current?.focus();
+                }
+              }}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) {
                   event.currentTarget.removeAttribute("open");
@@ -724,12 +749,14 @@ export function WorkSidebar({
               }}
             >
               <summary
+                id="workspace-menu-trigger"
                 ref={workspaceMenuTrigger}
                 aria-label="Manage Workspaces"
                 title="Manage Workspaces"
                 role="button"
               >
-                <IconDots size={16} stroke={1.9} aria-hidden="true" />
+                <span id="spaces-heading">Workspaces</span>
+                <IconChevronDown size={16} stroke={1.9} aria-hidden="true" />
               </summary>
               <div
                 className="space-library-popover"
@@ -752,6 +779,42 @@ export function WorkSidebar({
                   <IconPlus size={15} stroke={1.8} aria-hidden="true" />
                   Add Workspace from folder
                 </button>
+                {otherSpaces.length > 0 && (
+                  <>
+                    <div className="space-library-separator" />
+                    <span className="space-library-label">
+                      Switch workspace
+                    </span>
+                    <div className="space-switch-list">
+                      {otherSpaces.map((space) => (
+                        <button
+                          type="button"
+                          key={space.spaceId}
+                          aria-label={`Switch to ${space.displayName}`}
+                          title={space.displayPath}
+                          disabled={actionsDisabled || space.selected}
+                          onClick={(event) => {
+                            event.currentTarget
+                              .closest("details")
+                              ?.removeAttribute("open");
+                            workspaceMenuTrigger.current?.focus();
+                            onSelectSpace(space.spaceId);
+                          }}
+                        >
+                          <IconFolder
+                            size={15}
+                            stroke={1.8}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            <strong>{space.displayName}</strong>
+                            <small>{space.displayPath}</small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
                 {selectedSpace !== undefined ? (
                   <>
                     <div className="space-library-separator" />
@@ -863,6 +926,16 @@ export function WorkSidebar({
               </div>
             </details>
           }
+          actions={
+            displayedSpace && (
+              <WorkspaceSidebarCreate
+                label="New thread"
+                title={`New thread in ${displayedSpace.displayName}`}
+                disabled={actionsDisabled || selectedSpace === undefined}
+                onClick={onNewWork}
+              />
+            )
+          }
         />
 
         {selectedSpace &&
@@ -898,14 +971,15 @@ export function WorkSidebar({
         ) : null}
 
         <WorkspaceSidebarSearch
-          className="work-search"
           inputRef={searchRef}
           value={query}
-          onChange={onQueryChange}
-          shortcut="⌘K"
+          onChange={(value) => {
+            setThreadShelfOpen(true);
+            onQueryChange(value);
+          }}
+          shortcut
         />
         <WorkspaceSidebarScope
-          className="search-scope-switcher"
           value={searchScope === "all" ? "all" : "workspace"}
           workspaceDisabled={selectedSpaceId === null}
           onChange={(scope) =>
@@ -968,7 +1042,7 @@ export function WorkSidebar({
               identity={
                 <button
                   type="button"
-                  className="space-shelf-identity"
+                  className="space-shelf-identity shared-workspace-row-identity"
                   aria-current="page"
                   title={displayedSpace.displayPath}
                   onClick={() => setThreadShelfOpen(true)}
@@ -1006,7 +1080,9 @@ export function WorkSidebar({
                 <>
                   {displayedSpace.attentionCount > 0 ? (
                     <span className="space-attention-badge">
-                      {Math.min(displayedSpace.attentionCount, 99)}
+                      {displayedSpace.attentionCount > 99
+                        ? "99+"
+                        : displayedSpace.attentionCount}
                     </span>
                   ) : null}
                   <button
@@ -1021,16 +1097,6 @@ export function WorkSidebar({
                       stroke={1.8}
                       aria-hidden="true"
                     />
-                  </button>
-                  <button
-                    className="space-compose-action"
-                    type="button"
-                    aria-label={`New thread in ${displayedSpace.displayName}`}
-                    title={`New thread in ${displayedSpace.displayName}`}
-                    disabled={actionsDisabled || selectedSpace === undefined}
-                    onClick={onNewWork}
-                  >
-                    <IconPencilPlus size={17} stroke={1.8} aria-hidden="true" />
                   </button>
                 </>
               }
@@ -1145,7 +1211,11 @@ export function WorkSidebar({
               : groups.map((group) => (
                   <section className="work-group" key={group.key}>
                     <WorkspaceSidebarGroupHeading
-                      className="work-group-heading"
+                      disclosure={{
+                        expanded: !collapsedGroups.has(group.key),
+                        label: `${collapsedGroups.has(group.key) ? "Expand" : "Collapse"} ${group.label} threads`,
+                        onToggle: () => toggleGroup(group.key),
+                      }}
                       headingLevel={2}
                       label={group.label}
                       count={group.key === "always-on" ? 1 : group.items.length}
@@ -1179,237 +1249,249 @@ export function WorkSidebar({
                         )
                       }
                     />
-                    <div className="work-group-items">
-                      {group.key === "always-on" &&
-                      group.items.length === 0 &&
-                      alwaysOnProfile !== undefined ? (
-                        <button
-                          className="work-item shared-workspace-thread-link is-compact"
-                          type="button"
-                          disabled={actionsDisabled}
-                          onClick={() =>
-                            onOpenAlwaysOnConversation?.(
-                              alwaysOnProfile.session_id,
-                            )
-                          }
-                        >
-                          <WorkspaceSidebarThreadContent
-                            compact
-                            title={resolveThreadTitle(
-                              selectedSpaceId,
-                              alwaysOnProfile.session_id,
-                              "Enrolled conversation",
-                            )}
-                            metadata={alwaysOnStatusLabel}
-                          />
-                        </button>
-                      ) : null}
-                      <VirtualThreadList
-                        scrollRef={historyScroll}
-                        items={
-                          group.key === "recent" && !showAllRecent
-                            ? group.items.slice(0, 3)
-                            : group.items
-                        }
-                      >
-                        {(item) => {
-                          const run = runsById.get(item.runId);
-                          if (run === undefined) {
-                            return null;
-                          }
-                          const pinned = pinnedSessionIds.has(run.sessionId);
-                          const forkDraft = isThreadForkDraft(run);
-                          const archiving =
-                            threadLifecycleBusySessionId === run.sessionId;
-                          const renaming =
-                            renameThreadSessionId === run.sessionId;
-                          return (
-                            <div
-                              className={`work-item-row${
-                                activeSessionId === run.sessionId
-                                  ? " is-current"
-                                  : ""
-                              }`}
-                              key={item.runId}
+                    {!collapsedGroups.has(group.key) && (
+                      <>
+                        <div className="work-group-items">
+                          {group.key === "always-on" &&
+                          group.items.length === 0 &&
+                          alwaysOnProfile !== undefined ? (
+                            <button
+                              className="work-item shared-workspace-thread-link is-compact"
+                              type="button"
+                              disabled={actionsDisabled}
+                              onClick={() =>
+                                onOpenAlwaysOnConversation?.(
+                                  alwaysOnProfile.session_id,
+                                )
+                              }
                             >
-                              {renaming ? (
-                                <form
-                                  className="thread-rename-form"
-                                  onSubmit={(event) => {
-                                    event.preventDefault();
-                                    submitThreadRename(run);
-                                  }}
+                              <WorkspaceSidebarThreadContent
+                                compact
+                                title={resolveThreadTitle(
+                                  selectedSpaceId,
+                                  alwaysOnProfile.session_id,
+                                  "Enrolled conversation",
+                                )}
+                                metadata={alwaysOnStatusLabel}
+                              />
+                            </button>
+                          ) : null}
+                          <VirtualThreadList
+                            scrollRef={historyScroll}
+                            items={
+                              group.key === "recent" && !showAllRecent
+                                ? group.items.slice(0, 3)
+                                : group.items
+                            }
+                          >
+                            {(item) => {
+                              const run = runsById.get(item.runId);
+                              if (run === undefined) {
+                                return null;
+                              }
+                              const pinned = pinnedSessionIds.has(
+                                run.sessionId,
+                              );
+                              const forkDraft = isThreadForkDraft(run);
+                              const archiving =
+                                threadLifecycleBusySessionId === run.sessionId;
+                              const renaming =
+                                renameThreadSessionId === run.sessionId;
+                              return (
+                                <div
+                                  className={`work-item-row${
+                                    activeSessionId === run.sessionId
+                                      ? " is-current"
+                                      : ""
+                                  }`}
+                                  key={item.runId}
                                 >
-                                  <label>
-                                    <span className="sr-only">Thread name</span>
-                                    <input
-                                      autoFocus
-                                      required
-                                      maxLength={MAX_THREAD_NAME_CHARACTERS}
-                                      value={renameThreadDraft}
-                                      aria-label="Thread name"
-                                      onChange={(event) =>
-                                        setRenameThreadDraft(event.target.value)
-                                      }
-                                      onKeyDown={(event) => {
-                                        if (event.key === "Escape") {
-                                          event.preventDefault();
+                                  {renaming ? (
+                                    <form
+                                      className="thread-rename-form"
+                                      onSubmit={(event) => {
+                                        event.preventDefault();
+                                        submitThreadRename(run);
+                                      }}
+                                    >
+                                      <label>
+                                        <span className="sr-only">
+                                          Thread name
+                                        </span>
+                                        <input
+                                          autoFocus
+                                          required
+                                          maxLength={MAX_THREAD_NAME_CHARACTERS}
+                                          value={renameThreadDraft}
+                                          aria-label="Thread name"
+                                          onChange={(event) =>
+                                            setRenameThreadDraft(
+                                              event.target.value,
+                                            )
+                                          }
+                                          onKeyDown={(event) => {
+                                            if (event.key === "Escape") {
+                                              event.preventDefault();
+                                              setRenameThreadSessionId(null);
+                                              setRenameThreadDraft("");
+                                            }
+                                          }}
+                                        />
+                                      </label>
+                                      <button
+                                        className="thread-rename-action"
+                                        type="button"
+                                        aria-label="Cancel thread rename"
+                                        title="Cancel"
+                                        onClick={() => {
                                           setRenameThreadSessionId(null);
                                           setRenameThreadDraft("");
-                                        }
-                                      }}
-                                    />
-                                  </label>
-                                  <button
-                                    className="thread-rename-action"
-                                    type="button"
-                                    aria-label="Cancel thread rename"
-                                    title="Cancel"
-                                    onClick={() => {
-                                      setRenameThreadSessionId(null);
-                                      setRenameThreadDraft("");
-                                    }}
-                                  >
-                                    <IconX
-                                      size={14}
-                                      stroke={1.8}
-                                      aria-hidden="true"
-                                    />
-                                  </button>
-                                  <button
-                                    className="thread-rename-action is-save"
-                                    type="submit"
-                                    aria-label="Save thread name"
-                                    title="Save"
-                                  >
-                                    <IconCheck
-                                      size={14}
-                                      stroke={2}
-                                      aria-hidden="true"
-                                    />
-                                  </button>
-                                </form>
-                              ) : (
-                                <>
-                                  <button
-                                    className="work-item shared-workspace-thread-link is-compact"
-                                    type="button"
-                                    title={`${item.title}\n${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`}
-                                    aria-current={
-                                      activeSessionId === run.sessionId
-                                        ? "page"
-                                        : undefined
-                                    }
-                                    disabled={actionsDisabled}
-                                    onClick={() => onSelect(run)}
-                                  >
-                                    <WorkspaceSidebarThreadContent
-                                      compact
-                                      title={item.title}
-                                      metadata={
-                                        group.key === "always-on"
-                                          ? alwaysOnStatusLabel
-                                          : `${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`
-                                      }
-                                      status={
-                                        <span
-                                          className={`work-item-state tone-${item.statusTone}`}
-                                          title={
-                                            forkDraft
-                                              ? "Ready for your first message"
-                                              : item.statusCopy
-                                          }
-                                        >
-                                          {forkDraft ? (
-                                            <IconGitFork
-                                              size={14}
-                                              aria-hidden="true"
-                                            />
-                                          ) : (
-                                            statusIcon(item.statusTone)
-                                          )}
-                                          <span className="sr-only">
-                                            {forkDraft
-                                              ? "Fork draft"
-                                              : item.statusLabel}
-                                          </span>
-                                        </span>
-                                      }
-                                    />
-                                  </button>
-                                  <Suspense
-                                    fallback={
-                                      <button
-                                        type="button"
-                                        className="work-item-action thread-actions-trigger"
-                                        aria-label={`Thread actions for ${item.title}`}
-                                        aria-haspopup="menu"
-                                        aria-expanded="false"
-                                        aria-busy="true"
-                                        disabled
+                                        }}
                                       >
-                                        <IconDots
-                                          size={17}
+                                        <IconX
+                                          size={14}
+                                          stroke={1.8}
                                           aria-hidden="true"
                                         />
                                       </button>
-                                    }
-                                  >
-                                    <ThreadActionsMenu
-                                      run={run}
-                                      title={item.title}
-                                      pinned={pinned}
-                                      disabled={actionsDisabled}
-                                      localDisabled={spaceStartup !== null}
-                                      archiving={archiving}
-                                      onRename={() =>
-                                        beginThreadRename(run, item.title)
-                                      }
-                                      onPin={() => onToggleThreadPinned(run)}
-                                      onArchive={() => onArchiveThread(run)}
-                                      onFork={
-                                        onForkThread === undefined
-                                          ? undefined
-                                          : () => onForkThread(run)
-                                      }
-                                    />
-                                  </Suspense>
-                                </>
-                              )}
-                            </div>
-                          );
-                        }}
-                      </VirtualThreadList>
-                    </div>
-                    {group.key === "recent" &&
-                    (group.items.length > 3 ||
-                      hasMore ||
-                      error ||
-                      historyNotice) ? (
-                      <button
-                        className="work-group-more"
-                        type="button"
-                        disabled={busy || actionsDisabled}
-                        onClick={() => {
-                          if (!showAllRecent && group.items.length > 3) {
-                            setShowAllRecent(true);
-                            return;
-                          }
-                          if (hasMore || error || historyNotice) {
-                            setShowAllRecent(true);
-                            onLoadMore();
-                            return;
-                          }
-                          setShowAllRecent(false);
-                        }}
-                      >
-                        {!showAllRecent && group.items.length > 3
-                          ? `View ${group.items.length - 3} more recent ${group.items.length - 3 === 1 ? "thread" : "threads"}`
-                          : hasMore || error || historyNotice
-                            ? historyAction
-                            : "Show fewer"}
-                      </button>
-                    ) : null}
+                                      <button
+                                        className="thread-rename-action is-save"
+                                        type="submit"
+                                        aria-label="Save thread name"
+                                        title="Save"
+                                      >
+                                        <IconCheck
+                                          size={14}
+                                          stroke={2}
+                                          aria-hidden="true"
+                                        />
+                                      </button>
+                                    </form>
+                                  ) : (
+                                    <>
+                                      <button
+                                        className="work-item shared-workspace-thread-link is-compact"
+                                        type="button"
+                                        title={`${item.title}\n${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`}
+                                        aria-current={
+                                          activeSessionId === run.sessionId
+                                            ? "page"
+                                            : undefined
+                                        }
+                                        disabled={actionsDisabled}
+                                        onClick={() => onSelect(run)}
+                                      >
+                                        <WorkspaceSidebarThreadContent
+                                          compact
+                                          title={item.title}
+                                          metadata={
+                                            group.key === "always-on"
+                                              ? alwaysOnStatusLabel
+                                              : `${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`
+                                          }
+                                          status={
+                                            <span
+                                              className={`work-item-state tone-${item.statusTone}`}
+                                              title={
+                                                forkDraft
+                                                  ? "Ready for your first message"
+                                                  : item.statusCopy
+                                              }
+                                            >
+                                              {forkDraft ? (
+                                                <IconGitFork
+                                                  size={14}
+                                                  aria-hidden="true"
+                                                />
+                                              ) : (
+                                                statusIcon(item.statusTone)
+                                              )}
+                                              <span className="sr-only">
+                                                {forkDraft
+                                                  ? "Fork draft"
+                                                  : item.statusLabel}
+                                              </span>
+                                            </span>
+                                          }
+                                        />
+                                      </button>
+                                      <Suspense
+                                        fallback={
+                                          <button
+                                            type="button"
+                                            className="work-item-action thread-actions-trigger"
+                                            aria-label={`Thread actions for ${item.title}`}
+                                            aria-haspopup="menu"
+                                            aria-expanded="false"
+                                            aria-busy="true"
+                                            disabled
+                                          >
+                                            <IconDots
+                                              size={17}
+                                              aria-hidden="true"
+                                            />
+                                          </button>
+                                        }
+                                      >
+                                        <ThreadActionsMenu
+                                          run={run}
+                                          title={item.title}
+                                          pinned={pinned}
+                                          disabled={actionsDisabled}
+                                          localDisabled={spaceStartup !== null}
+                                          archiving={archiving}
+                                          onRename={() =>
+                                            beginThreadRename(run, item.title)
+                                          }
+                                          onPin={() =>
+                                            onToggleThreadPinned(run)
+                                          }
+                                          onArchive={() => onArchiveThread(run)}
+                                          onFork={
+                                            onForkThread === undefined
+                                              ? undefined
+                                              : () => onForkThread(run)
+                                          }
+                                        />
+                                      </Suspense>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            }}
+                          </VirtualThreadList>
+                        </div>
+                        {group.key === "recent" &&
+                        (group.items.length > 3 ||
+                          hasMore ||
+                          error ||
+                          historyNotice) ? (
+                          <button
+                            className="work-group-more"
+                            type="button"
+                            disabled={busy || actionsDisabled}
+                            onClick={() => {
+                              if (!showAllRecent && group.items.length > 3) {
+                                setShowAllRecent(true);
+                                return;
+                              }
+                              if (hasMore || error || historyNotice) {
+                                setShowAllRecent(true);
+                                onLoadMore();
+                                return;
+                              }
+                              setShowAllRecent(false);
+                            }}
+                          >
+                            {!showAllRecent && group.items.length > 3
+                              ? `View ${group.items.length - 3} more recent ${group.items.length - 3 === 1 ? "thread" : "threads"}`
+                              : hasMore || error || historyNotice
+                                ? historyAction
+                                : "Show fewer"}
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </section>
                 ))}
             {!busy &&
@@ -1466,7 +1548,7 @@ export function WorkSidebar({
             !hasMore &&
             !error &&
             runs.length > 0 &&
-            showAllRecent ? (
+            loadRecent ? (
               <span className="work-history-notice">
                 All available threads loaded
               </span>
@@ -1529,7 +1611,9 @@ export function WorkSidebar({
                     </span>
                     {space.attentionCount > 0 ? (
                       <span className="space-attention-badge">
-                        {Math.min(space.attentionCount, 99)}
+                        {space.attentionCount > 99
+                          ? "99+"
+                          : space.attentionCount}
                       </span>
                     ) : null}
                     <button

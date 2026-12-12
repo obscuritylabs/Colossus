@@ -6770,7 +6770,18 @@ export default function App() {
           onLoadSpaceThreadPreview={(spaceId) =>
             void loadSpaceThreadPreview(spaceId)
           }
-          onSelectSpace={(spaceId) => void handleSelectSpace(spaceId)}
+          onSelectSpace={(spaceId) => {
+            void handleSelectSpace(spaceId).then(() => {
+              // Switching replaces the keyed sidebar. Restore only lost focus.
+              requestAnimationFrame(() => {
+                if (document.activeElement !== document.body) return;
+                const selector = window.matchMedia("(max-width: 980px)").matches
+                  ? 'button[aria-controls="work-navigation"]'
+                  : "#workspace-menu-trigger";
+                document.querySelector<HTMLElement>(selector)?.focus();
+              });
+            });
+          }}
           onCreateSpace={() => void handleCreateSpace()}
           onRenameSpace={(spaceId, displayName) =>
             void handleRenameSpace(spaceId, displayName)

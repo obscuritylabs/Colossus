@@ -113,7 +113,9 @@ test("visible history fills incrementally, pauses for collapse/search and retrie
       Number(await page.locator("html").getAttribute("data-history-requests")),
     )
     .toBeLessThan(16);
-  await sidebar.getByRole("button", { name: /Collapse .* threads/ }).click();
+  await sidebar
+    .getByRole("button", { name: "Collapse Colossus threads", exact: true })
+    .click();
   await page.waitForTimeout(150);
   const collapsed = await page
     .locator("html")
@@ -359,3 +361,30 @@ async function overlappingRows(sidebar: import("@playwright/test").Locator) {
     ).length;
   });
 }
+
+test("folding Recent alone pauses older pages until it is reopened and scrolled", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.goto("/?fixture=thread-history&historyLoaded=60&historyCount=90");
+  const sidebar = page.locator(".work-sidebar");
+  const scroll = sidebar.locator(".space-tree-scroll");
+  const root = page.locator("html");
+  await sidebar
+    .getByRole("button", { name: "Collapse Recent threads" })
+    .click();
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse Colossus threads" }),
+  ).toBeVisible();
+  await scroll.hover();
+  await page.mouse.wheel(0, 800);
+  // Cover both the next-frame wheel handler and the delayed near-end observer.
+  await page.waitForTimeout(200);
+  await expect(root).toHaveAttribute("data-history-requests", "1");
+  await sidebar.getByRole("button", { name: "Expand Recent threads" }).click();
+  await scroll.hover();
+  await page.mouse.wheel(0, 4800);
+  await expect
+    .poll(async () => Number(await root.getAttribute("data-history-requests")))
+    .toBeGreaterThan(1);
+});

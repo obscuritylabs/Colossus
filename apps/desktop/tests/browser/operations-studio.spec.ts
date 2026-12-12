@@ -3025,27 +3025,28 @@ test("Workspace folders disclose thread summaries without switching context", as
   ).toBeVisible();
 });
 
-test("selected Workspace keeps its create action on the trailing edge", async ({
+test("new thread stays in reach while the selected workspace is folded or scrolled", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.setViewportSize({ width: 1280, height: 680 });
   await page.goto(FIXTURE);
-
-  const activeSpace = page.locator(".space-shelf.is-active");
-  const disclosure = activeSpace.getByRole("button", {
-    name: "Collapse Colossus threads",
-  });
-  const create = activeSpace.getByRole("button", {
+  const sidebar = page.locator(".work-sidebar");
+  const create = sidebar.getByRole("button", {
     name: "New thread in Colossus",
   });
-  const [disclosureBox, createBox] = await Promise.all([
-    disclosure.boundingBox(),
-    create.boundingBox(),
-  ]);
-
-  expect(disclosureBox).not.toBeNull();
-  expect(createBox).not.toBeNull();
-  expect(createBox!.x).toBeGreaterThan(disclosureBox!.x + disclosureBox!.width);
+  await expect(create).toHaveText("New thread");
+  const before = await create.boundingBox();
+  await sidebar
+    .getByRole("button", { name: "Personal", exact: true })
+    .scrollIntoViewIfNeeded();
+  await expect(create).toBeInViewport();
+  expect(await create.boundingBox()).toEqual(before);
+  await sidebar
+    .getByRole("button", { name: "Collapse Colossus threads" })
+    .click();
+  await expect(create).toBeEnabled();
+  await create.press("Enter");
+  await expect(page.locator(".work-item[aria-current=page]")).toHaveCount(0);
 });
 
 test("terminal threads can be archived from the Workspace sidebar", async ({

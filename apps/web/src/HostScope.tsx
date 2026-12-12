@@ -418,9 +418,7 @@ export function HostSidebar({
           value={query}
           onChange={setQuery}
           inputRef={searchRef}
-          shortcut={
-            navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K"
-          }
+          shortcut
           maxLength={256}
         />
         <div className="host-sidebar-filter">
@@ -497,6 +495,7 @@ export function HostSidebar({
                       variant="ghost"
                       size="icon"
                       className="scope-new-thread"
+                      title={`New conversation in ${workspaceName(item)}`}
                       aria-label={`New conversation in ${workspaceName(item)}`}
                       disabled={!canExecute || state !== "Ready"}
                       onClick={() => onNew(id)}

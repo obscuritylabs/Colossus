@@ -5,6 +5,7 @@ import {
   WorkspaceNavigation,
   WorkspaceSurfaceHeader,
   WorkspaceSidebarHeading,
+  WorkspaceSidebarCreate,
   WorkspaceSidebarSearch,
   WorkspaceSidebarScope,
   WorkspaceSidebarWorkspace,
@@ -18,7 +19,6 @@ import {
   IconPlus,
   IconShield,
   IconChevronDown,
-  IconPencilPlus,
   IconCheck,
   IconLock,
   IconAlertTriangle,
@@ -216,15 +216,24 @@ export function AgentSidebar({
         <IconArrowLeft size={15} aria-hidden="true" />
         Back
       </RouteLink>
-      <WorkspaceSidebarHeading />
+      <WorkspaceSidebarHeading
+        actions={
+          <WorkspaceSidebarCreate
+            label="New conversation"
+            disabled={newDisabled || !agent || agent.node.revoked}
+            onClick={onNew}
+          />
+        }
+      />
       <WorkspaceSidebarSearch
         value={query}
-        onChange={setQuery}
+        onChange={(value) => {
+          setExpanded(true);
+          setQuery(value);
+        }}
         inputRef={searchRef}
         maxLength={256}
-        shortcut={
-          navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K"
-        }
+        shortcut
       />
       <WorkspaceSidebarScope
         value={scope}
@@ -267,27 +276,15 @@ export function AgentSidebar({
           </span>
         }
         actions={
-          <>
-            <button
-              className="scope-workspace-toggle"
-              type="button"
-              aria-label="Choose workspace agent"
-              aria-expanded={choosing}
-              onClick={() => setChoosing((value) => !value)}
-            >
-              <IconChevronDown size={16} aria-hidden="true" />
-            </button>
-            <button
-              className="scope-new-thread"
-              type="button"
-              aria-label="New conversation"
-              title="New conversation"
-              disabled={newDisabled || !agent || agent.node.revoked}
-              onClick={onNew}
-            >
-              <IconPencilPlus size={17} stroke={1.8} aria-hidden="true" />
-            </button>
-          </>
+          <button
+            className="scope-workspace-toggle"
+            type="button"
+            aria-label="Choose workspace agent"
+            aria-expanded={choosing}
+            onClick={() => setChoosing((value) => !value)}
+          >
+            <IconChevronDown size={16} aria-hidden="true" />
+          </button>
         }
       />
       {choosing ? (
@@ -315,23 +312,15 @@ export function AgentSidebar({
           </p>
         </div>
       ) : null}
-      <div className="scope-recent-heading">
-        <WorkspaceSidebarGroupHeading
-          label={search ? "Results" : "Recent"}
-          count={threads.length}
-        />
-        <button
-          className="scope-recent-toggle"
-          type="button"
-          aria-label={
-            expanded ? "Collapse recent threads" : "Expand recent threads"
-          }
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          <IconChevronDown size={14} aria-hidden="true" />
-        </button>
-      </div>
+      <WorkspaceSidebarGroupHeading
+        label={search ? "Results" : "Recent"}
+        count={threads.length}
+        disclosure={{
+          label: `${expanded ? "Collapse" : "Expand"} ${search ? "search results" : "recent threads"}`,
+          expanded,
+          onToggle: () => setExpanded((value) => !value),
+        }}
+      />
       <div className="scope-thread-stack" hidden={!expanded}>
         <LoadState {...resource} retry={resource.refresh} />
         <nav
