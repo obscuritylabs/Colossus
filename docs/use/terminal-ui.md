@@ -34,8 +34,10 @@ The transcript appears above the composer as work progresses. The TUI fills the
 alternate screen by default; use the mouse wheel or PageUp/PageDown to read older
 output and End to return to live output. Exiting restores your prior terminal view.
 
-The top bar shows the workspace, session, and installed version when there is
-enough vertical space. The composer has a neutral background that separates your
+The top bar shows your workspace, session, and installed version. When space
+allows, it includes the conversation title and flags pending decisions in other
+open sessions. Click **F2 Sessions** or press F2 to switch conversations.
+The composer has a neutral background that separates your
 draft from the conversation. A single status row below it highlights the mode and
 security warnings, alongside readiness, approval handling, the model route, and
 context budget when available. When you open a saved conversation, use
@@ -46,6 +48,10 @@ and warnings readable. Compact terminals omit the top bar.
 On wider terminals, a right sidebar shows subagents and workspace status,
 including open tasks, goals, plans, retained memory, and configured MCP servers.
 It scrolls independently from the conversation and hides when the terminal is narrow.
+Press F1 to give the conversation the full width. Press it again to restore
+the sidebar, including any pinned conversation. This choice lasts for the
+current conversation in this terminal. You can also click the panel control
+in the top bar.
 MCP indicators distinguish configured availability from successful use in this session.
 Workspace sessions stay at the bottom of the sidebar; click a row once to switch.
 The sidebar grows to 36 columns when there is room and preserves at least 64
@@ -64,7 +70,9 @@ To return to the latest conversation, start with `tui --resume`. Use
 F2 or `/sessions` opens the Sessions browser on Open; `/resume` opens History in
 the same browser. Its right pane previews recent messages and work. Switch
 sessions there while other conversations continue running, or use Archived to
-restore a conversation you previously archived.
+restore a conversation you previously archived. Click the search field or
+press `/` to filter the session list. Ctrl+U clears the filter while you type.
+Esc leaves the filter in place and returns keyboard control to the list.
 
 From Open, press Shift-Tab to see direct child jobs and pending decisions across
 this terminal's open conversations. [Inspect subagents across sessions](sessions.md#inspect-subagents-across-sessions)
@@ -110,7 +118,9 @@ long-session history.
 The default `/events compact` view shows one human-readable row per completed
 call, with its target, available counts, and outcome. The same shared summaries
 appear in Desktop and VS Code. Large file contents and tables stay out of the
-transcript until requested.
+transcript until requested. At comfortable density, consecutive tool calls sit
+under the same Colossus heading as the surrounding reply. You can still inspect
+each call separately.
 
 Press F3 to toggle between compact summaries and expanded results in the same
 conversation. Expanded results show status, timing, readable fields, tables, and

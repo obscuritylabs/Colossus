@@ -9,8 +9,16 @@ fn render_terminal_frame(
     mode: ScreenMode,
     monochrome: bool,
     companion: Option<CompanionView<'_>>,
+    screen_height: u16,
 ) {
-    render_with_companion(frame, state, transcript_start, mode, companion);
+    render_with_companion(
+        frame,
+        state,
+        transcript_start,
+        mode,
+        companion,
+        screen_height,
+    );
     if monochrome {
         // Crossterm's disabled-color SetColors emits an empty SGR sequence,
         // which also resets reverse/bold attributes. Avoid color commands so
@@ -104,7 +112,15 @@ impl OwnedTerminal {
             // Keep the captured viewport and native history fixed while still
             // redrawing selection highlights and servicing clipboard requests.
             self.terminal.draw(|frame| {
-                render_terminal_frame(frame, state, 0, self.mode, self.monochrome, companion)
+                render_terminal_frame(
+                    frame,
+                    state,
+                    0,
+                    self.mode,
+                    self.monochrome,
+                    companion,
+                    frame.area().height,
+                )
             })?;
             return Ok(());
         }
@@ -142,6 +158,7 @@ impl OwnedTerminal {
                 ScreenMode::Inline,
                 self.monochrome,
                 None,
+                screen_size.height,
             )
         })?;
         Ok(())
@@ -192,6 +209,7 @@ impl OwnedTerminal {
                 ScreenMode::Alternate,
                 self.monochrome,
                 None,
+                screen_size.height,
             )
         })?;
         Ok(())

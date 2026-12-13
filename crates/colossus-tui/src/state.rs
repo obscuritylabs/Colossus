@@ -511,7 +511,9 @@ pub struct TuiState {
     pub(super) active_calls: BTreeMap<String, colossus_contracts::ToolCall>,
     pub(super) agents: crate::agents::AgentTree,
     pub(super) sidebar: crate::sidebar::SidebarState,
+    pub(super) sidebar_hidden: bool,
     pub(super) workspace_sessions: Vec<crate::workspace_view::WorkspaceSessionRow>,
+    pub(super) background_decisions: usize,
     pub(super) workspace_center: bool,
     pub(super) workspace_selected: usize,
     pub(super) workspace_hits: Vec<(Rect, crate::workspace_view::WorkspaceAction)>,
@@ -633,7 +635,9 @@ impl TuiState {
             active_calls: BTreeMap::new(),
             agents: crate::agents::AgentTree::default(),
             sidebar: crate::sidebar::SidebarState::default(),
+            sidebar_hidden: false,
             workspace_sessions: Vec::new(),
+            background_decisions: 0,
             workspace_center: false,
             workspace_selected: 0,
             workspace_hits: Vec::new(),
@@ -966,7 +970,9 @@ impl TuiState {
     }
 
     /// Expand or collapse current-session events without leaving the transcript.
-    pub(super) fn toggle_event_details(&mut self) {
+    /// Hold the first visible entry across wrapping and event density changes.
+    /// A transcript following live output stays at the bottom.
+    pub(super) fn with_transcript_anchor(&mut self, update: impl FnOnce(&mut Self)) {
         let old_scroll = self.scroll_from_bottom;
         let anchor = if old_scroll > 0 {
             let (ranges, total) = self.transcript_entry_line_ranges();
@@ -979,20 +985,8 @@ impl TuiState {
         } else {
             None
         };
-        let mut preferences = self.preferences.clone();
-        preferences.events_mode = match preferences.events_mode {
-            colossus_contracts::EventDisplayMode::Verbose => {
-                colossus_contracts::EventDisplayMode::Compact
-            }
-            colossus_contracts::EventDisplayMode::Compact
-            | colossus_contracts::EventDisplayMode::Off => {
-                colossus_contracts::EventDisplayMode::Verbose
-            }
-        };
-        // This toggle restores an entry anchor below, rather than the ordinary
-        // preference reflow's absolute row. Keep live output following the bottom.
         self.scroll_from_bottom = 0;
-        self.set_preferences(preferences);
+        update(self);
         if old_scroll > 0 {
             let (ranges, total) = self.transcript_entry_line_ranges();
             let maximum = total.saturating_sub(self.transcript_height);
@@ -1007,6 +1001,20 @@ impl TuiState {
                 })
                 .unwrap_or_else(|| old_scroll.min(maximum));
         }
+    }
+
+    pub(super) fn toggle_event_details(&mut self) {
+        let mut preferences = self.preferences.clone();
+        preferences.events_mode = match preferences.events_mode {
+            colossus_contracts::EventDisplayMode::Verbose => {
+                colossus_contracts::EventDisplayMode::Compact
+            }
+            colossus_contracts::EventDisplayMode::Compact
+            | colossus_contracts::EventDisplayMode::Off => {
+                colossus_contracts::EventDisplayMode::Verbose
+            }
+        };
+        self.with_transcript_anchor(|state| state.set_preferences(preferences));
         self.tool_hits.clear();
         self.tool_click = None;
         self.text_selection.clear();

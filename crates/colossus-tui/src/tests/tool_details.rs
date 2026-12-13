@@ -120,6 +120,30 @@ fn large_results_are_one_row_until_inspected_and_raw_source_is_retained() {
 }
 
 #[test]
+fn grouped_rows_open_the_result_under_the_pointer() {
+    let mut state = state_with_result("FIRST-RESULT".into());
+    result(
+        &mut state,
+        "next",
+        "filesystem.read",
+        "SECOND-RESULT".into(),
+    );
+    draw(&mut state, 100, 24);
+    assert_eq!(state.tool_hits.len(), 2);
+    let area = state.tool_hits[1].area;
+    assert_eq!(state.tool_hits[0].area.y + 1, area.y);
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        mouse(&mut state, kind, area.x + 3, area.y);
+    }
+    let details = text(&draw(&mut state, 100, 24));
+    assert!(details.contains("SECOND-RESULT"));
+    assert!(!details.contains("FIRST-RESULT"));
+}
+
+#[test]
 fn a_stationary_click_opens_details_but_dragging_selects_text() {
     let mut state = state_with_result("CLICK-DETAIL".into());
     draw(&mut state, 100, 24);
@@ -265,11 +289,8 @@ fn many_large_results_keep_redraw_work_bounded_by_summary_rows() {
     let started = Instant::now();
     for _ in 0..20 {
         let lines = transcript_lines(&state, 120);
-        assert_eq!(
-            lines.len(),
-            199,
-            "one row per tool plus comfortable spacing"
-        );
+        assert_eq!(lines.len(), 100, "one contiguous row per tool");
+        assert!(lines.iter().all(|line| line.to_string().contains("Read")));
         assert!(lines.iter().all(|line| line.width() <= 120));
     }
     eprintln!(

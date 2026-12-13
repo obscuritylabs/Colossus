@@ -115,7 +115,7 @@ impl SidebarState {
         let heading = |text: &str| {
             Line::from(Span::styled(
                 text.to_owned(),
-                muted.add_modifier(Modifier::BOLD),
+                ratatui_style(palette.assistant_style()).add_modifier(Modifier::BOLD),
             ))
         };
         let memory = snapshot.memory_count.map_or("—".into(), |(count, capped)| {
@@ -217,6 +217,13 @@ fn safe_label(label: &str) -> String {
 
 impl TuiState {
     pub(super) fn sidebar_width(&self, width: u16) -> u16 {
+        if self.sidebar_hidden {
+            return 0;
+        }
+        self.available_sidebar_width(width)
+    }
+
+    pub(super) fn available_sidebar_width(&self, width: u16) -> u16 {
         if self.sidebar.loaded()
             || !self.workspace_sessions.is_empty()
             || self.visible_run_usage().is_some()
@@ -228,6 +235,9 @@ impl TuiState {
     }
 
     pub(super) fn sidebar_inline_height(&self, width: u16) -> u16 {
+        if self.sidebar_hidden {
+            return 0;
+        }
         if (self.sidebar.loaded()
             || !self.workspace_sessions.is_empty()
             || self.visible_run_usage().is_some())
