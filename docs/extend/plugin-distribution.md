@@ -41,9 +41,9 @@ only and has the same explicit untrusted-enable requirement. Signature verificat
 in-process Sigstore/Cosign using configured public keys or keyless issuer/subject identity,
 with optional local trust roots and bundled transparency evidence for disconnected use.
 Verification and installation require read grants for the selected profile's public-key
-and trust-root files. The built-in policy requests approval for paths outside existing
-workspace grants; an external policy must supply those grants explicitly. Re-verifying
-an installed plugin uses the same checks.
+and trust-root files. Under an isolating boundary, the built-in policy requests
+approval for exact paths outside existing grants. Re-verifying an installed plugin
+uses the same checks.
 
 ```bash
 colossus plugins pull registry.example/acme/review:v1 \

@@ -43,8 +43,8 @@ and output bounds.
 
 Schedule create and enabled-state control are Administration actions. Both require
 approval under Allow all and Development defaults, including initially paused creation
-and disable. Reads remain Read actions. Exact overrides and external policy retain
-their authority. Risk auto does not automatically approve persistent schedule controls.
+and disable. Reads remain Read actions. Exact action overrides take precedence
+over profile defaults. Risk auto does not automatically approve persistent schedule controls.
 The strict tools accept no owner, application, Workspace, session, or run provenance;
 the host binds these from active authenticated run and delegation evidence. Application
 scopes remain an independent requirement. Schedule fields are immutable except enabled

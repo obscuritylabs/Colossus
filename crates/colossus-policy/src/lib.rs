@@ -1,4 +1,4 @@
-//! Non-bypassable effect gateway, built-in policy, and OPA adapter.
+//! Non-bypassable effect gateway and built-in policy.
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -8,14 +8,12 @@ use colossus_contracts::{
     QuarantinedEffectResult, ResourceAuthority, RiskLevel, RiskRecommendation, RiskReviewFailure,
     RiskReviewFallbackNotice, RiskStatus, SandboxBoundaryMode,
 };
-use colossus_network::AdditionalRootCertificates;
 use colossus_ports::{
     ApprovalProvider, EventJournal, PolicyDecisionPoint, PolicyError, RiskEvaluationError,
     RiskEvaluator, StoreError,
 };
 use hmac::{Hmac, Mac};
-use reqwest::{Certificate, Client, Identity, Url};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,6 +30,7 @@ use std::{
 };
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use url::Url;
 use uuid::Uuid;
 
 mod kernel;
@@ -58,9 +57,6 @@ pub use approval::*;
 
 mod command_approval;
 pub use command_approval::command_approval_context;
-
-mod opa;
-pub use opa::*;
 
 mod remote_agent;
 pub use remote_agent::*;

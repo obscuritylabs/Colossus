@@ -61,7 +61,6 @@ fn resolve(config: &AccessConfig, available: bool) -> AccessResolution {
             browser_available: available,
             ..AccessContext::default()
         },
-        false,
     )
     .expect("optional browser resolution")
 }

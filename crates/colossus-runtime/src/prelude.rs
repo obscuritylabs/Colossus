@@ -75,9 +75,9 @@ pub(super) use colossus_plugins::{
 pub(super) use colossus_policy::{
     BuiltInPolicy, DenyApproval, EffectExecutor, EffectGateway, ExecutionError, ExecutionPermit,
     GatewayError, MIN_OCI_EFFECT_TIMEOUT_MS, MIN_OCI_NETWORK_EFFECT_TIMEOUT_MS,
-    MIN_WINDOWS_JOB_EFFECT_TIMEOUT_MS, OpaConfig, OpaPolicy, ReleasedEffectObserver,
-    ReleasedEffectResult, SafetyKernel, SandboxBoundaryGate, canonical_network_origin,
-    effect_request, network_destination_match, system_actor,
+    MIN_WINDOWS_JOB_EFFECT_TIMEOUT_MS, ReleasedEffectObserver, ReleasedEffectResult, SafetyKernel,
+    SandboxBoundaryGate, canonical_network_origin, effect_request, network_destination_match,
+    system_actor,
 };
 pub(super) use colossus_ports::{
     ApprovalProvider, AuditExporter, CheckpointSigner, ContextError, ContextPreparer,

@@ -16,16 +16,16 @@ Colossus resolves every capability through three separate questions:
 
 <div class="diagram-scroll" markdown tabindex="0" role="region" aria-label="Access resolution diagram">
 
-![Access and resource resolution from configuration through enforcement](../diagrams/access-resolution.svg)
+[![Access and resource resolution from configuration through enforcement](../diagrams/access-resolution.svg)](../diagrams/access-resolution.svg)
 
 </div>
 
-Reading the diagram without color: capability metadata and access configuration produce
-the model-visible catalog and built-in decision; workspace plus sandbox configuration
-produce separate resource obligations. Workflow lineage removes development inheritance.
+Capability metadata and access configuration determine the model-visible catalog
+and the built-in action decision. Workspace and sandbox configuration determine
+resource grants. Workflow lineage removes development inheritance.
 Authorization, optional risk review, approval, the Safety Kernel, and a one-use permit
 converge before the sandbox may reach the protected workspace or HTTP(S) egress proxy.
-OPA replaces the built-in decision branch only. The editable source is
+[Open the full-size diagram](../diagrams/access-resolution.svg) or edit its source in
 [`access-resolution.drawio`](../diagrams/access-resolution.drawio).
 
 ## Profile behavior
@@ -165,19 +165,12 @@ the execution-boundary setting. The sparse configuration default separately uses
 `access.profile: allow_all` plus sandbox `danger_full_access`, which is why ordinary
 fresh configurations have few built-in approval prompts and ambient resources.
 
-## Workflows and OPA
+## Workflow permissions
 
 Durable workflows, system actors, and agents carrying workflow lineage never inherit
-the `workspace-development` preset or `risk-auto` proof. With built-in policy they do
-receive ambient authority when the acknowledged full-access boundary is active. Under
+the `workspace-development` preset or `risk-auto` proof. They receive ambient
+authority when the acknowledged full-access boundary is active. Under
 an isolating boundary they need exact configured filesystem, executable, environment,
 and network grants.
-
-OPA remains the sole action decision point when selected. Automatic
-`workspace-development` grants are rejected with OPA; the OPA decision must return the
-complete resource obligations. Full access does not rewrite an OPA decision: return
-`obligations.resource_authority: ambient` when that exact effect should use the
-acknowledged danger boundary, or omit it/use `declared` to keep exact obligations. The
-Safety Kernel rejects `ambient` unless the runtime is configured for acknowledged
-`danger_full_access`. Permit, quarantine, sandbox, and post-effect checks remain
-mandatory in either mode.
+The Safety Kernel, permit, quarantine, and release checks apply in both cases.
+See [Built-in policy](policy.md) for the verification steps.

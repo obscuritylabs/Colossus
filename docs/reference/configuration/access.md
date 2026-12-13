@@ -46,7 +46,6 @@ repair a missing resource grant or bypass an earlier trust decision.
 | Production or narrowly scoped agent | `pinned` | Name every model-visible tool and opt in to its exact actions separately |
 | Ordinary sparse developer configuration | `allow_all` | Removes built-in approval gates; paired with the separate full-access schema default |
 | Disposable, tightly sandboxed test environment | `allow_all` | Pair with an explicit isolating execution boundary |
-| OPA-controlled deployment | Usually `pinned` or `development` | Use the profile for tool selection; leave all local action override lists empty |
 
 `allow_all` is the default profile, and the root `access` block may be omitted. Child
 fields may also be omitted independently; the complete explicit shape is:
@@ -379,35 +378,6 @@ Approval mode never converts `deny` to `allow` and never creates a missing resou
 grant. `full-access` is therefore not equivalent to `access.profile: allow_all`, and
 neither setting bypasses the Safety Kernel or sandbox.
 
-## Access with OPA
-
-When `policy.kind: opa`, OPA owns every action outcome. All local action override lists
-must be empty:
-
-```yaml
-access:
-  profile: pinned
-  tools:
-    include:
-      - filesystem.list
-      - filesystem.read
-      - git.status
-      - git.diff
-    exclude: []
-  actions:
-    allow: []
-    requireApproval: []
-    deny: []
-```
-
-The profile and tool selectors still determine model visibility. The profile's built-in
-action baseline is replaced with `external_policy` decisions, and OPA must return the
-complete authorized resource obligations. Local Safety Kernel, permit, sandbox,
-quarantine, audit, and post-effect checks remain mandatory.
-
-See [Policy and audit configuration](policy-audit.md) and
-[Policy and OPA](../../admin/policy-opa.md).
-
 ## Access does not configure resources
 
 | Need | Configure it in |
@@ -437,7 +407,6 @@ Review [Sandbox configuration](sandbox.md), [Network configuration](network.md),
 | `web.search` is hidden despite network access | Configure an exact `search.roles.agent` route; a destination alone is insufficient |
 | `user.ask` is hidden in a worker or headless run | The current runtime has no trusted interactive prompt interface |
 | A configured capability is hidden under full access | Add the required credential, route, MCP/integration declaration, or trusted extension; full access does not invent capabilities |
-| OPA configuration is rejected | Empty all three `access.actions` lists; OPA is the sole decision point |
 | A wildcard/name mixture is rejected | `"*"` must be the only `include` entry; put exceptions in `exclude` |
 | An MCP server tool remains unavailable | Configure the MCP server's own `allowedTools`; the access wildcard is a separate boundary |
 | A tool disappears in Plan Mode | Runtime modes can narrow the resolved catalog and cannot be widened by access configuration |
@@ -461,6 +430,10 @@ colossus --config .colossus/config.yaml tools list
 prerequisites, exact action classes and decisions, explicit and derived sandbox grants,
 the canonical workspace, and wildcard meaning. `tools list` includes active schemas,
 effect actions, capabilities, decisions, and output bounds.
+
+If you parse these reports, read each action's `decision` as `allow`, `deny`,
+or `require_approval`. The `config effective` report no longer includes the
+`external_policy` flag, and decisions no longer use that value.
 
 For effectful changes, also verify the independent enforcement boundaries:
 

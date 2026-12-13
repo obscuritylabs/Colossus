@@ -20,7 +20,7 @@ const MAX_CA_CERTIFICATES: usize = 256;
 /// Validated additional trust anchors shared by Colossus-owned network clients.
 ///
 /// These roots augment each client's built-in public roots. Adapters with an explicit
-/// exclusive trust policy, such as a pinned OPA or PostgreSQL configuration, retain
+/// exclusive trust policy, such as a pinned PostgreSQL configuration, retain
 /// that stricter policy.
 #[derive(Clone, Default)]
 pub struct AdditionalRootCertificates {

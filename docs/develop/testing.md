@@ -58,7 +58,7 @@ when those boundaries change.
 | `colossus-observability` | Keep disabled-by-default, redaction, payload-mode, and exporter tests. |
 | `colossus-plugins` | Keep upstream schema/frontmatter, component isolation, OCI archive, registry auth/origin, Sigstore trust, lifecycle lease, MCP overlay, and confinement tests. |
 | `colossus-bundles` | Keep retained release-bundle signature, inventory, no-clobber, and installation tests. |
-| `colossus-policy` | Keep built-in and OPA decision tests, including opt-in live and mTLS targets. |
+| `colossus-policy` | Keep built-in decisions, approval re-evaluation, one-use permits, and post-effect release and denial tests. |
 | `colossus-ports` | Keep reusable port-conformance helpers; avoid adapter behavior here. |
 | `colossus-presentation` | Keep pure document/theme/rendering tests. |
 | `colossus-projection` | Keep deterministic projection, checkpoint, and rebuild tests. |

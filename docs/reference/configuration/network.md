@@ -55,7 +55,7 @@ Keep these controls separate:
 | TLS trust | Which certificate authorities may authenticate the server? | `network.caBundlePath` or an adapter-specific CA field |
 | Client identity | Which certificate may Colossus present when a server requests mTLS? | `network.clientCertificatePath` with `network.clientKeyPath`, or Desktop's native import |
 | Destination authorization | May this effect contact the origin? | [`sandbox.networkDestinations`](sandbox.md#network-destinations) |
-| Authentication | How does Colossus authenticate to the service? | Provider, MCP, integration, audit, policy, or storage credential fields |
+| Authentication | How does Colossus authenticate to the service? | Provider, MCP, integration, audit, or storage credential fields |
 | Local API identity | Is this the enrolled Colossus daemon? | Separately provisioned certificate pin; unaffected by this bundle |
 
 An endpoint normally needs both TLS trust and destination authorization. Under
@@ -65,9 +65,8 @@ authority also accepts canonical non-loopback plaintext HTTP, where a CA bundle 
 effect and there is no TLS confidentiality or server authentication. Adding a CA bundle
 alone never permits network access under an isolating boundary.
 
-Security-channel adapters can impose stricter transport rules regardless of ambient
-authority. Remote OPA remains HTTPS with pinned CA trust and mTLS identity, and WORM
-audit export remains HTTPS-only, create-only, and hash-bound.
+WORM audit export requires HTTPS, create-only writes, and a content hash even
+when the runtime has ambient destination authority.
 
 ## Choose a starting point
 
@@ -75,7 +74,6 @@ audit export remains HTTPS-only, create-only, and hash-bound.
 | --- | --- | --- |
 | Every endpoint uses a public CA | Omit `network` or set the field to `null` | Use built-in public roots only |
 | One or more endpoints use an enterprise/private CA | Set one PEM bundle path | Add those roots to built-in public roots for shared clients |
-| Remote OPA needs pinned trust | Use `policy.ca_pem_path`, or the shared bundle when it contains only the intended OPA trust roots | OPA uses an exclusive pinned trust policy |
 | PostgreSQL has its own exclusive CA | Use `storage.postgres.tls.kind: custom_ca` | PostgreSQL ignores the shared runtime bundle |
 | A sandboxed or stdio MCP child needs a private CA | Configure that program's own trust store | Child processes do not inherit the in-process bundle |
 | A service requests a PEM client certificate | Configure both client identity paths or import both files in Desktop | All Colossus-owned TLS clients may present the same identity when requested |
@@ -176,7 +174,6 @@ public roots:
 | Remote MCP | Streamable HTTP requests and OAuth metadata/token calls |
 | Agent Plugins | Exact-origin OCI registry, token-service, and permitted blob-redirect requests, each with its own optional CA root |
 | PostgreSQL | `webpki_roots` TLS policy; mTLS identity also applies with `custom_ca` |
-| OPA | Shared pinned trust when remote OPA omits `ca_pem_path` |
 
 Destination matching, DNS pinning, bounded bodies, timeouts, permit checks, quarantine,
 and audit remain active. Brokered HTTP fetch checks every permitted redirect hop;
@@ -190,20 +187,6 @@ Colossus daemons use their own TLS stacks and settings.
 
 Some adapters deliberately use a stricter trust policy instead of augmenting public
 roots.
-
-### Remote OPA
-
-Remote OPA requires pinned CA trust and an mTLS identity:
-
-- When `policy.ca_pem_path` is set, that adapter-specific bundle is exclusive. Public
-  roots and `network.caBundlePath` are not used for OPA.
-- When `policy.ca_pem_path` is omitted, a nonempty `network.caBundlePath` supplies the
-  exclusive pinned roots for remote OPA.
-- `policy.identity_pem_path` overrides the shared client identity for OPA. When it
-  is omitted, remote OPA uses the shared identity; a CA bundle alone never supplies
-  a client certificate or key.
-
-See [Policy and audit configuration](policy-audit.md) for the complete OPA shape.
 
 ### PostgreSQL
 
@@ -327,7 +310,6 @@ The remote MCP adapter uses the shared CA bundle. A stdio MCP child would not.
 | The endpoint is still denied under isolation | Add its exact origin to `sandbox.networkDestinations`; CA trust is not authorization |
 | Certificate validation still fails | Confirm the bundle contains the issuing trust anchor and restart the runtime |
 | A path works from one workspace only | Relative paths resolve from the selected workspace; use the intended workspace or an absolute managed path |
-| Remote OPA fails after adding a general enterprise bundle | OPA treats shared roots as an exclusive pin; use the intended OPA roots or set `policy.ca_pem_path` |
 | PostgreSQL ignores the shared roots | `custom_ca` is exclusive; choose `webpki_roots` to augment public roots with the shared bundle |
 | A sandbox command still rejects enterprise TLS | Child processes own their TLS stacks and do not inherit this field |
 | A changed bundle has no effect | Restart the runtime; the bundle is loaded once at startup |
@@ -350,12 +332,10 @@ Finally, use the doctor command for the client you are configuring:
 
 ```bash
 colossus --config .colossus/config.yaml provider doctor PROVIDER_PROFILE
-colossus --config .colossus/config.yaml policy doctor
 colossus --config .colossus/config.yaml state doctor
 ```
 
 Run only the relevant doctor commands. A valid bundle cannot make an unapproved origin,
-invalid credential, incorrect model ID, unhealthy OPA service, or unavailable database
-succeed; those are separate checks.
+invalid credential, incorrect model ID, or unavailable database succeed.
 
 Return to the [configuration overview](../configuration.md).

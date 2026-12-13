@@ -158,7 +158,7 @@ use agent_tools::*;
 use config::*;
 use context_tools::*;
 use development_sandbox::*;
-use error::{explicit_secret, read_optional};
+use error::explicit_secret;
 use gateway_tool_helpers::*;
 use generic_effects::*;
 use instruction_snapshots::*;

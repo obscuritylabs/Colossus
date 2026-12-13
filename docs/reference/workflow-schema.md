@@ -87,7 +87,7 @@ Definitions are at most 1 MiB, `maxConcurrency` is `1..=64`, and `stepBudget` is
 | `emit` | Produce deterministic data | `id`, `value` |
 
 Conditions support bounded JSON-pointer lookup, existence, equality, comparison, and
-boolean composition. They cannot execute shell, language runtime code, Rego, or template
+boolean composition. They cannot execute shell commands, program code, or template
 expressions. A condition is at most 16 KiB, 4,096 tokens, 128 nested levels, and 128
 boolean-composition nodes. `foreach.max_items` is at most 1,000.
 

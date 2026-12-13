@@ -270,7 +270,7 @@ impl Runtime {
         }))
     }
 
-    /// Policy readiness and decision-log safety status.
+    /// Built-in policy readiness, revision, and default decision.
     pub async fn policy_doctor(&self) -> Result<Value, RuntimeError> {
         self.policy
             .doctor()
