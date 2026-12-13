@@ -32,7 +32,6 @@ impl RuntimeConfig {
             builtin_action_descriptors(),
             descriptors,
             &context,
-            false,
         ) else {
             return vec![];
         };
@@ -110,9 +109,6 @@ pub(super) fn prepare_config(
         return Err(reject(
             "execution environments and filesystem/process grants are unavailable",
         ));
-    }
-    if !matches!(config.policy, PolicyConfig::BuiltIn { .. }) {
-        return Err(reject("the built-in constrained policy is required"));
     }
     if matches!(config.storage.keys, KeyConfig::Platform { .. }) {
         return Err(reject("journal keys must use explicit headless custody"));

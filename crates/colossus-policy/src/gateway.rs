@@ -717,7 +717,7 @@ impl EffectGateway {
             "policy.decided.v1",
             EventClassification::Policy,
             if private_decision {
-                // A remote policy can echo quarantined bytes in any free-text
+                // A policy can echo quarantined bytes in any free-text
                 // field, even on denial. Bind the decision by digest only.
                 json!({
                     "decision_id_hash": sha256_hex(decision.decision_id.as_bytes()),

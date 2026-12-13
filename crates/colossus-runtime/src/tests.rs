@@ -1201,6 +1201,27 @@ fn network_redirect_limit_defaults_and_rejects_unbounded_configuration() {
 }
 
 #[test]
+fn removed_opa_policy_is_rejected() {
+    let yaml = r#"
+schemaVersion: 3
+storage:
+  path: state.redb
+policy:
+  kind: opa
+  base_url: https://policy.example.test
+  decision_path: colossus/effect
+  full_content_disclosure_acknowledged: true
+  decision_log_masking_verified: true
+  timeout_ms: 5000
+"#;
+    let error = RuntimeConfig::from_yaml(yaml).expect_err("removed policy must not fall back");
+    assert!(error.to_string().contains("policy.kind 'opa'"), "{error}");
+    let stale = yaml.replace("kind: opa", "kind: built_in");
+    let error = RuntimeConfig::from_yaml(&stale).expect_err("reject leftover policy fields");
+    assert!(error.to_string().contains("base_url"), "{error}");
+}
+
+#[test]
 fn sparse_schema_v3_materializes_recursive_defaults_and_show_expands_them() {
     let yaml = r#"
 schemaVersion: 3
@@ -2142,7 +2163,6 @@ fn built_in_registry_classifies_every_tool_once() {
             browser_available: true,
             computer_available: true,
         },
-        false,
     )
     .expect("complete built-in registry");
     assert_eq!(resolution.active_tool_names().len(), specs.len());

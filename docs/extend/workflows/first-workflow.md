@@ -52,8 +52,8 @@ steps:
       message: Hello from Colossus
 ```
 
-Workflow YAML is declarative. It cannot contain executable inline shell, Rust,
-JavaScript, Python, or Rego.
+Workflow YAML is declarative. It cannot run inline shell commands or code in
+languages such as Rust, JavaScript, or Python.
 
 ### 2. Validate before registration
 

@@ -39,7 +39,7 @@ pub trait RiskEvaluator: Send + Sync {
     ) -> Result<colossus_contracts::RiskAssessment, RiskEvaluationError>;
 }
 
-/// Built-in or OPA policy decision point.
+/// Decision point for effects subject to local Safety Kernel enforcement.
 #[async_trait]
 pub trait PolicyDecisionPoint: Send + Sync {
     /// Evaluate a fully redacted logical request.

@@ -692,7 +692,6 @@ impl Runtime {
             integration_specs: &integration_specs,
             active_plugin_extensions: &active_plugin_extensions,
             plugin_store: plugin_store.clone(),
-            tls_roots: &tls_roots,
             model_network_tools,
             controlled_chat: options.controlled_chat,
             interactive: user_prompts.is_some(),

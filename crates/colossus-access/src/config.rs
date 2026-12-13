@@ -72,13 +72,6 @@ pub struct ActionAccessConfig {
     pub deny: Vec<String>,
 }
 
-impl ActionAccessConfig {
-    /// Whether the configuration contains no built-in outcome overrides.
-    pub fn is_empty(&self) -> bool {
-        self.allow.is_empty() && self.require_approval.is_empty() && self.deny.is_empty()
-    }
-}
-
 /// Unified model-visible tool and built-in policy selection.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -133,7 +126,7 @@ pub enum AccessError {
 }
 
 /// Validate list uniqueness, overlap, and wildcard rules without runtime metadata.
-pub fn validate_config(config: &AccessConfig, external_policy: bool) -> Result<(), AccessError> {
+pub fn validate_config(config: &AccessConfig) -> Result<(), AccessError> {
     validate_unique("access.tools.include", &config.tools.include)?;
     validate_unique("access.tools.exclude", &config.tools.exclude)?;
     for name in config.tools.include.iter().chain(&config.tools.exclude) {
@@ -198,11 +191,6 @@ pub fn validate_config(config: &AccessConfig, external_policy: bool) -> Result<(
         "access.actions.deny",
         &config.actions.deny,
     )?;
-    if external_policy && !config.actions.is_empty() {
-        return Err(AccessError::Invalid(
-            "access.actions overrides are unavailable with policy.kind: opa".into(),
-        ));
-    }
     Ok(())
 }
 

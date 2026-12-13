@@ -1941,10 +1941,10 @@ fn field_descriptors() -> Vec<FieldDescriptorDto> {
             "policy",
             "Policy",
             "Decision policy",
-            "Built-in or OPA policy decision configuration.",
+            "Built-in policy settings for post-effect review.",
             "high",
             "json",
-            json!({ "kind": "built_in", "requirePostEffect": false }),
+            json!({ "kind": "built_in", "require_post_effect": false }),
         ),
         descriptor(
             "agent.toolInterface",

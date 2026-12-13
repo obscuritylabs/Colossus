@@ -123,19 +123,3 @@ pub(super) fn grant_run_scratch(request: &EffectRequest, obligations: &mut Polic
         });
     }
 }
-
-/// An external policy receives the trusted placement separately from model content.
-pub(super) fn opa_input(request: &EffectRequest) -> Value {
-    let mut input = json!(request);
-    match child_target(request) {
-        Some(CodeWorkspaceTarget::Isolated) => {
-            if let Some(paths) = isolated_paths(request) {
-                input["code_workspace"] =
-                    json!({"target":"isolated","project": paths.project,"root":paths.root.path()});
-            }
-        }
-        Some(CodeWorkspaceTarget::Host) => input["code_workspace"] = json!({"target":"host"}),
-        None => {}
-    }
-    input
-}

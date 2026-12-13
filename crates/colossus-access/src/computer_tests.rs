@@ -49,7 +49,6 @@ fn computer_host_prerequisite_cannot_be_manufactured_by_allow_all_or_explicit_se
                 computer_available: available,
                 ..Default::default()
             },
-            false,
         )
         .unwrap();
         assert_eq!(

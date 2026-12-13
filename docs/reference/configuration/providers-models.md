@@ -242,9 +242,8 @@ host-aware default: `1200000` (20 minutes) remotely or `3600000` (60 minutes) on
 This hard effect deadline remains active even while the provider is making progress, preventing
 an endless byte-drip stream. Set it explicitly when a deployment needs a tighter total budget.
 
-With the built-in policy, these provider timeouts are not silently reduced to
-`sandbox.timeoutMs`; the sandbox limit continues to govern ordinary sandbox effects. An
-OPA decision may impose a stricter provider obligation.
+Provider requests keep these timeouts even when `sandbox.timeoutMs` is lower.
+The sandbox limit continues to govern ordinary sandbox effects.
 
 ### Automatic provider retries
 

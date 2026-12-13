@@ -897,7 +897,7 @@ pub struct FilesystemGrant {
     pub mode: String,
 }
 
-/// Strict policy decision returned by built-in or OPA policy.
+/// Decision and obligations enforced by the effect gateway.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyDecision {

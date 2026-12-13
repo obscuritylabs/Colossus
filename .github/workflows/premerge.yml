@@ -994,7 +994,7 @@ jobs:
         run: cargo test --locked -p colossus-cloud-postgres --lib -- --ignored --test-threads=1
 
   live-security:
-    name: OCI and OPA security acceptance
+    name: OCI security acceptance
     if: needs.eligibility.result == 'success'
     needs: eligibility
     runs-on: ubuntu-24.04
@@ -1113,27 +1113,6 @@ jobs:
           COLOSSUS_OCI_IMAGE: python:3.13-slim@sha256:e544a7fcbdf8555eceda66bf86cafb006c736339f76141918bcb812f3174c00a
           COLOSSUS_OCI_PROXY_IMAGE: ${{ steps.podman-images.outputs.proxy }}
         run: cargo test --locked -p colossus-cli --test oci_sandbox -- --ignored
-      - name: Install checksum-verified OPA 1.16.2
-        run: |
-          curl --fail --silent --show-error --location --output /tmp/opa \
-            https://github.com/open-policy-agent/opa/releases/download/v1.16.2/opa_linux_amd64_static
-          echo "4ab4b89c131e6df3fed28b0b164083b6641ad67c86ab4c12d417ecfb93838ef1  /tmp/opa" \
-            | sha256sum --check --strict
-          chmod 0755 /tmp/opa
-      - name: Run live OPA and mTLS suite
-        env:
-          COLOSSUS_OPA_BIN: /tmp/opa
-          COLOSSUS_OPENSSL_BIN: /usr/bin/openssl
-        run: |
-          # These fixtures start OPA on loopback. Preserve other proxy exclusions.
-          loopback=127.0.0.1,localhost,::1
-          upper=${NO_PROXY-${no_proxy-}}
-          lower=${no_proxy:-${NO_PROXY-}}
-          if [ "$lower" != '*' ]; then
-            lower="$loopback${lower:+,$lower}"
-          fi
-          NO_PROXY="$loopback${upper:+,$upper}" no_proxy="$lower" \
-            cargo test --locked -p colossus-policy --test opa_live -- --ignored
 
   vscode-sdk:
     name: Prepare VS Code SDK bindings

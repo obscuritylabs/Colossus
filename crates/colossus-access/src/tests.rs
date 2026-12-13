@@ -41,18 +41,17 @@ fn default_access_is_allow_all() {
 
 #[test]
 fn persistent_schedule_mutations_default_to_review_and_preserve_explicit_policy() {
-    let resolve = |config: &AccessConfig, external| {
+    let resolve = |config: &AccessConfig| {
         resolve_access(
             config,
             &[],
             builtin_action_descriptors(),
             [],
             &AccessContext::default(),
-            external,
         )
         .unwrap()
     };
-    let defaults = resolve(&AccessConfig::default(), false);
+    let defaults = resolve(&AccessConfig::default());
     for action in [
         "workflow.definition.read",
         "workflow.schedule.list",
@@ -79,13 +78,8 @@ fn persistent_schedule_mutations_default_to_review_and_preserve_explicit_policy(
         .deny
         .push("workflow.schedule.set_enabled".into());
     assert_eq!(
-        resolve(&config, false).action_decision("workflow.schedule.set_enabled"),
+        resolve(&config).action_decision("workflow.schedule.set_enabled"),
         Some(AccessDecision::Deny)
-    );
-    let external = resolve(&AccessConfig::default(), true);
-    assert_eq!(
-        external.action_decision("workflow.schedule.create"),
-        Some(AccessDecision::ExternalPolicy)
     );
 }
 use colossus_contracts::ToolSpec;
@@ -139,7 +133,6 @@ fn profiles_apply_to_synthetic_future_capabilities_by_metadata() {
         descriptors,
         tool_descriptors.clone(),
         &AccessContext::default(),
-        false,
     )
     .expect("development resolution");
     assert_eq!(
@@ -168,7 +161,6 @@ fn profiles_apply_to_synthetic_future_capabilities_by_metadata() {
         ],
         tool_descriptors,
         &AccessContext::default(),
-        false,
     )
     .expect("minimal resolution");
     assert_eq!(minimal.active_tool_names(), ["echo"]);
@@ -228,7 +220,6 @@ fn every_profile_has_the_documented_action_matrix() {
             descriptors.clone(),
             [core_tool("echo")],
             &AccessContext::default(),
-            false,
         )
         .expect("profile resolution")
     };
@@ -281,13 +272,13 @@ fn every_profile_has_the_documented_action_matrix() {
 }
 
 #[test]
-fn action_overrides_are_exclusive_and_opa_owns_outcomes() {
+fn action_overrides_are_mutually_exclusive() {
     let mut config = AccessConfig::default();
     config.actions.allow.push("web.search".into());
     config.actions.deny.push("web.search".into());
-    assert!(validate_config(&config, false).is_err());
+    assert!(validate_config(&config).is_err());
     config.actions.deny.clear();
-    assert!(validate_config(&config, true).is_err());
+    assert!(validate_config(&config).is_ok());
 }
 
 #[test]
@@ -306,7 +297,6 @@ fn wildcard_selects_tools_but_action_wildcards_fail() {
         builtin_action_descriptors(),
         [core_tool("echo"), core_tool("filesystem.read")],
         &AccessContext::default(),
-        false,
     )
     .expect("wildcard");
     assert_eq!(resolution.active_tool_names(), ["echo"]);
@@ -321,7 +311,7 @@ fn wildcard_selects_tools_but_action_wildcards_fail() {
         Some("filesystem read grant")
     );
     config.actions.allow.push("*".into());
-    assert!(validate_config(&config, false).is_err());
+    assert!(validate_config(&config).is_err());
 }
 
 #[test]
@@ -349,7 +339,6 @@ fn explicit_tool_inclusion_does_not_grant_its_action() {
             Vec::new(),
         )],
         &AccessContext::default(),
-        false,
     )
     .expect("pinned extension");
     assert_eq!(resolution.active_tool_names(), ["future.write"]);
@@ -368,7 +357,6 @@ fn inherited_prerequisites_hide_and_explicit_prerequisites_fail() {
         builtin_action_descriptors(),
         [core_tool("filesystem.read")],
         &AccessContext::default(),
-        false,
     )
     .expect("inherited tool is diagnosable");
     assert_eq!(inherited.tools[0].availability, ToolAvailability::Hidden);
@@ -391,7 +379,6 @@ fn inherited_prerequisites_hide_and_explicit_prerequisites_fail() {
             builtin_action_descriptors(),
             [core_tool("filesystem.read")],
             &AccessContext::default(),
-            false,
         ),
         Err(AccessError::Invalid(_))
     ));
@@ -419,7 +406,6 @@ fn provider_origins_do_not_activate_general_network_tools_when_host_disables_the
         builtin_action_descriptors(),
         descriptors.clone(),
         &context,
-        false,
     )
     .expect("provider-only network origins remain diagnosable");
     assert!(resolution.active_tool_names().is_empty());
@@ -436,7 +422,6 @@ fn provider_origins_do_not_activate_general_network_tools_when_host_disables_the
             model_network_tools: true,
             ..context
         },
-        false,
     )
     .expect("ordinary configured network tools");
     assert_eq!(
@@ -479,7 +464,6 @@ fn unknown_core_tool_fails_closed() {
         builtin_action_descriptors(),
         Vec::<ToolDescriptor>::new(),
         &AccessContext::default(),
-        false,
     )
     .expect_err("unclassified");
     assert!(matches!(error, AccessError::Unclassified(_)));
@@ -512,7 +496,6 @@ fn patterns_select_trusted_tools_with_exclusions_and_preserve_action_policy() {
             builtin_action_descriptors(),
             descriptors.clone(),
             &context,
-            false,
         )
     };
     let unavailable =
@@ -542,7 +525,6 @@ fn patterns_select_trusted_tools_with_exclusions_and_preserve_action_policy() {
             builtin_action_descriptors(),
             [],
             &AccessContext::default(),
-            false
         )
         .is_err(),
         "patterns never classify untrusted tools"
@@ -555,7 +537,6 @@ fn patterns_select_trusted_tools_with_exclusions_and_preserve_action_policy() {
         builtin_action_descriptors(),
         descriptors,
         &AccessContext::default(),
-        false,
     )
     .unwrap();
     assert!(
@@ -569,7 +550,7 @@ fn patterns_do_not_allow_action_wildcards_or_unknown_exact_tool_names() {
     for invalid in ["get_**", "get_*[ab]", "get_*?", "get_*|delete_*"] {
         let mut config = AccessConfig::default();
         config.tools.include.push(invalid.into());
-        assert!(validate_config(&config, false).is_err());
+        assert!(validate_config(&config).is_err());
     }
     for actions in [0, 1, 2] {
         let mut config = AccessConfig::default();
@@ -578,14 +559,14 @@ fn patterns_do_not_allow_action_wildcards_or_unknown_exact_tool_names() {
             1 => config.actions.require_approval.push("filesystem.*".into()),
             _ => config.actions.deny.push("filesystem.*".into()),
         }
-        assert!(validate_config(&config, false).is_err());
+        assert!(validate_config(&config).is_err());
     }
     let mut config = AccessConfig::default();
     config.tools.include.push("unknown.exact".into());
     assert!(matches!(
-        resolve_access(&config, &[], [], [], &AccessContext::default(), false),
+        resolve_access(&config, &[], [], [], &AccessContext::default()),
         Err(AccessError::Unclassified(_))
     ));
     config.tools.include = vec!["unknown.*".into()];
-    assert!(resolve_access(&config, &[], [], [], &AccessContext::default(), false).is_ok());
+    assert!(resolve_access(&config, &[], [], [], &AccessContext::default()).is_ok());
 }

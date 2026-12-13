@@ -772,9 +772,9 @@ const FIELD_DESCRIPTORS: ManagedFieldDescriptor[] = [
     "policy",
     "Policy",
     "Decision policy",
-    "Set the policy that allows, denies, or requires approval for actions.",
+    "Configure post-effect review for the built-in policy.",
     "json",
-    { kind: "built_in", requirePostEffect: false },
+    { kind: "built_in", require_post_effect: false },
   ),
   {
     ...advancedField(

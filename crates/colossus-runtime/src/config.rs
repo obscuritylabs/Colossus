@@ -961,25 +961,6 @@ pub enum PolicyConfig {
         #[serde(default)]
         require_post_effect: bool,
     },
-    /// OPA REST policy with strict disclosure/TLS requirements.
-    Opa {
-        /// OPA base URL.
-        base_url: String,
-        /// Fixed OPA data decision path.
-        decision_path: String,
-        /// Optional pinned PEM CA path; required remotely.
-        #[serde(default)]
-        ca_pem_path: Option<PathBuf>,
-        /// Optional PEM mTLS identity path; required remotely.
-        #[serde(default)]
-        identity_pem_path: Option<PathBuf>,
-        /// Explicit full logical content disclosure acknowledgement.
-        full_content_disclosure_acknowledged: bool,
-        /// Whether decision logs were disabled or masking verified.
-        decision_log_masking_verified: bool,
-        /// Transport timeout in milliseconds.
-        timeout_ms: u64,
-    },
 }
 
 impl Default for PolicyConfig {
@@ -1037,6 +1018,11 @@ impl RuntimeConfig {
                 ));
             }
         }
+        if document.pointer("/policy/kind").and_then(Value::as_str) == Some("opa") {
+            return Err(RuntimeError::Config(
+                "policy.kind 'opa' is no longer supported. Review access rules and sandbox grants before replacing the policy block with 'built_in'.".into(),
+            ));
+        }
         let has_legacy_tools = root
             .get("agent")
             .and_then(Value::as_object)
@@ -1055,11 +1041,8 @@ impl RuntimeConfig {
         }
         let config: Self = serde_saphyr::from_str(yaml)
             .map_err(|error| RuntimeError::Config(error.to_string()))?;
-        validate_access_config(
-            &config.access,
-            matches!(&config.policy, PolicyConfig::Opa { .. }),
-        )
-        .map_err(|error| RuntimeError::Config(error.to_string()))?;
+        validate_access_config(&config.access)
+            .map_err(|error| RuntimeError::Config(error.to_string()))?;
         validate_storage_config(&config.storage)?;
         config.browser.validate()?;
         config.computer.validate()?;

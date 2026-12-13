@@ -2105,7 +2105,6 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "regex",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2113,6 +2112,7 @@ dependencies = [
  "thiserror 2.0.18",
  "time",
  "tokio",
+ "url",
  "uuid",
 ]
 

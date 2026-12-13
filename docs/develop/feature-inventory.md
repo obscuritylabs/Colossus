@@ -13,7 +13,7 @@ the owning crates and tests.
 
 | Capability | Owning implementation | Canonical documentation | Primary evidence |
 | --- | --- | --- | --- |
-| Access profiles, approvals, policy, and effect release | `colossus-access`, `colossus-policy`, `colossus-runtime` | [Access and approvals](../admin/access-and-approvals.md), [Security architecture](security-architecture.md) | Policy unit/live tests and runtime deny-before-adapter tests |
+| Access profiles, approvals, policy, and effect release | `colossus-access`, `colossus-policy`, `colossus-runtime` | [Access and approvals](../admin/access-and-approvals.md), [Built-in policy](../admin/policy.md), [Security architecture](security-architecture.md) | Access precedence, strict configuration, denial before execution, and post-effect release tests |
 | Native, OCI, and Windows isolation | `colossus-sandbox`, platform process crates, sidecar crates | [Sandbox](../admin/sandbox.md) | Platform acceptance suites and CLI sandbox targets |
 | Durable journal, projections, recovery, and audit export | journal, projection, audit, telemetry crates | [State and recovery](state-recovery.md), [Audit and recovery](../admin/audit-telemetry-recovery.md) | Shared conformance, tamper, crash, outage, and export tests |
 | Providers, model routing, and normalized turns | `colossus-provider`, `colossus-agent`, `colossus-runtime` | [Choose a provider](../use/providers/index.md), [Providers and models](../reference/configuration/providers-models.md) | Provider and agent suites plus CLI provider smoke tests |
@@ -191,6 +191,7 @@ Their pending native checks remain separate from implementation and historical t
 
 | Capability | Public API / SDK | CLI / TUI | Desktop | VS Code | Web |
 | --- | --- | --- | --- | --- | --- |
+| Built-in action policy | The runtime owns decisions. Clients cannot select an external policy service. | CLI `policy doctor` and `config effective` inspect the embedded or worker runtime. The TUI uses its runtime's policy. | Managed Local uses built-in policy. External targets control their own configuration. | Managed Local selects an access profile. The connected runtime evaluates actions. | Fleet follows the connected runtime. Hosted Chat uses its constrained runtime policy. |
 | Per-run tool interface | Role-scoped discovery, effective profile, child lineage and versioned explicit creation in Rust, Go, Python and TypeScript | `--tool-interface` and the TUI selector in embedded and worker sessions | Role-scoped composer, queued selection and expandable child activity | Role-scoped composer, worker handshake, child inspection and approval dialogs | Connected Fleet and Hosted Chat composers use placement-scoped choices and the shared activity view |
 | Session and workspace activity totals | An authorized session read returns versioned journal totals and coverage. Workspace totals require the supervised Managed Local grant. | No totals view. `cli_owner` owns evaluating a session summary command. | Session **Activity** and **Workspace activity** show run counts, measured elapsed time, and provider-reported tokens. `desktop_owner` owns packaged native acceptance. | `vscode_owner` owns evaluating a session summary using the same SDK. | `maintenance_coordinator` owns evaluating tenant-scoped aggregates before any workspace view. |
 | Indexed recent threads | `ListThreads` returns up to 100 distinct owner-scoped rows. See [thread discovery](application-sdk.md#indexed-thread-discovery). | `sessions list` and the session picker read the local session catalog. | Lists one indexed page per capable source and opens history on selection. A workspace with an older reader uses run paging. | The extension pages through runs. `vscode_owner` owns adopting indexed summaries in its session picker. | Web uses the control plane’s relational thread listing. |
@@ -226,6 +227,18 @@ Their pending native checks remain separate from implementation and historical t
 | Compose deployment with Chat by default | Existing Control Plane API exercised for bootstrap, authentication and retained Chat; public runtime SDK contracts unchanged | Intentional difference: one-time PowerShell initialization followed by ordinary Compose commands; native CLI/TUI runtimes remain separate Fleet enrollments; no new Hosted Chat client command | Intentional difference: separately installed client; no embedded Compose installer or new Hosted Chat transport; existing Fleet GUI acceptance unverified | Intentional difference: separately installed extension; no embedded Compose installer or new Hosted Chat transport; existing Fleet GUI acceptance unverified | Supported: default Hosted Chat with Echo, verified HTTPS and SSE through the existing web app; API smoke tested, full rendered Chat acceptance unverified |
 
 Evidence and owned follow-ups:
+
+- **Built-in action policy.** The [runtime test](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-runtime/src/tests.rs)
+  `removed_opa_policy_is_rejected` covers the removed configuration and stale
+  fields. [Access tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-access/src/tests.rs)
+  cover profile and override precedence. [Gateway tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-policy/src/tests.rs)
+  cover denial, approval re-evaluation, and withheld results.
+  [CLI tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/config_security.rs)
+  check `policy doctor`, sanitized rejection, and the
+  [effective access report](../reference/configuration/access.md#validate-the-result).
+  [Managed Local tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-sidecar/src/managed.rs)
+  verify that the sidecar accepts built-in review settings and rejects the
+  removed policy kind.
 
 - **Terminal provider model picker.** The loopback PTY fixture in
   `crates/colossus-cli/tests/provider_terminal_smoke/model_catalog.rs` covers

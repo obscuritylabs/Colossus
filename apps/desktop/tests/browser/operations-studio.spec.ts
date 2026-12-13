@@ -1257,6 +1257,12 @@ test("managed settings expose complete catalog editors without horizontal overfl
     page.getByText("Stop a run after this many agent turns.", { exact: true }),
   ).toBeVisible();
   await page.getByText("Advanced defaults", { exact: true }).click();
+  const policy = page.getByRole("textbox", { name: "Decision policy" });
+  await expect(policy).toBeVisible();
+  expect(JSON.parse(await policy.inputValue())).toEqual({
+    kind: "built_in",
+    require_post_effect: false,
+  });
   const repeatedDescriptions = await page
     .locator(".managed-field-row")
     .evaluateAll(

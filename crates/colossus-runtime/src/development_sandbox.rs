@@ -19,12 +19,6 @@ pub(super) fn derive_development_sandbox(
     if config.sandbox.profile != WORKSPACE_DEVELOPMENT_PROFILE {
         return Ok(DevelopmentSandbox::default());
     }
-    if matches!(config.policy, PolicyConfig::Opa { .. }) {
-        return Err(RuntimeError::Config(
-            "sandbox.profile workspace-development is unavailable with policy.kind opa; OPA must return explicit workspace and executable obligations"
-                .into(),
-        ));
-    }
     if matches!(
         config.sandbox.backend.as_str(),
         "broker" | "external" | "danger_full_access"
@@ -404,24 +398,5 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-    }
-
-    #[test]
-    fn opa_rejects_automatic_development_grants() {
-        let workspace = tempfile::tempdir().expect("workspace");
-        let mut config = RuntimeConfig::offline_template("state.redb");
-        config.sandbox.profile = WORKSPACE_DEVELOPMENT_PROFILE.into();
-        config.policy = PolicyConfig::Opa {
-            base_url: "https://opa.example".into(),
-            decision_path: "/v1/data/colossus/allow".into(),
-            ca_pem_path: None,
-            identity_pem_path: None,
-            full_content_disclosure_acknowledged: true,
-            decision_log_masking_verified: true,
-            timeout_ms: 5_000,
-        };
-        let error = derive_development_sandbox(&config, workspace.path())
-            .expect_err("OPA development grants");
-        assert!(error.to_string().contains("OPA must return explicit"));
     }
 }

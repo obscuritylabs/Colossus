@@ -3,8 +3,8 @@ use serde_json::json;
 
 /// Bind shell arguments to the workspace sandbox ceilings before catalog validation.
 ///
-/// The executor still enforces the request's policy obligations, which may be narrower
-/// (for example under OPA). Output retains the tool's own bounded result ceiling.
+/// The executor still enforces any narrower policy obligations for the request.
+/// Output retains the tool's own bounded result ceiling.
 pub fn with_process_limits(
     mut specs: Vec<ToolSpec>,
     timeout_ms: u64,
