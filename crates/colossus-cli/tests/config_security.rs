@@ -20,11 +20,11 @@ const RAW_CONFIG_SECRET: &str =
 
 fn command(binary: &Path, config: &Path) -> process_support::IsolatedCommand {
     let mut command = Command::new(binary);
-    let isolated_home = process_support::isolate_user_home(
-        &mut command,
-        config.parent().expect("config directory"),
-    );
+    let workspace = config.parent().expect("config directory");
+    let isolated_home = process_support::isolate_user_home(&mut command, workspace);
     command
+        // Writer leases follow the workspace even when each test has its own home.
+        .current_dir(workspace)
         .args(["--config", config.to_str().expect("config path")])
         .env("COLOSSUS_CONFIG_DISPLAY_JOURNAL_SECRET", JOURNAL_SECRET)
         .env("COLOSSUS_CONFIG_DISPLAY_SIGNING_SECRET", SIGNING_SECRET)
