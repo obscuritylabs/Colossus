@@ -71,16 +71,21 @@ impl ApprovalProvider for AcpApprovalProvider {
             if context.validate().is_err() {
                 return Ok(None);
             }
-            serde_json::to_string_pretty(context)
-                .map_err(|error| PolicyError::Unavailable(error.to_string()))?
+            let prepared = serde_json::to_string_pretty(context)
+                .map_err(|error| PolicyError::Unavailable(error.to_string()))?;
+            match colossus_policy::workspace_approval_summary(request) {
+                Some(scope) => format!("{scope}\n{prepared}"),
+                None => prepared,
+            }
         } else {
-            let content = serde_json::to_string(&request.content)
+            let (resource, content) = colossus_policy::approval_display_fields(request);
+            let content = serde_json::to_string(content)
                 .map_err(|error| PolicyError::Unavailable(error.to_string()))?;
             let preview: String = content.chars().take(1200).collect();
             format!(
                 "Action: {}\nResource: {}\nPolicy: {}\nProposed content: {}{}",
                 request.action,
-                request.resource,
+                resource,
                 decision.reason,
                 preview,
                 if content.chars().count() > 1200 {

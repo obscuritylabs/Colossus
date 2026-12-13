@@ -74,7 +74,8 @@ describe("command approval details", () => {
           resource: "configured executable",
           risk: "medium",
           requestHash: "binding",
-          reason: "An effect requires explicit approval",
+          reason:
+            "Run in the isolated workspace. Access to configured network destinations requested.",
           commandContext: {
             justification: "Check dependency versions to diagnose the build.",
             executable: "/bin/sh",
@@ -89,6 +90,8 @@ describe("command approval details", () => {
       }),
     );
     expect(markup).toContain("Reason — agent-provided");
+    expect(markup).toContain("configured network destinations requested");
+    expect(markup).not.toContain("Always allow");
     expect(markup).toContain(
       "Check dependency versions to diagnose the build.",
     );

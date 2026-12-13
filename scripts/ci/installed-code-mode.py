@@ -1,4 +1,5 @@
 """Exercise code-mode interfaces using the installed CLI and a local provider."""
+import hashlib
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -9,7 +10,48 @@ import tempfile
 from threading import Thread
 
 
-def run_profile(binary, directory, mode, target=None):
+def runtime_cells(runtime):
+    """Exercise direct file and argv operations without a JS coordination cell."""
+    name = runtime.stem if os.name == "nt" else runtime.name
+    output = "verified-42"
+    payloads = {}
+    if name == "node":
+        payloads["src/value.cjs"] = "module.exports = 42;\n"
+        payloads["src/check file.mjs"] = (
+            "import value from './value.cjs';\n"
+            "import {writeFileSync} from 'node:fs';\n"
+            "writeFileSync('result.txt', 'verified-' + value);\n"
+            "console.log(process.version);\n"
+        )
+        flags = ["--preserve-symlinks", "--preserve-symlinks-main"] if os.name == "nt" else []
+        argv = [name, *flags, "src/check file.mjs"]
+    elif name in ("python", "python3.12"):
+        payloads["src/check file.py"] = (
+            "from pathlib import Path\nimport sys\n"
+            "Path('result.txt').write_text('verified-' + str(6 * 7), encoding='utf-8')\n"
+            "print(sys.version.split()[0])\n"
+        )
+        argv = [name, "-I", "-B", "src/check file.py"]
+    else:
+        raise ValueError("unexpected interpreter name")
+    package = runtime.parent.parent if runtime.parent.name == "bin" else runtime.parent
+    manifest = json.loads((package / "runtime.json").read_text(encoding="utf-8"))
+    version = ("v" if name == "node" else "") + manifest["version"]
+    options = {"op": "workspace", "target": "isolated"}
+    checks = [({**options, "file": {"action": "writeText", "path": path, "content": text}},
+               {"exit_code": 0}) for path, text in payloads.items()]
+    checks.extend([
+        ({**options, "argv": argv, "justification": "Check the installed workspace interpreter."},
+         {"exit_code": 0, "stdout": version + os.linesep if name != "node" else version + "\n",
+          "stderr": "", "truncated": False}),
+        ({**options, "file": {"action": "readText", "path": "result.txt"}}, {"text": output}),
+        ({**options, "file": {"action": "exportFile", "from": "result.txt", "to": "published-helper"}},
+         {"bytes": len(output), "sha256": hashlib.sha256(output.encode()).hexdigest()}),
+    ])
+    return checks, output
+
+
+def run_profile(binary, directory, mode, target=None, runtime=None, runtime_grants=()):
     calls = []
     errors = []
     helper = """
@@ -64,6 +106,9 @@ def run_profile(binary, directory, mode, target=None):
             cells.insert(0, ({**options, "code": denied + 'return "catalog sealed";'}, "catalog sealed"))
             publish = f"await workspace.exportFile({json.dumps(filename)}, 'published-helper');"
             cells[-1][0]["code"] = publish + execute
+    if runtime:
+        cells, content = runtime_cells(runtime)
+        filename = "result.txt"
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -90,8 +135,15 @@ def run_profile(binary, directory, mode, target=None):
                 if turn:
                     previous = [m for m in request["messages"] if m.get("role") == "tool"
                                 and m.get("tool_call_id") == f"installed-cell-{turn - 1}"]
-                    if len(previous) != 1 or cells[turn - 1][1] not in json.dumps(previous[0]["content"]):
+                    if len(previous) != 1:
                         raise ValueError(f"missing computed result from cell {turn - 1}")
+                    value = previous[0]["content"]
+                    expected_result = cells[turn - 1][1]
+                    if isinstance(expected_result, dict):
+                        if json.loads(value) != expected_result:
+                            raise ValueError(f"unexpected structured result from cell {turn - 1}")
+                    elif expected_result not in json.dumps(value):
+                        raise ValueError(f"unexpected computed result from cell {turn - 1}")
                 if turn < len(cells):
                     delta = {"tool_calls": [{"index": 0, "id": f"installed-cell-{turn}", "type": "function",
                                               "function": {"name": "code_exec", "arguments": json.dumps(cells[turn][0])}}]}
@@ -144,12 +196,26 @@ def run_profile(binary, directory, mode, target=None):
             settings["agent"] = {"allowedToolInterfaces": ["direct", "workspace_only"]}
         if mode == "workspace-only" and target:
             settings["sandbox"]["filesystem"] = [{"root": str(directory), "mode": "write"}]
+        if runtime:
+            settings["sandbox"]["executables"].append(str(runtime))
+            settings["sandbox"]["maxMemoryBytes"] = 536870912
+            # Only apply matching installer grants. Do not fill in missing access
+            # in the fixture or silently give one runtime another's permissions.
+            needed = None
+            if os.name != "nt" and runtime.name == "python3.12":
+                needed = runtime.parent.parent
+            elif sys.platform == "linux" and runtime.name == "node":
+                needed = Path("/etc/ssl/openssl.cnf")
+            if needed is not None:
+                grant = {"mode": "read", "root": str(needed)}
+                if grant in runtime_grants:
+                    settings["sandbox"]["filesystem"].append(grant)
         config.write_text(json.dumps(settings), encoding="utf-8")
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             result = subprocess.run([binary, "--config", config, "--tool-interface", mode, "run",
-                                     "Verify the installed worker", "--stream", "--max-turns", "5"],
+                                     "Verify the installed worker", "--stream", "--max-turns", str(max(5, len(cells) + 1))],
                                     cwd=directory, capture_output=True, encoding="utf-8", timeout=180,
                                     env=cli_env)
         finally:
@@ -171,10 +237,13 @@ def run_profile(binary, directory, mode, target=None):
                                env=cli_env)
         if json.loads(audit.stdout)["last_sequence"] < 1:
             raise RuntimeError("installed code-mode journal is empty")
-        print(f"{mode}{f' {target}' if target else ''}: installed worker, expected catalog, computed result and audit verified")
+        scenario = " ".join(filter(None, [mode, target, runtime.name if runtime else None]))
+        print(f"{scenario}: installed worker, expected catalog, computed result and audit verified")
 
 
 if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: installed-code-mode.py CLI [TRUSTED_RUNTIME_GRANTS.json]")
     executable = Path(sys.argv[1]).resolve(strict=True)
     # Keep the normal workspace path in the CLI manifest. TemporaryDirectory
     # needs a long-path spelling for cleanup of deeply nested, read-only blobs.
@@ -190,3 +259,11 @@ if __name__ == "__main__":
         # Keep fixture paths short for Windows installer roots and nested workspace state.
         run_profile(executable, root / Path(tmp).name / "compute", "workspace-only")
         run_profile(executable, root / Path(tmp).name / "work", "workspace-only", "isolated")
+        if len(sys.argv) == 3:
+            config = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8-sig"))["sandbox"]
+            grants = config["executables"]
+            if not 1 <= len(grants) <= 2:
+                raise ValueError("expected one or two installed interpreter paths")
+            for index, path in enumerate(grants):
+                run_profile(executable, root / Path(tmp).name / f"r{index}", "workspace-only",
+                            "isolated", Path(path), config.get("filesystem", []))

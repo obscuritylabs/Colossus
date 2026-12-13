@@ -289,6 +289,21 @@ impl SystemService for SystemServiceAdapter {
                 detail: String::new(),
             }),
         )
+        .chain(
+            self.tool_interfaces
+                .iter()
+                .filter(|runs| {
+                    runs.supports_code_mode()
+                        && caller.principal().has_scope(scopes::RUNS_EXECUTE)
+                        && caller.require_tool("code.exec").is_ok()
+                })
+                .flat_map(|runs| runs.workspace_capabilities(caller))
+                .map(|name| Capability {
+                    name: name.into(),
+                    enabled: true,
+                    detail: String::new(),
+                }),
+        )
         .chain(std::iter::once(Capability {
             name: "plugins.discovery".into(),
             enabled: self.plugin_discovery && caller.principal().has_scope(scopes::EXTENSIONS_READ),

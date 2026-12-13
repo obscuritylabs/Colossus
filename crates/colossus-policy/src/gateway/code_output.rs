@@ -54,6 +54,16 @@ impl<'de> Visitor<'de> for UniqueMembers {
     }
 }
 
+fn structured_output(output: &str) -> Result<Value, GatewayError> {
+    let mut de = serde_json::Deserializer::from_str(output);
+    UniqueMembers
+        .deserialize(&mut de)
+        .and_then(|()| de.end())
+        .map_err(|_| GatewayError::Denied("ambiguous structured code output".into()))?;
+    serde_json::from_str(output)
+        .map_err(|_| GatewayError::Denied("invalid structured code output".into()))
+}
+
 fn logical_output(output: &str) -> Result<Value, GatewayError> {
     static SENSITIVE_TEXT: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
@@ -67,16 +77,24 @@ fn logical_output(output: &str) -> Result<Value, GatewayError> {
             Ok(())
         }
     };
-    let json = serde_json::from_str::<Value>(output);
-    let parsed = if json.is_ok() || output.trim_start().starts_with(['{', '[', '"']) {
-        let mut de = serde_json::Deserializer::from_str(output);
-        UniqueMembers
-            .deserialize(&mut de)
-            .and_then(|()| de.end())
-            .map_err(|_| GatewayError::Denied("ambiguous structured code output".into()))?;
-        json.map_err(|_| GatewayError::Denied("invalid structured code output".into()))?
+    let structured = |text: &str| text.trim_start().starts_with(['{', '[', '"']);
+    let parsed = if structured(output) {
+        structured_output(output)?
     } else {
-        Value::String(output.into())
+        serde_json::from_str(output).unwrap_or_else(|_| Value::String(output.into()))
+    };
+    // The evaluator quotes ambiguous strings. Keep JSON carried in those
+    // strings subject to the same member, credential and policy checks as
+    // before. A bounded bracketed log label is unambiguously plain text.
+    static LOG_LABEL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^\[[A-Z][A-Z0-9_.-]{0,31}\](\s|$)").expect("static log label")
+    });
+    let parsed = match parsed {
+        Value::String(text) if structured(&text) && !LOG_LABEL.is_match(text.trim_start()) => {
+            check_text(&text)?;
+            structured_output(&text)?
+        }
+        other => other,
     };
     let mut pending = vec![&parsed];
     while let Some(value) = pending.pop() {
@@ -248,6 +266,37 @@ mod tests {
             SafetyKernel::new(["code.output.release".to_owned()]),
             [9; 32],
         )
+    }
+
+    #[tokio::test]
+    async fn quoted_log_text_is_released_without_relaxing_structured_checks() {
+        let context = ExecutionContext {
+            run_id: Some("run".into()),
+            correlation_id: "correlation".into(),
+            ..Default::default()
+        };
+        let gate = gateway(DecisionOutcome::Allow, 1024);
+        let quoted = |text: &str| serde_json::to_string(text).unwrap();
+        let line = "[INFO] build complete";
+        assert_eq!(logical_output(&quoted(line)).unwrap(), line);
+        assert!(
+            gate.release(&quoted(line), &context, identity("log"))
+                .await
+                .is_ok()
+        );
+        for text in [
+            "[INFO] password=private",
+            r#"{"a":1,"a":2}"#,
+            r#"{"bad":"unfinished"#,
+            r#"{"\u0061pi_key":"private"}"#,
+        ] {
+            assert!(
+                gate.release(&quoted(text), &context, identity("unsafe"))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(logical_output("[INFO] untyped legacy frame").is_err());
     }
 
     #[tokio::test]

@@ -35,6 +35,19 @@ fn guest_executes_javascript_and_discards_the_realm() {
 }
 
 #[test]
+fn structured_looking_strings_retain_their_type_across_the_mailbox() {
+    for text in [
+        "[INFO] build complete",
+        r#"{"colossus_image_handle":"text"}"#,
+        "[1,2]",
+    ] {
+        let encoded = serde_json::to_string(text).unwrap();
+        assert_eq!(run(&format!("return {encoded}")).unwrap(), encoded);
+    }
+    assert_eq!(run("return [1,2]").unwrap(), "[1,2]");
+}
+
+#[test]
 fn real_guest_composes_two_dependent_host_requests() {
     let observed = Arc::new(Mutex::new(Vec::new()));
     let witness = observed.clone();

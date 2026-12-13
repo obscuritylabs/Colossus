@@ -122,6 +122,26 @@ ordinary tool calls and mismatched replay scopes are rejected. The installed
 CLI fixture exercises JavaScript computation with an empty grant and workspace
 execution and exact publication of literal text with explicit grants.
 
+CLI and TUI `/tool-interface`, Desktop, VS Code and web show workspace
+support reported by the execution owner. Rust, Go, Python and TypeScript
+clients can read the additive `tools.workspace.*.v1` flags in server info.
+Fleet binds these hints to the authenticated connector. Hosted Chat remains
+compute-only. Older connections can omit the hints. Model-side file actions
+and interpreter commands use the same broker across local and Fleet runs.
+Each client displays the trusted approval reason. Desktop limits workspace
+commands to one-use consent because their scope is specific to that request.
+
+The [installed CLI test](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
+accepts a managed runtime grants file to exercise direct staging, Node.js and
+Python, scratch reads and publication without relying on PATH. Agent tests
+cover grants and replay, runtime tests cover concurrent edits and nested
+imports, and the web composer and Desktop review tests cover scope display.
+Native Windows and Ubuntu x86-64 acceptance covered both managed interpreters,
+including module imports, isolated execution, publication and audit verification.
+The sandbox owner tracks default Node test child isolation on Windows. The
+release owner tracks native macOS and ARM64 acceptance before broad distribution.
+Workspace-only remains opt-in.
+
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on
 the same tasks. The [Desktop approval flow](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/approval-runtime.spec.ts)

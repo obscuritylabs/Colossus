@@ -37,6 +37,7 @@ pub(super) fn capabilities(
         super::code_mode::advertises_code(profiles)
             .then_some(colossus_cloud_protocol::CODE_MODE_CAPABILITY),
     )
+    .chain(super::code_mode::advertises_code(profiles).then_some("tools.workspace.compute.v1"))
     .map(str::to_owned)
     .collect()
 }

@@ -13,10 +13,13 @@ impl SettingsStore {
             Err(_) => return Err(storage_error()),
             Ok(_) => {}
         }
-        let rules: Vec<CommandAllowance> =
+        let mut rules: Vec<CommandAllowance> =
             serde_json::from_slice(&read_private_file(&path, MAX_BYTES)?)
                 .map_err(|_| storage_error())?;
         validate_saved(&rules)?;
+        // Unscoped legacy entries cannot be distinguished from Code Mode
+        // permissions. Retire them from matching, counts and capacity.
+        rules.retain(CommandAllowance::current);
         Ok(rules)
     }
 

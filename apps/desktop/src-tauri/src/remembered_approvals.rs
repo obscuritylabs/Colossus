@@ -17,18 +17,29 @@ use crate::{
 };
 
 const MAX_ALLOWANCES: usize = 128;
+const DIRECT_COMMAND_VERSION: u8 = 2;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CommandAllowance {
+    // The original records had no version and may refer to a workspace child.
+    #[serde(default)]
+    version: u8,
     space_id: String,
     fingerprint: String,
+}
+
+impl CommandAllowance {
+    pub(crate) fn current(&self) -> bool {
+        self.version == DIRECT_COMMAND_VERSION
+    }
 }
 
 pub(crate) fn validate_saved(rules: &[CommandAllowance]) -> Result<(), CommandErrorDto> {
     if rules.len() > MAX_ALLOWANCES
         || rules.iter().any(|rule| {
-            rule.space_id.is_empty()
+            (!rule.current() && rule.version != 0)
+                || rule.space_id.is_empty()
                 || rule.space_id.len() > 128
                 || rule.fingerprint.len() != 64
                 || !rule
@@ -66,12 +77,13 @@ pub(crate) fn allowance(
     // No prefix, regex, shell normalization, or agent justification participates.
     // Settings changes and replacement directories cannot inherit earlier consent.
     let bytes = serde_json::to_vec(&serde_json::json!({
-        "version": 1, "workspace": identity, "workspacePath": space.workspace.path,
+        "version": DIRECT_COMMAND_VERSION, "workspace": identity, "workspacePath": space.workspace.path,
         "access": space.access_profile, "boundary": space.execution_boundary,
         "configuration": space.configuration, "globalRevision": settings.global_configuration.revision,
         "command": command_key,
     })).ok()?;
     Some(CommandAllowance {
+        version: DIRECT_COMMAND_VERSION,
         space_id: target_id.into(),
         fingerprint: hex::encode(Sha256::digest(bytes)),
     })

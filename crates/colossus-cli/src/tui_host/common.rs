@@ -695,7 +695,8 @@ impl ApprovalProvider for TuiApprovalProvider {
             }
             ApprovalMode::Ask | ApprovalMode::RiskAuto => {}
         }
-        let content = bounded_approval_content(&request.content)
+        let (resource, content) = colossus_policy::approval_display_fields(request);
+        let content = bounded_approval_content(content)
             .map_err(|error| PolicyError::Unavailable(error.to_string()))?;
         let mut details = vec![
             (
@@ -707,7 +708,7 @@ impl ApprovalProvider for TuiApprovalProvider {
                 ),
             ),
             ("Action".into(), request.action.clone()),
-            ("Resource".into(), request.resource.clone()),
+            ("Resource".into(), resource.to_owned()),
             ("Policy".into(), decision.reason.clone()),
             (
                 "Reason — agent-provided".into(),

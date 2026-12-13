@@ -80,6 +80,8 @@ test("release readiness permits maintained SDK, build, and plugin Python sources
     "deploy/documentation/build-config.py",
     "crates/colossus-code-mode/guest/build.py",
     "scripts/ci/installed-code-mode.py",
+    "scripts/install-workspace-runtime.py",
+    "scripts/tests/test_workspace_runtime.py",
     "scripts/ci/normalize_python_sdist.py",
     "scripts/ci/dependency-policy.py",
     "scripts/ci/test-dependency-policy.py",

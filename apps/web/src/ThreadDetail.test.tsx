@@ -1348,12 +1348,19 @@ describe("human cloud conversation authority", () => {
                     etag: "current",
                     content: {
                       approval: {
-                        action: "execute",
-                        resource: "command",
-                        reason: "Needs approval",
+                        action: "process.execute",
+                        resource: "configured executable",
+                        reason:
+                          "Run in the isolated workspace. Access to configured network destinations requested.",
                         risk: "medium",
                         request_hash: "prepared-request",
-                        command_context: null,
+                        command_context: {
+                          executable: "node",
+                          arguments: ["check.mjs"],
+                          working_directory: "/scratch",
+                          justification: "Run the project check.",
+                          redacted: false,
+                        },
                       },
                     },
                   },
@@ -1365,6 +1372,10 @@ describe("human cloud conversation authority", () => {
       ),
     );
     await render(imported);
+    expect(container.textContent).toContain(
+      "configured network destinations requested",
+    );
+    expect(container.textContent).toContain("check.mjs");
     expect(button("Approve this action").disabled).toBe(true);
     expect(button("Deny").disabled).toBe(true);
     expect(container.textContent).not.toContain("Stop active run");

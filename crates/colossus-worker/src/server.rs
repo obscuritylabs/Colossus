@@ -1428,6 +1428,8 @@ where
                     }
                 };
                 if ping && let Ok(value) = &mut result {
+                    value["workspace_capabilities"] =
+                        serde_json::to_value(runtime.workspace_capabilities(|_| true))?;
                     let mut profiles = [
                         runtime.tool_interface_profile("primary", true),
                         runtime.tool_interface_profile("research_worker", true),

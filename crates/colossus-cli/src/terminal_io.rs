@@ -195,11 +195,12 @@ impl ApprovalProvider for TerminalApproval {
                 Ok(None)
             };
         }
-        let content = serde_json::to_string_pretty(&request.content)
+        let (resource, content) = colossus_policy::approval_display_fields(request);
+        let content = serde_json::to_string_pretty(content)
             .map_err(|error| PolicyError::Unavailable(error.to_string()))?;
         let mut details = vec![
             ("Action".into(), request.action.clone()),
-            ("Resource".into(), request.resource.clone()),
+            ("Resource".into(), resource.to_owned()),
             ("Policy".into(), decision.reason.clone()),
             (
                 "Reason — agent-provided".into(),

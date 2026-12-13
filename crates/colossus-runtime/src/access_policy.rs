@@ -37,7 +37,10 @@ pub(super) fn resolve_configured_executable(
         return Ok(Some(path.to_owned()));
     }
     match fs::canonicalize(path) {
-        Ok(path) => Ok(Some(path)),
+        Ok(canonical) => {
+            colossus_sandbox::validate_workspace_runtime_path(path, &canonical)?;
+            Ok(Some(canonical))
+        }
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 && mcp.servers.values().any(|server| {

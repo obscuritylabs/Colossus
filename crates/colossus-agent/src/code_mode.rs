@@ -49,6 +49,19 @@ pub(super) fn validate_offered_cell(
         if !offered.transfer_and_network && call.arguments.get("network").is_some() {
             return Err(invalid("network selection was not offered on this turn"));
         }
+        if let Some(file) = request.input.get("file") {
+            let available = match file["action"].as_str() {
+                Some("readText") => offered.read_file,
+                Some("writeText") => offered.write_file,
+                Some("importFile" | "exportFile") => offered.transfer_files,
+                _ => false,
+            };
+            if !available {
+                return Err(invalid(
+                    "this workspace file action was not offered on this turn",
+                ));
+            }
+        }
         if !offered.text_inputs && request.inputs.is_some() {
             return Err(invalid(
                 "workspace text inputs were not offered on this turn",
@@ -98,9 +111,14 @@ pub(super) fn isolated_workspace_instructions(
         "Use await workspace.writeText(path,text,'overwrite') to replace a file. ",
         "Run a granted executable with await workspace.exec({argv,justification}). ",
         "Use command for shell built-ins. Check exit_code before publishing with ",
-        "await workspace.exportFile(path,path,'overwrite'). Return a short result. ",
+        "await workspace.exportFile(path,path,mode). Use create for new project files. Use overwrite only for unchanged imports or prior exports. Stop on a conflict and preserve both edits. Return a short result. ",
         "For a standalone command, pass argv or command and justification directly with op:'workspace'."
     ));
+    if workspace.is_some_and(|offer| offer.write_file) {
+        instructions.push_str(
+            " A single file action needs no JavaScript. For example, send {op:'workspace',file:{action:'writeText',path:'helper.py',content:'print(42)'}}. ",
+        );
+    }
     if workspace.is_some_and(|offer| offer.text_inputs) {
         instructions.push_str(
             " For source, tests and other literal text, pass file bodies in the inputs array. Use await workspace.writeText(path,workspace.inputs[i],mode) to preserve the text exactly.",
@@ -126,6 +144,9 @@ pub(super) struct OfferedWorkspace {
     target: CodeWorkspaceTarget,
     transfer_and_network: bool,
     text_inputs: bool,
+    read_file: bool,
+    write_file: bool,
+    transfer_files: bool,
 }
 
 pub(super) fn offered_workspace(
@@ -141,12 +162,20 @@ pub(super) fn offered_workspace(
         .find(|d| d.name == CODE_EXEC)?
         .input_schema;
     let targets = schema.pointer("/properties/target/enum")?.as_array()?;
+    let actions = schema
+        .pointer("/properties/file/properties/action/enum")
+        .and_then(Value::as_array);
+    let has =
+        |name: &str| actions.is_some_and(|actions| actions.iter().any(|action| action == name));
     targets
         .contains(&json!(target))
         .then_some(OfferedWorkspace {
             target,
             transfer_and_network: targets.len() == 1,
             text_inputs: schema.pointer("/properties/inputs").is_some(),
+            read_file: has("readText"),
+            write_file: has("writeText"),
+            transfer_files: has("importFile") && has("exportFile"),
         })
 }
 
@@ -184,6 +213,7 @@ fn project_for_target(
                 colossus_tools::add_scoped_workspace_definition(cell, target);
             }
             colossus_tools::add_workspace_text_inputs(cell);
+            colossus_tools::add_workspace_files(cell, eligible, target);
         }
     });
     if matches!(interface, ToolInterface::Hybrid | ToolInterface::CodeOnly)
@@ -196,6 +226,94 @@ fn project_for_target(
 }
 
 impl AgentService {
+    /// Return only bounded interpreter aliases. Discovery never authorizes a child.
+    fn workspace_runtimes(&self, context: &ExecutionContext) -> Vec<String> {
+        self.code_workspace.as_ref().map_or_else(Vec::new, |owner| {
+            owner
+                .runtimes(context)
+                .into_iter()
+                .filter(|alias| {
+                    matches!(alias.as_str(), "node" | "python" | "python3")
+                        || alias.strip_prefix("python3.").is_some_and(|minor| {
+                            (1..=2).contains(&minor.len())
+                                && minor.bytes().all(|c| c.is_ascii_digit())
+                        })
+                })
+                .take(8)
+                .collect()
+        })
+    }
+
+    pub(super) fn append_workspace_guidance(
+        &self,
+        instructions: &mut String,
+        context: &ExecutionContext,
+        offer: Option<OfferedWorkspace>,
+        interface: ToolInterface,
+    ) {
+        let Some(offer) = offer else {
+            if interface == ToolInterface::WorkspaceOnly {
+                instructions.push_str(
+                    "\nThe current workspace is compute-only. No commands or files are available.",
+                );
+            }
+            return;
+        };
+        if offer.target != CodeWorkspaceTarget::Isolated {
+            instructions.push_str("\nOn the acknowledged host, paths are in the project. Use readText and writeText directly. File transfers can only create new copies.");
+            return;
+        }
+        let runtimes = self.workspace_runtimes(context);
+        if runtimes.is_empty() {
+            instructions.push_str("\nNo Node or Python executable alias is advertised. Do not assume either is installed.");
+            return;
+        }
+        instructions
+            .push_str("\nIsolated workspace argv interpreter aliases (subject to approval): ");
+        instructions.push_str(&runtimes.join(", "));
+        instructions.push('.');
+        if cfg!(windows) && runtimes.iter().any(|alias| alias == "node") {
+            instructions.push_str(" For Windows Node helpers explicitly pass --preserve-symlinks --preserve-symlinks-main before the script. Default child-process test isolation is unsupported here. Use --test-isolation=none only when in-process tests are appropriate.");
+        }
+        if runtimes.iter().any(|alias| alias.starts_with("python")) {
+            instructions.push_str(" For standalone Python helpers use -I -B before the script.");
+        }
+    }
+
+    /// Advisory session-independent workspace capabilities for an authenticated
+    /// client. Re-evaluate placement and grants on every run and child request.
+    pub fn workspace_capabilities(&self, allowed: impl Fn(&str) -> bool) -> Vec<&'static str> {
+        if !self.code_mode_available() || !allowed(CODE_EXEC) {
+            return Vec::new();
+        }
+        let context = ExecutionContext::default();
+        let registered = self.tools.list_specs();
+        let has = |name: &str| allowed(name) && registered.iter().any(|tool| tool.name == name);
+        let Some(target) = self.workspace_target(&context).filter(|_| has("shell.run")) else {
+            return vec!["tools.workspace.compute.v1"];
+        };
+        let mut features = match target {
+            CodeWorkspaceTarget::Isolated => vec!["tools.workspace.isolated.v1"],
+            CodeWorkspaceTarget::Host => vec!["tools.workspace.host.v1"],
+        };
+        if has("filesystem.read") {
+            features.push("tools.workspace.read.v1");
+        }
+        if has("filesystem.write") {
+            features.push("tools.workspace.write.v1");
+        }
+        if target == CodeWorkspaceTarget::Isolated {
+            let aliases = self.workspace_runtimes(&context);
+            if aliases.iter().any(|name| name == "node") {
+                features.push("tools.workspace.node.v1");
+            }
+            if aliases.iter().any(|name| name.starts_with("python")) {
+                features.push("tools.workspace.python.v1");
+            }
+        }
+        features
+    }
+
     pub(super) fn project_run_tools(
         &self,
         eligible: &[ModelToolDefinition],
@@ -443,6 +561,8 @@ struct CellProgress {
     operations: u32,
     ordinal: u32,
     settled_children: u32,
+    // Authored by the host after durable child completion. Never include paths or bodies.
+    workspace_effects: Vec<String>,
     terminal: Option<ToolError>,
     // Only static host-authored advice may leave the cell after an uncaught guest error.
     last_catalog_hint: Option<&'static str>,
@@ -516,6 +636,10 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                 }
                 if let Some(offered) = self.run.workspace {
                     help["workspace"] = workspace::help(offered, self.eligible);
+                    if offered.target == CodeWorkspaceTarget::Isolated {
+                        help["workspace"]["interpreters"] =
+                            json!(self.service.workspace_runtimes(self.context));
+                    }
                 }
                 Ok(help)
             }
@@ -542,10 +666,20 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                     description
                 })
             }
-            CodeModeOperation::Call { name, arguments } => self
-                .dispatch_cell_call(name, arguments)
-                .await
-                .map_err(safe_cell_error),
+            CodeModeOperation::Call { name, arguments } => {
+                let action = name
+                    .strip_prefix(workspace::PREFIX)
+                    .and_then(workspace::file_hint);
+                let outcome = self.dispatch_cell_call(name, arguments).await;
+                if let Err(ToolError::Failed(reason)) = &outcome {
+                    self.progress.last_catalog_hint = action;
+                    if reason == "workspace publication conflict" && action.is_some() {
+                        // Stop this batch even if the guest tries to swallow the conflict.
+                        self.progress.terminal = Some(ToolError::Failed(reason.clone()));
+                    }
+                }
+                outcome.map_err(safe_cell_error)
+            }
         };
         match &result {
             Err(ToolError::OutcomeUnknown(reason)) => {
@@ -623,8 +757,14 @@ impl CellProgress {
         output: String,
         budget: Option<&ImageInputBudget>,
     ) -> Result<(String, Vec<ModelImageReference>), ToolError> {
-        let Ok(Value::Object(returned)) = serde_json::from_str::<Value>(&output) else {
-            return Ok((output, Vec::new()));
+        let returned = match serde_json::from_str::<Value>(&output) {
+            Ok(Value::Object(object)) => object,
+            // The evaluator quotes text that could otherwise be confused with
+            // a structured result. Decode once, after release, never as handles.
+            Ok(Value::String(text)) if text.trim_start().starts_with(['[', '{', '"']) => {
+                return Ok((text, Vec::new()));
+            }
+            _ => return Ok((output, Vec::new())),
         };
         let handles = match (
             returned.get("colossus_image_handle"),
@@ -791,6 +931,7 @@ impl CellBroker<'_, '_> {
             gen_ai.tool.call.id = %child.call_id, colossus.code.cell_id = %self.cell_id,
             colossus.code.child_ordinal = self.progress.ordinal
         );
+        let publication = workspace.is_none() && matches!(&operation, ChildOperation::Write(_));
         let executed = async {
             let owner = || {
                 self.service
@@ -847,6 +988,31 @@ impl CellBroker<'_, '_> {
         }))?;
         if let Ok(result) = &executed {
             self.progress.settled_children += 1;
+            let ordinal = self.progress.ordinal;
+            if publication && result.exit_code == 0 {
+                // The transfer owner produced this exact receipt from the authorized bytes.
+                self.progress
+                    .workspace_effects
+                    .push(format!("#{ordinal} published {}", result.output));
+            } else if let Some(target) = workspace {
+                match child.name.as_str() {
+                    "filesystem.write" if result.exit_code == 0 => {
+                        let scope = if target == CodeWorkspaceTarget::Host {
+                            "host"
+                        } else {
+                            "scratch"
+                        };
+                        self.progress
+                            .workspace_effects
+                            .push(format!("#{ordinal} {scope} write"));
+                    }
+                    "shell.run" => self
+                        .progress
+                        .workspace_effects
+                        .push(format!("#{ordinal} command exited {}", result.exit_code)),
+                    _ => {}
+                }
+            }
             self.capture_plan(result, &context).await?;
         }
         let safe_result = ToolResult {

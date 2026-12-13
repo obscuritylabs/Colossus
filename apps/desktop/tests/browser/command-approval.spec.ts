@@ -56,7 +56,7 @@ for (const decision of ["deny", "allow_once", "always_allow"] as const) {
               return {
                 reviewId: "native-review-id",
                 target: "Managed Local",
-                reason: "Host operating system · Code Mode workspace command",
+                reason: "An effect requires explicit approval",
                 canRemember: true,
                 commandContext: {
                   justification: "Check the workspace build.",
@@ -85,7 +85,7 @@ for (const decision of ["deny", "allow_once", "always_allow"] as const) {
       }),
     ).toContainText("COMMAND_TAIL");
     await expect(
-      page.getByText("Host operating system · Code Mode workspace command", {
+      page.getByText("An effect requires explicit approval", {
         exact: true,
       }),
     ).toBeVisible();
@@ -180,6 +180,13 @@ test("stale native review fails closed without confirmation controls", async ({
 for (const commandContext of [
   null,
   {
+    justification: "Check the helper",
+    executable: "node",
+    arguments: ["check.mjs"],
+    workingDirectory: "/scratch",
+    redacted: false,
+  },
+  {
     justification: "Check status",
     executable: "tool",
     arguments: ["[REDACTED]"],
@@ -187,27 +194,53 @@ for (const commandContext of [
     redacted: true,
   },
 ]) {
-  test(`one-time-only review does not offer broad consent: ${commandContext ? "redacted" : "non-command"}`, async ({
+  const label = !commandContext
+    ? "project publication"
+    : commandContext.redacted
+      ? "redacted"
+      : "networked workspace command";
+  const reason = !commandContext
+    ? `Replace project file "src/${"report".repeat(29)}.txt" (42 bytes).`
+    : "Run in the isolated workspace. Access to configured network destinations requested.";
+  test(`one-time-only review does not offer broad consent: ${label}`, async ({
     page,
   }) => {
     await page.addInitScript(
-      (context) =>
+      ({ context, reason }) =>
         Object.assign(window, {
           __TAURI_INTERNALS__: {
             invoke: async () => ({
               reviewId: "review",
               target: "Managed Local",
               commandContext: context,
-              action: "network.http",
-              resource: "https://example.com",
-              reason: "Approval required",
+              action: context ? "process.execute" : "workspace.modify",
+              resource: context
+                ? "configured executable"
+                : "workspace resource",
+              reason,
               canRemember: false,
             }),
           },
         }),
-      commandContext,
+      { context: commandContext, reason },
     );
     await page.goto("/?surface=command-approval");
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 420, height: 600 });
+    for (const preferences of [
+      { theme: "light", palette: "neutral", textSize: "compact" },
+      { theme: "dark", palette: "neutral", textSize: "comfortable" },
+      { theme: "dark", palette: "hacker", textSize: "large" },
+      { theme: "dark", palette: "black", textSize: "large" },
+    ]) {
+      await page.evaluate((values) => {
+        Object.assign(document.documentElement.dataset, values);
+      }, preferences);
+      const surface = page.locator(".command-review-window");
+      expect(
+        await surface.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true);
+    }
     await expect(
       page.getByRole("button", { name: "Allow once", exact: true }),
     ).toBeVisible();
@@ -228,9 +261,14 @@ test("workspace Access settings clear remembered commands", async ({
 }) => {
   await page.addInitScript(() => {
     let count = 3;
+    let callbackId = 0;
     Object.assign(window, {
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
       __TAURI_INTERNALS__: {
+        transformCallback: () => ++callbackId,
         invoke: async (command: string) => {
+          if (command === "plugin:event|listen") return ++callbackId;
+          if (command === "plugin:event|unlisten") return null;
           if (command === "remembered_command_count") return count;
           if (command === "clear_remembered_commands") {
             count = 0;

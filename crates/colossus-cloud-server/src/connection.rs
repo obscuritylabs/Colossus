@@ -160,7 +160,10 @@ impl RuntimeConnection for Connection {
             let proof: colossus_cloud_protocol::ModelInterfaceSupport =
                 decode(&hello.model_interface_support_json)
                     .map_err(|_| Status::invalid_argument("invalid model interface proof"))?;
-            if proof.role_interfaces.len() > 64 || proof.model_tool_calls.len() > 256 {
+            if proof.role_interfaces.len() > 64
+                || proof.model_tool_calls.len() > 256
+                || proof.workspace_capabilities.len() > 5
+            {
                 return Err(Status::invalid_argument("oversized model interface proof"));
             }
             proof
@@ -188,6 +191,7 @@ impl RuntimeConnection for Connection {
                 .capabilities
                 .retain(|cap| cap != colossus_cloud_protocol::CODE_MODE_CAPABILITY);
         }
+        colossus_cloud_protocol::bind_workspace_hints(&mut hello.capabilities, &model_support);
         let resource_enabled = hello
             .capabilities
             .iter()

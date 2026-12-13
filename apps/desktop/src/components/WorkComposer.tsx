@@ -101,6 +101,7 @@ interface WorkComposerProps {
   modelSelection?: ComposerModelSelection;
   toolInterface?: ToolInterface | undefined;
   toolInterfaceProfile?: DesktopToolInterfaceProfile | undefined;
+  workspaceCapabilities?: readonly string[] | undefined;
   onToolInterfaceChange?: ((value: ToolInterface | "") => void) | undefined;
   onModelSelectionChange?:
     ((selection: ComposerModelSelection) => void) | undefined;
@@ -176,6 +177,7 @@ export function WorkComposer({
   modelSelection,
   toolInterface,
   toolInterfaceProfile,
+  workspaceCapabilities,
   onToolInterfaceChange,
   onModelSelectionChange,
   onOpenModelSettings,
@@ -412,6 +414,7 @@ export function WorkComposer({
           {onToolInterfaceChange ? (
             <ToolInterfaceSelect
               compact
+              workspaceCapabilities={workspaceCapabilities}
               value={toolInterface ?? ""}
               onChange={onToolInterfaceChange}
               disabled={

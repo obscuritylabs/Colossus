@@ -2,6 +2,7 @@ use super::*;
 use colossus_contracts::WORKSPACE_TRANSFER_LIMIT;
 
 mod project_transfer;
+pub use project_transfer::with_project_file_version;
 pub(crate) mod publication;
 
 /// Permit-bound filesystem adapter.
@@ -39,7 +40,13 @@ impl EffectExecutor for FilesystemExecutor {
         permit: ExecutionPermit,
     ) -> Result<QuarantinedEffectResult, ExecutionError> {
         let mode = filesystem_mode(&request.action)?;
-        let target = authorized_path(Path::new(&request.resource), mode, permit.obligations())?;
+        let requested = Path::new(&request.resource);
+        let target = authorized_path(requested, mode, permit.obligations()).or_else(|error| {
+            let ancestor = colossus_policy::CodeWorkspacePlacement::missing_write_parent(request)
+                .ok_or(error)?;
+            authorized_path(&ancestor, "write", permit.obligations())?;
+            Ok::<_, ExecutionError>(requested.to_owned())
+        })?;
         let protected = self.protected.snapshot()?;
         protected.check_path(&target)?;
         let mut max_output =

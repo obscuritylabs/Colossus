@@ -209,6 +209,7 @@ impl ModelSelections {
         argument: &str,
         profile: &colossus_contracts::ToolInterfaceProfile,
         research_default: colossus_contracts::ToolInterface,
+        capabilities: &serde_json::Value,
     ) -> Result<HostCommandResult, String> {
         let mut state = self
             .0
@@ -250,6 +251,7 @@ impl ModelSelections {
             "effective": effective,
             "default": profile.default_interface,
             "allowed": profile.allowed_interfaces,
+            "workspace": crate::workspace_summary(capabilities),
             "unavailable_reason": profile.unavailable_reason,
         });
         if research_default != profile.default_interface {
@@ -546,7 +548,13 @@ mod tests {
             unavailable_reason: Some("Restricted by operator".into()),
         };
         selections
-            .tool_interface_command("one", "code-only", &profile, ToolInterface::CodeOnly)
+            .tool_interface_command(
+                "one",
+                "code-only",
+                &profile,
+                ToolInterface::CodeOnly,
+                &json!([]),
+            )
             .unwrap();
         assert_eq!(
             selections.get("one").unwrap().options.tool_interface,
@@ -562,7 +570,13 @@ mod tests {
         );
         assert!(
             selections
-                .tool_interface_command("one", "hybrid", &profile, ToolInterface::CodeOnly)
+                .tool_interface_command(
+                    "one",
+                    "hybrid",
+                    &profile,
+                    ToolInterface::CodeOnly,
+                    &json!([])
+                )
                 .is_err()
         );
         assert_eq!(
@@ -570,7 +584,13 @@ mod tests {
             Some(ToolInterface::CodeOnly)
         );
         let cleared = selections
-            .tool_interface_command("one", "default", &profile, ToolInterface::CodeOnly)
+            .tool_interface_command(
+                "one",
+                "default",
+                &profile,
+                ToolInterface::CodeOnly,
+                &json!(["tools.workspace.isolated.v1", "tools.workspace.python.v1"]),
+            )
             .unwrap();
         let [PresentationBlock::Card { body, .. }] = cleared.document.blocks.as_slice() else {
             panic!("expected selector card");
@@ -582,6 +602,7 @@ mod tests {
             ("Effective", "direct"),
             ("Research default", "code_only"),
             ("Research effective", "code_only"),
+            ("Workspace", "Isolated · Python"),
         ] {
             assert!(
                 rows.iter()

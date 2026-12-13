@@ -168,6 +168,7 @@ pub(crate) struct WorkspaceAction {
     sessions: Arc<ProcessSessions>,
     control: RunControl,
     directory: Option<Arc<RunDirectory>>,
+    pub(crate) project_versions: Arc<TokioMutex<gateway_tool_dispatch::ProjectVersions>>,
 }
 
 impl WorkspaceAction {
@@ -214,6 +215,7 @@ impl GatewayToolExecutor {
             sessions: Arc::clone(sessions),
             control: owner.control.clone(),
             directory: None,
+            project_versions: Arc::clone(&owner.project_versions),
         })
     }
 
@@ -279,6 +281,7 @@ impl GatewayToolExecutor {
             sessions: Arc::clone(sessions),
             control: owner.control.clone(),
             directory,
+            project_versions: Arc::clone(&owner.project_versions),
         }))
     }
 
@@ -322,6 +325,8 @@ impl GatewayToolExecutor {
         result.map_err(|error| {
             if guarded.write_may_have_published.load(Ordering::Acquire) {
                 ToolError::OutcomeUnknown("workspace write may have been published without a released receipt; inspect the destination before retry".into())
+            } else if matches!(&error, GatewayError::RecoverableExecution { code, .. } if code == "workspace_publication_conflict") {
+                ToolError::Failed("workspace publication conflict".into())
             } else {
                 tool_gateway_error(error)
             }

@@ -9,6 +9,14 @@ struct Placement(CodeWorkspaceTarget);
 
 #[async_trait]
 impl colossus_ports::CodeWorkspaceOwner for Placement {
+    fn runtimes(&self, _: &ExecutionContext) -> Vec<String> {
+        vec![
+            "node".into(),
+            "python3.12".into(),
+            "private-path/ignore".into(),
+        ]
+    }
+
     fn target(&self, _: &ExecutionContext) -> Option<CodeWorkspaceTarget> {
         Some(self.0)
     }
@@ -35,6 +43,9 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
         json!({"op":"workspace","code":"return workspace.inputs[0];","inputs":["quote \" and backslash \\ then\nnew line"]}),
         json!({"op":"workspace","argv":["a"],"justification":"test"}),
         json!({"op":"workspace","argv":["a"],"justification":"test","network":true}),
+        json!({"op":"workspace","file":{"action":"writeText","path":"a","content":"print(42)"}}),
+        json!({"op":"workspace","file":{"action":"importFile","from":"d/a","to":"d/a"}}),
+        json!({"op":"workspace","file":{"action":"exportFile","from":"d/a","to":"d/a","mode":"overwrite"}}),
         json!({"op":"workspace","target":"host","command":"test","justification":"test"}),
     ];
     for arguments in valid {
@@ -57,6 +68,13 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
         json!({"op":"workspace","code":format!("/*{}*/", "\r\n".repeat(16000)),"inputs":["\r\n".repeat(14000)]}),
         json!({"op":"workspace","code":"x","inputs":vec![""; 17]}),
         json!({"op":"workspace","target":"ambient","code":"x"}),
+        json!({"op":"workspace","target":"host","file":{"action":"exportFile","from":"x","to":"y"}}),
+        json!({"op":"workspace","file":{"action":"writeText","path":"x","content":"é".repeat(32769)}}),
+        json!({"op":"workspace","file":{"action":"readText","path":"x","content":"bad"}}),
+        json!({"op":"workspace","file":{"action":"exportFile","from":"x","to":"y","mode":"append"}}),
+        json!({"op":"workspace","file":{"action":"exec","argv":["a"],"justification":"test"}}),
+        json!({"op":"workspace","file":{"action":"readText","path":"x"},"network":true}),
+        json!({"op":"workspace","file":{"action":"readText","path":"x"},"code":"return 1"}),
         json!({"op":"workspace","argv":["a"]}),
         json!({"op":"workspace","argv":["a"],"justification":"test","inputs":["x"]}),
         json!({"op":"workspace","argv":["a"],"justification":"  "}),
@@ -72,6 +90,129 @@ fn workspace_envelopes_preserve_the_js_limit_and_exclude_background_and_research
     for arguments in invalid {
         assert!(colossus_tools::code_cell_request(&outer(arguments)).is_err());
     }
+}
+
+#[test]
+fn workspace_file_schema_and_interpreters_are_caller_and_replay_scoped() {
+    let interface = ToolInterface::WorkspaceOnly;
+    let target = CodeWorkspaceTarget::Isolated;
+    let service = with_cells(
+        Arc::new(ScriptedProvider::new(vec![])),
+        Arc::new(WorkspaceChildren::default()),
+        &["shell.run", "filesystem.read"],
+        interface,
+    )
+    .with_code_workspace(Arc::new(Placement(target)));
+    assert!(
+        service
+            .workspace_capabilities(|name| name != CODE_EXEC)
+            .is_empty()
+    );
+    assert_eq!(
+        service.workspace_capabilities(|name| name != "shell.run"),
+        ["tools.workspace.compute.v1"]
+    );
+    assert_eq!(
+        service.workspace_capabilities(|_| true),
+        [
+            "tools.workspace.isolated.v1",
+            "tools.workspace.read.v1",
+            "tools.workspace.node.v1",
+            "tools.workspace.python.v1"
+        ]
+    );
+    let eligible = colossus_tools::model_definitions(service.tools.as_ref());
+    let current = service.project_run_tools(&eligible, interface, &ExecutionContext::default());
+    let mut prior = current.clone();
+    prior[0].input_schema["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    assert!(crate::replay_tools_match(
+        &current,
+        &prior,
+        Some(ProviderReplayToolScope {
+            interface,
+            eligible: &eligible
+        })
+    ));
+    let accepts = |definitions: &[ModelToolDefinition], file: Value| {
+        crate::code_mode::validate_offered_cell(
+            &outer(json!({"op":"workspace","file":file})),
+            crate::code_mode::offered_workspace(definitions, || Some(target)),
+        )
+        .is_ok()
+    };
+    let read = json!({"action":"readText","path":"a"});
+    assert!(accepts(&current, read.clone()));
+    assert!(!accepts(&prior, read));
+    assert!(
+        crate::code_mode::validate_offered_cell(
+            &outer(
+                json!({"op":"workspace","code":"return workspace.inputs[0];","inputs":["literal"]})
+            ),
+            crate::code_mode::offered_workspace(&prior, || Some(target)),
+        )
+        .is_ok()
+    );
+    assert!(!accepts(
+        &current,
+        json!({"action":"writeText","path":"x","content":"x"})
+    ));
+    assert!(!accepts(
+        &current,
+        json!({"action":"importFile","from":"x","to":"x"})
+    ));
+}
+
+#[tokio::test]
+async fn foreground_file_actions_skip_js_and_use_authorized_scoped_children() {
+    let request = |id: &str, file: Value| {
+        turn(vec![ProviderEvent::ToolCallRequested {
+            call_id: id.into(),
+            name: CODE_EXEC.into(),
+            arguments: json!({"op":"workspace","file":file}),
+        }])
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        request(
+            "write",
+            json!({"action":"writeText","path":"x","content":"print(42)"}),
+        ),
+        request("read", json!({"action":"readText","path":"x"})),
+        done(),
+    ]));
+    let children = Arc::new(WorkspaceChildren::default());
+    let target = CodeWorkspaceTarget::Isolated;
+    with_cells(
+        provider.clone(),
+        children.clone(),
+        &["shell.run", "filesystem.read", "filesystem.write"],
+        ToolInterface::WorkspaceOnly,
+    )
+    .with_code_workspace(Arc::new(Placement(target)))
+    .run("primary", "", "Make a file", 3)
+    .await
+    .unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert!(requests[0].instructions.contains("node, python3.12"));
+    assert!(!requests[0].instructions.contains("private-path"));
+    let result = requests[2]
+        .messages
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("read"))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&result.content.plain_text()).unwrap(),
+        json!({"text":"file"})
+    );
+    assert_eq!(
+        *children.0.lock().unwrap(),
+        [
+            ("filesystem.write".into(), Some(target)),
+            ("filesystem.read".into(), Some(target))
+        ]
+    );
 }
 
 #[test]

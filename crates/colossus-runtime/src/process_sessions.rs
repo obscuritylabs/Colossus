@@ -59,6 +59,7 @@ struct RunOwner {
     control: RunControl,
     context: ExecutionContext,
     code_directory: Option<Arc<code_workspace::RunDirectory>>,
+    project_versions: Arc<TokioMutex<gateway_tool_dispatch::ProjectVersions>>,
 }
 
 impl RunOwner {
@@ -480,6 +481,7 @@ impl AgentRunLifecycle for ProcessSessions {
                 control,
                 context: context.clone(),
                 code_directory: None,
+                project_versions: Arc::default(),
             },
         );
         Ok(())

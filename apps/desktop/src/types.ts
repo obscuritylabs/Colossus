@@ -338,6 +338,7 @@ export interface DesktopCapabilities {
   goal?: boolean;
   research?: boolean;
   codeMode?: boolean;
+  workspaceCapabilities?: readonly string[];
   delegation: boolean;
   plugins: boolean;
   pluginSkillSelection?: boolean;

@@ -42,7 +42,8 @@ pub(crate) fn publish(
     leaf: &OsStr,
     bytes: &[u8],
     create: bool,
-) -> Result<(), ExecutionError> {
+    before_commit: impl FnOnce(&File) -> Result<(), ExecutionError>,
+) -> Result<File, ExecutionError> {
     use rustix::fs::{
         AtFlags, Mode, OFlags, RenameFlags, fstat, mkdirat, openat, renameat_with, statat, unlinkat,
     };
@@ -66,6 +67,7 @@ pub(crate) fn publish(
         let published = (|| {
             file.write_all(bytes).map_err(adapter_failure)?;
             file.sync_all().map_err(adapter_failure)?;
+            before_commit(&file)?;
             if !is_owned(&staging, OsStr::new("data"), &file) {
                 return Err(adapter_failure("workspace staging identity changed"));
             }
@@ -85,7 +87,8 @@ pub(crate) fn publish(
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let committed = openat(parent, leaf, flags, Mode::empty())
             .map_err(|_| code_workspace::unconfirmed_write())?;
-        confirm(&file, File::from(committed), bytes)
+        confirm(&file, File::from(committed), bytes)?;
+        Ok(file)
     })();
     let owned_directory = fstat(&staging)
         .ok()
@@ -124,7 +127,8 @@ pub(crate) fn publish(
     leaf: &OsStr,
     bytes: &[u8],
     create: bool,
-) -> Result<(), ExecutionError> {
+    before_commit: impl FnOnce(&File) -> Result<(), ExecutionError>,
+) -> Result<File, ExecutionError> {
     use colossus_windows_native::BoundPath;
     use std::os::windows::fs::OpenOptionsExt as _;
     const GENERIC_READ_WRITE_DELETE: u32 = 0xc001_0000;
@@ -140,6 +144,7 @@ pub(crate) fn publish(
     let published = (|| {
         file.write_all(bytes).map_err(adapter_failure)?;
         file.sync_all().map_err(adapter_failure)?;
+        before_commit(&file)?;
         parent
             .publish_open_file(&file, leaf, !create)
             .map_err(adapter_failure)
@@ -149,7 +154,8 @@ pub(crate) fn publish(
         return Err(error);
     }
     let committed = open_file(parent, leaf).map_err(|_| code_workspace::unconfirmed_write())?;
-    confirm(&file, committed, bytes)
+    confirm(&file, committed, bytes)?;
+    Ok(file)
 }
 
 #[cfg(test)]

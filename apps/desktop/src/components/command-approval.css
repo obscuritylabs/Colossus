@@ -45,6 +45,10 @@
 .command-review-target {
   white-space: pre-wrap;
 }
+.command-review-window > p,
+.approval-card > p {
+  overflow-wrap: anywhere;
+}
 .command-review-scope {
   color: var(--text-secondary);
 }

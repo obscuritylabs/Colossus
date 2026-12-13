@@ -75,7 +75,8 @@ fn approval_view<'a>(
     let mut review = decision.clone();
     review.decision_id = sha256_hex(review.decision_id.as_bytes());
     review.policy_revision = sha256_hex(review.policy_revision.as_bytes());
-    review.reason = "Operator approval is required for this code-cell operation.".into();
+    review.reason = workspace_approval_summary(request)
+        .unwrap_or_else(|| "Operator approval is required for this code-cell operation.".into());
     review.obligations.audit_labels.clear();
     std::borrow::Cow::Owned(review)
 }
