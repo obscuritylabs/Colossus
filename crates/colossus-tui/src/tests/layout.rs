@@ -626,6 +626,51 @@ fn vertical_editing_uses_wrapped_rows_without_splitting_graphemes() {
 }
 
 #[test]
+fn inline_launch_uses_the_same_layout_as_the_requested_viewport() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    state.welcome_visible = true;
+    state.transcript.clear();
+    state.transcript_sources.clear();
+    let height = desired_inline_viewport_height(&state, 80, 24, 0);
+    assert!(height < 24);
+    let mut terminal = Terminal::new(TestBackend::new(80, height)).unwrap();
+    terminal
+        .draw(|frame| render_with_companion(frame, &mut state, 0, ScreenMode::Inline, None, 24))
+        .unwrap();
+    let visible = terminal.backend().to_string();
+    assert!(visible.contains("Inspect capabilities"), "{visible}");
+    assert!(
+        visible.contains("What do you want to work on?"),
+        "{visible}"
+    );
+}
+
+#[test]
+fn welcome_respects_project_name_runtime_and_session_state_at_each_size() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    state.workspace = format!("/work/{}/東京", "project".repeat(18));
+    state.session_saved = false;
+    state.footer.route = "long-route".repeat(20);
+    state.sandbox_profile = "workspace".into();
+    for (width, height) in [(40, 12), (58, 20), (80, 24), (148, 32)] {
+        let rows = welcome_lines(&state, width, height);
+        let text = rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rows.iter().all(|row| row.width() <= width), "{text}");
+        assert!(text.contains("東京"), "{text}");
+        assert!(text.contains("unsaved"), "{text}");
+        assert!(text.contains("workspace"), "{text}");
+        assert!(text.contains("/resume"), "{text}");
+        assert!(!text.contains(" · approv"), "{text}");
+    }
+    assert_eq!(crate::header::workspace_tail("/a/東京", 4), "…京");
+    assert_eq!(crate::header::workspace_tail("/a/e\u{301}", 2), "…e\u{301}");
+}
+
+#[test]
 fn top_bar_keeps_workspace_and_session_separate_from_the_footer() {
     for (width, height, mode, has_header) in [
         (120, 40, ScreenMode::Alternate, true),
@@ -687,11 +732,11 @@ fn top_bar_sanitizes_and_bounds_runtime_labels() {
     let mut source = snapshot();
     source.workspace = "/workspace/".to_owned() + &"long-name".repeat(30) + "\u{1b}[31m\n";
     source.session_id = "019f-test\u{7}session".into();
-    let state = TuiState::from_snapshot(source);
+    let mut state = TuiState::from_snapshot(source);
     for width in [40, 80, 120] {
         let mut terminal = Terminal::new(TestBackend::new(width, HEADER_HEIGHT)).expect("terminal");
         terminal
-            .draw(|frame| render_header(frame, &state, frame.area()))
+            .draw(|frame| render_header(frame, &mut state, frame.area()))
             .expect("header");
         let text = terminal
             .backend()

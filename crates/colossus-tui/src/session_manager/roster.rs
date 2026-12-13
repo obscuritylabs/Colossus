@@ -33,15 +33,19 @@ pub(crate) struct AgentGroup {
     jobs: Vec<Arc<AgentNode>>,
 }
 
-impl AgentGroup {
-    pub(crate) fn new(row: &WorkspaceSessionRow, state: &TuiState) -> Self {
-        let prompts = match state.overlay.as_ref() {
+impl TuiState {
+    pub(crate) fn needs_decision(&self) -> bool {
+        self.prompt_attention().is_some()
+    }
+
+    fn prompt_attention(&self) -> Option<Attention> {
+        let prompts = match self.overlay.as_ref() {
             Some(Overlay::Prompt { request, .. }) => Some(request),
             _ => None,
         };
         let mut approval = false;
         let mut input = false;
-        for prompt in prompts.iter().copied().chain(&state.pending_prompts) {
+        for prompt in prompts.iter().copied().chain(&self.pending_prompts) {
             if prompt.response.is_closed() {
                 continue;
             }
@@ -52,12 +56,18 @@ impl AgentGroup {
                 InteractivePromptKind::Choice | InteractivePromptKind::ModelSelection => {}
             }
         }
-        let attention = match (approval, input) {
+        match (approval, input) {
             (true, true) => Some(Attention::Both),
             (true, false) => Some(Attention::Approval),
             (false, true) => Some(Attention::Input),
             (false, false) => None,
-        };
+        }
+    }
+}
+
+impl AgentGroup {
+    pub(crate) fn new(row: &WorkspaceSessionRow, state: &TuiState) -> Self {
+        let attention = state.prompt_attention();
         let status = if row.status == WorkspaceSessionStatus::Waiting && attention.is_none() {
             if state.is_busy() {
                 WorkspaceSessionStatus::Running

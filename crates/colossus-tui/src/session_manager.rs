@@ -245,6 +245,10 @@ pub(super) fn handle_key(state: &mut TuiState, key: KeyEvent) -> bool {
                 manager.query.pop();
                 manager.reconcile();
             }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                manager.query.clear();
+                manager.reconcile();
+            }
             KeyCode::Char(character)
                 if !key
                     .modifiers

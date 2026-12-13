@@ -2,7 +2,7 @@ use super::*;
 use colossus_contracts::ThemeColor;
 
 pub(super) const FOOTER_HEIGHT: u16 = 1;
-const CHROME_BACKGROUND: ThemeColor = ThemeColor {
+pub(super) const CHROME_BACKGROUND: ThemeColor = ThemeColor {
     red: 27,
     green: 30,
     blue: 34,

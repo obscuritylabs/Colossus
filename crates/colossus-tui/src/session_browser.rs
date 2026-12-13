@@ -431,7 +431,8 @@ pub(super) fn preview_lines(
 }
 
 pub(super) fn list_column_widths(width: u16) -> (u16, u16) {
-    if width >= 48 { (13, 5) } else { (9, 4) }
+    // Leave room for a complete YYYY-MM-DD and a gutter before the count.
+    if width >= 48 { (13, 5) } else { (11, 4) }
 }
 
 pub(super) fn compact_timestamp(value: &str) -> String {
@@ -486,7 +487,8 @@ pub(super) fn relative_activity(timestamp: OffsetDateTime) -> String {
         0..=59 => "just now".into(),
         60..=3_599 => format!("{} min ago", seconds / 60),
         3_600..=86_399 => format!("{} hr ago", seconds / 3_600),
-        86_400..=604_799 => format!("{} days ago", seconds / 86_400),
+        86_400..=172_799 => "1 day ago".into(),
+        172_800..=604_799 => format!("{} days ago", seconds / 86_400),
         _ => timestamp.date().to_string(),
     }
 }

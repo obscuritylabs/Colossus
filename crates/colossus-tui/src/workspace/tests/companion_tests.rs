@@ -5,7 +5,16 @@ fn draw(workspace: &mut Workspace, width: u16) -> (String, Vec<String>) {
     let mut terminal = Terminal::new(TestBackend::new(width, 30)).expect("terminal");
     let (active, companion) = workspace.draw_parts();
     terminal
-        .draw(|frame| render_with_companion(frame, active, 0, ScreenMode::Alternate, companion))
+        .draw(|frame| {
+            render_with_companion(
+                frame,
+                active,
+                0,
+                ScreenMode::Alternate,
+                companion,
+                frame.area().height,
+            )
+        })
         .expect("draw");
     let buffer = terminal.backend().buffer();
     let left = buffer
@@ -24,6 +33,97 @@ fn draw(workspace: &mut Workspace, width: u16) -> (String, Vec<String>) {
 fn press(workspace: &mut Workspace, code: KeyCode) {
     assert!(key(workspace, KeyEvent::new(code, KeyModifiers::NONE)));
     workspace.process_action(host());
+}
+
+fn click_action(workspace: &mut Workspace, action: WorkspaceAction) {
+    let area = workspace
+        .workspace_hits
+        .iter()
+        .find(|(_, target)| *target == action)
+        .expect("visible action")
+        .0;
+    crate::app::handle_mouse(
+        workspace,
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.x,
+            row: area.y,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    workspace.process_action(host());
+}
+
+#[tokio::test]
+async fn header_counts_only_live_background_decisions_including_queued_prompts() {
+    let (mut workspace, _) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    workspace.overlay = Some(Overlay::HistorySearch(HistorySearchState::new(
+        &workspace.history,
+    )));
+    open_snapshot(&mut workspace, "beta");
+    let normal = draw(&mut workspace, 120).0;
+    assert!(normal.contains("F2 Sessions (2 open)"), "{normal}");
+    let (prompt, reply) = approval("PRIVATE DECISION");
+    send(&mut workspace, "alpha", prompt);
+    let waiting = draw(&mut workspace, 120).0;
+    assert!(waiting.contains("F2 Sessions (1 waiting)"), "{waiting}");
+    assert!(!waiting.contains("PRIVATE DECISION"));
+    drop(reply);
+    workspace.sync_rows();
+    assert!(draw(&mut workspace, 120).0.contains("F2 Sessions (2 open)"));
+}
+
+#[tokio::test]
+async fn panel_and_session_search_preserve_the_active_conversation() {
+    let (mut workspace, _) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    workspace.composer.insert("unfinished work");
+    assert!(draw(&mut workspace, 120).0.contains("F1 Hide panel"));
+    let (tx, _) = mpsc::channel(2);
+    crate::app::handle_key(
+        &mut workspace,
+        KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
+        host(),
+        tx,
+        ScreenMode::Alternate,
+    );
+    workspace.process_action(host());
+    let full_width = draw(&mut workspace, 120).0;
+    assert!(full_width.contains("F1 Show panel"));
+    assert!(!full_width.contains("Workspace sessions"));
+    assert!(workspace.agents.area.is_none());
+    assert!(
+        !workspace
+            .workspace_hits
+            .iter()
+            .any(|(_, action)| matches!(action, WorkspaceAction::Switch(_)))
+    );
+    click_action(&mut workspace, WorkspaceAction::ToggleSidebar);
+    assert!(draw(&mut workspace, 120).0.contains("Workspace sessions"));
+    click_action(&mut workspace, WorkspaceAction::Center);
+    assert!(draw(&mut workspace, 80).0.contains("Sessions · 1 open"));
+    click_action(&mut workspace, WorkspaceAction::Search);
+    press(&mut workspace, KeyCode::Char('z'));
+    let empty = draw(&mut workspace, 80).0;
+    assert!(empty.contains("No matching sessions"));
+    assert!(!empty.contains("[a] Archive"));
+    assert!(key(
+        &mut workspace,
+        KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)
+    ));
+    let cleared = draw(&mut workspace, 80).0;
+    assert!(cleared.contains("Sessions · 1 open"));
+    assert!(cleared.contains("Esc Finish search"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.workspace_center);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(!workspace.workspace_center);
+    assert_eq!(workspace.draft(), "unfinished work");
 }
 
 fn send(workspace: &mut Workspace, id: &str, event: HostEvent) {
