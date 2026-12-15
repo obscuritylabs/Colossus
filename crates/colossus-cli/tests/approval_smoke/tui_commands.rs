@@ -188,6 +188,8 @@ fn both_tui_hosts_review_a_code_cells_concrete_child_before_it_writes() {
         fs::write(config, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
 
         let (_worker, terminal) = open_approval_tui(&workspace, &home, worker_host);
+        // Let the TUI finish its initial draw before asking the PTY to resize.
+        terminal.wait("Enter sends");
         terminal.resize(42, 180);
         terminal.wait("Enter sends");
         terminal.command("/tool-interface code-only", "Tool interface");
