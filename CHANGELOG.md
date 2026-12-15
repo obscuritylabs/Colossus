@@ -8,6 +8,40 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
+### Before upgrading
+
+Colossus now rejects configurations that use `policy.kind: opa`. If you use
+Open Policy Agent, [review your access rules and sandbox grants](https://github.com/obscuritylabs/Colossus/blob/v0.17.0/docs/admin/policy.md#migrate-an-older-configuration)
+before replacing the old policy block. Colossus cannot convert external rules
+automatically. Update any scripts that read `external_policy` from the
+effective access report.
+
+<!-- colossus:release-notes base=v0.16.1 -->
+
+### Merged changes
+
+#### Breaking changes
+
+- **policy:** remove Open Policy Agent support — Configurations using policy.kind opa are rejected. Review access rules and sandbox grants before replacing the old policy block. The effective access report no longer includes external\_policy. ([#464](https://github.com/obscuritylabs/Colossus/pull/464))
+
+#### Added
+
+- **code-mode:** chain Desktop visual tools ([#461](https://github.com/obscuritylabs/Colossus/pull/461))
+- **desktop:** redesign workspace navigation, sidebar and tool panels ([#462](https://github.com/obscuritylabs/Colossus/pull/462))
+- **tui:** simplify workspace navigation and group tools with replies ([#463](https://github.com/obscuritylabs/Colossus/pull/463))
+
+#### Fixed
+
+- **http:** enforce response release and bind redirects to the final URL ([#459](https://github.com/obscuritylabs/Colossus/pull/459))
+
+**Source:** [9c7c0a1](https://github.com/obscuritylabs/Colossus/commit/9c7c0a1170ed4b4a6f3a580a8b2cfaadaa4165af)
+
+**Full changelog:** [v0.16.1...v0.17.0](https://github.com/obscuritylabs/Colossus/compare/v0.16.1...v0.17.0)
+
+<!-- /colossus:release-notes -->
+
 ## [0.16.1] - 2026-12-10
 
 <!-- colossus:release-notes base=v0.16.0 -->
