@@ -17,7 +17,14 @@ pub(super) fn render(
     transcript_start: usize,
     screen_mode: ScreenMode,
 ) {
-    render_with_companion(frame, state, transcript_start, screen_mode, None);
+    render_with_companion(
+        frame,
+        state,
+        transcript_start,
+        screen_mode,
+        None,
+        frame.area().height,
+    );
 }
 
 pub(super) fn render_with_companion(
@@ -26,6 +33,7 @@ pub(super) fn render_with_companion(
     transcript_start: usize,
     screen_mode: ScreenMode,
     companion: Option<CompanionView<'_>>,
+    screen_height: u16,
 ) {
     if let Some(recovery) = state.provider_recovery.as_mut() {
         recovery.clear_hit_areas();
@@ -48,7 +56,14 @@ pub(super) fn render_with_companion(
         return;
     }
     state.text_selection.regions.clear();
-    render_content(frame, state, transcript_start, screen_mode, companion);
+    render_content(
+        frame,
+        state,
+        transcript_start,
+        screen_mode,
+        companion,
+        screen_height,
+    );
     state.text_selection.remember(frame.buffer_mut());
 }
 
@@ -58,6 +73,7 @@ fn render_content(
     transcript_start: usize,
     screen_mode: ScreenMode,
     companion: Option<CompanionView<'_>>,
+    screen_height: u16,
 ) {
     let area = frame.area();
     state.agents.area = None;
@@ -207,20 +223,29 @@ fn render_content(
         rows[6].width.saturating_sub(2),
         rows[6].height.saturating_sub(2),
     ));
-    state.transcript_height = usize::from(
+    let height = usize::from(
         rows[0]
             .height
             .saturating_sub(u16::from(state.new_items > 0)),
     );
-    state.transcript_width = usize::from(rows[0].width).max(20);
-    // Use the whole viewport for the welcome breakpoint. Inline sizing uses
-    // that same height, so transient completion cannot reflow the start screen.
+    let width = usize::from(rows[0].width).max(20);
+    let resize = |state: &mut TuiState| {
+        state.transcript_width = width;
+        state.transcript_height = height;
+    };
+    if screen_mode == ScreenMode::Alternate && width != state.transcript_width {
+        state.with_transcript_anchor(resize);
+    } else {
+        resize(state);
+    }
+    // Inline mode draws into a shorter frame. Use the physical screen height
+    // that determined the requested viewport for the welcome breakpoint too.
     render_transcript(
         frame,
         state,
         rows[0],
         transcript_start,
-        usize::from(area.height),
+        usize::from(screen_height),
     );
     if screen_mode == ScreenMode::Alternate {
         render_welcome_mark(frame, state, rows[0]);
@@ -520,7 +545,6 @@ pub(super) fn welcome_lines(state: &TuiState, width: usize, height: usize) -> Ve
     let accent = ratatui_style(palette.assistant_style()).add_modifier(Modifier::BOLD);
     let primary = ratatui_style(palette.user_style()).add_modifier(Modifier::BOLD);
     let secondary = ratatui_style(palette.meta_style());
-    let muted = ratatui_style(palette.meta_style()).add_modifier(Modifier::DIM);
     let ready =
         ratatui_style(palette.tone_style(PresentationTone::Success)).add_modifier(Modifier::BOLD);
     let warning = ratatui_style(palette.warning_style()).add_modifier(Modifier::BOLD);
@@ -553,152 +577,115 @@ pub(super) fn welcome_lines(state: &TuiState, width: usize, height: usize) -> Ve
     let sandbox_profile = sanitize_approval_field(&state.sandbox_profile);
     let approval_mode = sanitize_approval_field(&state.footer.approval_mode);
     let readiness = sanitize_approval_field(&state.footer.status);
-    let session_state = format!("durable · {}", readiness.to_lowercase());
-
-    if !wide_welcome_layout(width, height) {
-        return vec![
-            Line::from(vec![
-                Span::styled(OBSCURITY_LABS_SEGMENT, brand),
-                Span::styled("COLOSSUS", accent),
-            ]),
-            Line::from(Span::styled("What do you want to work on?", primary)),
-            Line::from(Span::styled(truncate_width(&workspace, width), secondary)),
-            Line::from(vec![
-                Span::styled("› ", accent),
-                Span::styled("Build or change something", accent),
-            ]),
-            Line::from(Span::styled("  /plan · /resume · /tools", secondary)),
-            Line::from(Span::styled(
-                truncate_width(
-                    &format!(
-                        "{} · {} · approval {}",
-                        route, sandbox_profile, approval_mode
-                    ),
-                    width,
-                ),
-                muted,
-            )),
-            Line::from(vec![
-                Span::styled("SESSION  ", accent),
-                Span::styled(session_state, ready),
-                Span::styled(" · ", secondary),
-                Span::styled(security_state, security_style),
-            ]),
-        ];
+    let persistence = if state.session_saved {
+        "durable"
+    } else {
+        "unsaved"
+    };
+    let session_state = format!("{persistence} · {}", readiness.to_lowercase());
+    let status_style = if state.session_saved && readiness.eq_ignore_ascii_case("ready") {
+        ready
+    } else {
+        secondary
+    };
+    let wide = wide_welcome_layout(width, height);
+    let roomy = width >= 58 && height >= 20;
+    let inset = if roomy { "  " } else { "" };
+    let inner = width.saturating_sub(inset.len());
+    let mut lines = vec![Line::from(vec![
+        Span::styled(OBSCURITY_LABS_SEGMENT, brand),
+        Span::styled("COLOSSUS", accent),
+        Span::styled(if wide { "    OBSCURITY LABS" } else { "" }, secondary),
+    ])];
+    if roomy {
+        lines.push(Line::default());
     }
-
-    let label_style = muted;
-    let value_style = ratatui_style(palette.user_style());
-    let section_style = value_style.add_modifier(Modifier::BOLD);
-    vec![
-        Line::from(vec![
-            Span::styled(OBSCURITY_LABS_SEGMENT, brand),
-            Span::styled("COLOSSUS", accent),
-            Span::styled("    OBSCURITY LABS", muted),
-        ]),
-        Line::default(),
-        Line::from(Span::styled("What do you want to work on?", primary)),
-        Line::from(Span::styled(truncate_width(&workspace, width), secondary)),
-        Line::default(),
-        welcome_action_line(
-            ">   ",
-            "Build or change something",
-            None,
-            width,
-            section_style,
-            accent,
-            section_style,
-        ),
-        welcome_action_line(
-            "    ",
-            "Plan it first",
-            Some("/plan"),
-            width,
-            secondary,
-            secondary,
-            section_style,
-        ),
-        welcome_action_line(
-            "    ",
-            "Resume recent work",
-            Some("/resume"),
-            width,
-            secondary,
-            secondary,
-            section_style,
-        ),
-        welcome_action_line(
-            "    ",
-            "Inspect capabilities",
-            Some("/tools"),
-            width,
-            secondary,
-            secondary,
-            section_style,
-        ),
-        Line::default(),
-        welcome_status_row(
+    lines.push(Line::styled("What do you want to work on?", primary));
+    lines.push(Line::styled(
+        crate::header::workspace_tail(&workspace, inner),
+        secondary,
+    ));
+    if roomy {
+        lines.push(Line::default());
+        for (key, label) in [
+            ("Prompt", "Build or change something"),
+            ("/plan", "Plan it first"),
+            ("/resume", "Resume recent work"),
+            ("/tools", "Inspect capabilities"),
+        ] {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{key:<12}"), primary),
+                Span::styled(label, if key == "Prompt" { accent } else { secondary }),
+            ]));
+        }
+        lines.push(Line::default());
+    } else {
+        lines.push(Line::styled("› Build or change something", accent));
+        lines.push(Line::styled("/plan · /resume · /tools", primary));
+    }
+    if wide {
+        lines.push(welcome_status_row(
             "RUNTIME",
             &route,
-            value_style,
-            Some(("SANDBOX", &sandbox_profile, value_style)),
-            width,
-            label_style,
-        ),
-        welcome_status_row(
+            accent,
+            Some(("SANDBOX", &sandbox_profile, accent)),
+            inner,
+            secondary,
+        ));
+        lines.push(welcome_status_row(
             "APPROVAL",
             &approval_mode,
-            value_style,
-            Some(("SESSION", &session_state, ready)),
-            width,
-            label_style,
-        ),
-        welcome_status_row(
+            accent,
+            Some(("SESSION", &session_state, status_style)),
+            inner,
+            secondary,
+        ));
+        lines.push(welcome_status_row(
             "SECURITY",
             &security_state,
             security_style,
             None,
-            width,
-            label_style,
-        ),
-    ]
+            inner,
+            secondary,
+        ));
+    } else {
+        // Approval already has a reserved place in the footer. Give both runtime
+        // and sandbox their own width here, even when a route is very long.
+        let available = inner.saturating_sub(3);
+        let sandbox = truncate_width_with_ellipsis(
+            &sandbox_profile,
+            available.saturating_sub(12).max(available / 2),
+        );
+        let route_width = available.saturating_sub(UnicodeWidthStr::width(sandbox.as_str()));
+        lines.push(Line::styled(
+            format!(
+                "{} · {sandbox}",
+                truncate_width_with_ellipsis(&route, route_width)
+            ),
+            secondary,
+        ));
+        let label = if inner >= 52 { "Session  " } else { "" };
+        let status_width = inner.saturating_sub(label.len() + 3 + security_state.len());
+        lines.push(Line::from(vec![
+            Span::styled(label, secondary),
+            Span::styled(
+                truncate_width_with_ellipsis(&session_state, status_width),
+                status_style,
+            ),
+            Span::styled(" · ", secondary),
+            Span::styled(security_state, security_style),
+        ]));
+    }
+    if roomy {
+        for line in &mut lines {
+            line.spans.insert(0, Span::raw(inset));
+        }
+    }
+    lines
 }
 
 fn wide_welcome_layout(width: usize, height: usize) -> bool {
     width >= WIDE_WELCOME_MIN_WIDTH && height >= WIDE_WELCOME_MIN_HEIGHT
-}
-
-fn welcome_action_line(
-    prefix: &str,
-    label: &str,
-    shortcut: Option<&str>,
-    width: usize,
-    prefix_style: Style,
-    text_style: Style,
-    shortcut_style: Style,
-) -> Line<'static> {
-    let left = format!("{prefix}{label}");
-    let shortcut_column = width.min(48);
-    let gap = shortcut.map_or(0, |shortcut| {
-        shortcut_column
-            .saturating_sub(UnicodeWidthStr::width(left.as_str()))
-            .max(1)
-            .min(
-                width.saturating_sub(
-                    UnicodeWidthStr::width(left.as_str())
-                        .saturating_add(UnicodeWidthStr::width(shortcut)),
-                ),
-            )
-    });
-    let mut spans = vec![
-        Span::styled(prefix.to_owned(), prefix_style),
-        Span::styled(label.to_owned(), text_style),
-    ];
-    if let Some(shortcut) = shortcut {
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled(shortcut.to_owned(), shortcut_style));
-    }
-    Line::from(spans)
 }
 
 fn welcome_status_row(
@@ -710,22 +697,31 @@ fn welcome_status_row(
     label_style: Style,
 ) -> Line<'static> {
     let label_width = 10;
-    let left_label = format!("// {left_label:<label_width$}");
+    let right_column = width / 2;
+    let left_room = if right.is_some() {
+        right_column.saturating_sub(2)
+    } else {
+        width
+    };
+    let left = truncate_width_with_ellipsis(left_value, left_room.saturating_sub(label_width + 3));
     let mut spans = vec![
-        Span::styled(left_label.clone(), label_style),
-        Span::styled(left_value.to_owned(), left_value_style),
+        Span::styled(format!("// {left_label:<label_width$}"), label_style),
+        Span::styled(left, left_value_style),
     ];
-    if let Some((right_label, right_value, right_value_style)) = right {
-        let left_width = UnicodeWidthStr::width(left_label.as_str())
-            .saturating_add(UnicodeWidthStr::width(left_value));
-        let right_column = width.min(48);
-        let gap = right_column.saturating_sub(left_width).max(3);
-        spans.push(Span::raw(" ".repeat(gap)));
+    if let Some((right_label, right_value, right_style)) = right {
+        let used: usize = spans.iter().map(Span::width).sum();
+        spans.push(Span::raw(" ".repeat(right_column.saturating_sub(used))));
         spans.push(Span::styled(
             format!("// {right_label:<label_width$}"),
             label_style,
         ));
-        spans.push(Span::styled(right_value.to_owned(), right_value_style));
+        spans.push(Span::styled(
+            truncate_width_with_ellipsis(
+                right_value,
+                width.saturating_sub(right_column + label_width + 3),
+            ),
+            right_style,
+        ));
     }
     Line::from(spans)
 }
@@ -781,6 +777,40 @@ struct TranscriptImagePlacement {
     digest: String,
 }
 
+/// Consult the transcript, not just this slice. Inline history can commit
+/// commentary, each tool and the final reply in separate draws.
+fn compact_tool(state: &TuiState, index: usize) -> Option<&TranscriptRenderSource> {
+    if state.preferences.events_mode != colossus_contracts::EventDisplayMode::Compact {
+        return None;
+    }
+    state
+        .transcript_sources
+        .get(index)?
+        .as_ref()
+        .filter(|source| {
+            source.inspectable()
+                && matches!(
+                    state.transcript[index].document.blocks.first(),
+                    Some(PresentationBlock::Text(_))
+                )
+        })
+}
+
+fn continues_reply(state: &TuiState, index: usize) -> bool {
+    // Only cross adjacent tool rows. A user, command, system error or a
+    // separate assistant message starts its own block.
+    let mut start = index;
+    while start > 0 && compact_tool(state, start - 1).is_some() {
+        start -= 1;
+    }
+    start != index
+        && start > 0
+        && matches!(
+            state.transcript[start - 1].kind,
+            TranscriptKind::Assistant | TranscriptKind::User
+        )
+}
+
 fn transcript_lines_range_with_images(
     state: &TuiState,
     width: usize,
@@ -805,9 +835,14 @@ fn transcript_lines_range_with_images(
         if entry.document.is_empty() {
             continue;
         }
-        if (visible_entries > 0 || leading_separator)
-            && state.preferences.transcript_density
-                == colossus_contracts::TranscriptDensity::Comfortable
+        let comfortable = state.preferences.transcript_density
+            == colossus_contracts::TranscriptDensity::Comfortable;
+        let compact = compact_tool(state, entry_index);
+        let previous = entry_index.checked_sub(1);
+        let adjacent_tool = previous.is_some_and(|index| compact_tool(state, index).is_some());
+        if comfortable
+            && (visible_entries > 0 || leading_separator)
+            && !(compact.is_some() && adjacent_tool)
         {
             lines.push(Line::default());
         }
@@ -817,33 +852,39 @@ fn transcript_lines_range_with_images(
             .get(entry_index)
             .and_then(Option::as_ref)
             .is_some_and(TranscriptRenderSource::inspectable);
+        if let Some(source) = compact
+            && let Some(PresentationBlock::Text(summary)) = entry.document.blocks.first()
+        {
+            if comfortable
+                && previous
+                    .is_some_and(|index| state.transcript[index].kind == TranscriptKind::User)
+            {
+                lines.push(Line::styled(
+                    "● Colossus",
+                    ratatui_style(palette.assistant_style()).add_modifier(Modifier::BOLD),
+                ));
+            }
+            tool_placements.push((lines.len(), entry_index));
+            // Render only the already bounded summary. Keep long results behind inspection.
+            let style = if entry.kind == TranscriptKind::Error {
+                palette.error_style()
+            } else {
+                palette.tool_style()
+            };
+            let indent = if comfortable { "  " } else { "" };
+            let row = truncate_width_with_ellipsis(
+                &format!("{indent}▸ {} {summary}", source.status_marker()),
+                width,
+            );
+            let split = row.find(" · ").unwrap_or(row.len());
+            lines.push(Line::from(vec![
+                Span::styled(row[..split].to_owned(), ratatui_style(style)),
+                Span::styled(row[split..].to_owned(), ratatui_style(palette.meta_style())),
+            ]));
+            continue;
+        }
         if inspectable {
             tool_placements.push((lines.len(), entry_index));
-            if state.preferences.events_mode == colossus_contracts::EventDisplayMode::Compact {
-                // Summaries were bounded once at ingestion. Never reformat the raw source
-                // or clone a large document just to paint a collapsed event row.
-                if let Some(PresentationBlock::Text(summary)) = entry.document.blocks.first() {
-                    let style = if entry.kind == TranscriptKind::Error {
-                        palette.error_style()
-                    } else {
-                        palette.tool_style()
-                    };
-                    lines.push(Line::from(Span::styled(
-                        truncate_width_with_ellipsis(
-                            &format!(
-                                "▸ {} {summary}",
-                                state.transcript_sources[entry_index]
-                                    .as_ref()
-                                    .expect("tool source")
-                                    .status_marker()
-                            ),
-                            width,
-                        ),
-                        ratatui_style(style),
-                    )));
-                    continue;
-                }
-            }
         }
         let (marker, label) = match entry.kind {
             TranscriptKind::User => ("›", "You"),
@@ -864,14 +905,15 @@ fn transcript_lines_range_with_images(
             .blocks
             .first()
             .is_some_and(|block| matches!(block, PresentationBlock::Card { .. }));
-        let show_label = state.preferences.transcript_density
-            == colossus_contracts::TranscriptDensity::Comfortable
+        let indent_body = comfortable
             && !(has_semantic_heading
                 && matches!(
                     entry.kind,
                     TranscriptKind::Tool | TranscriptKind::Command | TranscriptKind::Error
                 ));
-        if show_label {
+        if indent_body
+            && !(entry.kind == TranscriptKind::Assistant && continues_reply(state, entry_index))
+        {
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{marker} "),
@@ -883,7 +925,7 @@ fn transcript_lines_range_with_images(
                 ),
             ]));
         }
-        let content_width = width.saturating_sub(if show_label { 2 } else { 0 }).max(1);
+        let content_width = width.saturating_sub(if indent_body { 2 } else { 0 }).max(1);
         let (rendered, images) = if state.security_posture_entry == Some(entry_index) {
             (security_posture_lines(state, content_width), Vec::new())
         } else {
@@ -899,12 +941,12 @@ fn transcript_lines_range_with_images(
         image_placements.extend(images.into_iter().map(|(line, digest)| {
             TranscriptImagePlacement {
                 line: rendered_start.saturating_add(line),
-                indent: usize::from(show_label) * 2,
+                indent: usize::from(indent_body) * 2,
                 digest,
             }
         }));
         lines.extend(rendered.into_iter().map(|mut line| {
-            if show_label && !line.spans.is_empty() {
+            if indent_body && !line.spans.is_empty() {
                 line.spans
                     .insert(0, Span::styled("  ", ratatui_style(palette.meta_style())));
             }
@@ -1148,8 +1190,17 @@ pub(super) fn render_completion_menu(frame: &mut Frame<'_>, state: &TuiState, ar
         CompletionKind::Command => "Commands",
         CompletionKind::Skill => "Skills",
     };
-    let title = format!(" {label} · {} ", candidates.len());
-    let controls = " ↑/↓ select · Tab accept ";
+    let title = if candidates.len() > visible_rows {
+        format!(
+            " {label} · {}   Showing {}–{} ",
+            candidates.len(),
+            first + 1,
+            first + visible_candidates.len()
+        )
+    } else {
+        format!(" {label} · {} ", candidates.len())
+    };
+    let controls = " ↑/↓ select · Tab accept · Esc hide ";
     let desired_content_width =
         2 + command_width + usize::from(description_width > 0) * (2 + description_width);
     let desired_width = (desired_content_width + 2)
@@ -1179,33 +1230,47 @@ pub(super) fn render_completion_menu(frame: &mut Frame<'_>, state: &TuiState, ar
     let description_column_width = available_after_marker
         .saturating_sub(command_column_width)
         .saturating_sub(2);
-    let description_style = ratatui_style(palette.meta_style()).add_modifier(Modifier::DIM);
+    let description_style = ratatui_style(palette.meta_style());
+    let highlight = browser_selection_style(&palette);
     let lines = visible_candidates
         .into_iter()
         .map(|(index, candidate)| {
             let is_selected = index == selected;
             let marker = if is_selected { "› " } else { "  " };
             let style = if is_selected {
-                ratatui_style(candidate_style).add_modifier(Modifier::BOLD)
+                highlight
             } else {
                 ratatui_style(candidate_style)
             };
-            let command = truncate_width(candidate, command_column_width);
+            let command = truncate_width_with_ellipsis(candidate, command_column_width);
+            let pad = command_column_width.saturating_sub(UnicodeWidthStr::width(command.as_str()));
             let mut spans = vec![
                 Span::styled(marker, style),
-                Span::styled(format!("{command:<command_column_width$}"), style),
+                Span::styled(command, style),
+                Span::raw(" ".repeat(pad)),
             ];
             if show_descriptions {
                 spans.push(Span::raw("  "));
                 spans.push(Span::styled(
-                    truncate_width(
+                    truncate_width_with_ellipsis(
                         command_description(candidate).unwrap_or_default(),
                         description_column_width,
                     ),
-                    description_style,
+                    if is_selected {
+                        highlight
+                    } else {
+                        description_style
+                    },
                 ));
             }
-            Line::from(spans)
+            let mut line = Line::from(spans);
+            if is_selected {
+                line.push_span(Span::raw(
+                    " ".repeat(content_width.saturating_sub(line.width())),
+                ));
+                line = line.style(highlight);
+            }
+            line
         })
         .collect::<Vec<_>>();
     frame.render_widget(Clear, menu_area);
@@ -1213,7 +1278,11 @@ pub(super) fn render_completion_menu(frame: &mut Frame<'_>, state: &TuiState, ar
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(title)
+                .border_style(ratatui_style(palette.meta_style()))
+                .title(Span::styled(
+                    title,
+                    ratatui_style(palette.user_style()).add_modifier(Modifier::BOLD),
+                ))
                 .title_bottom(Span::styled(controls, ratatui_style(palette.meta_style()))),
         ),
         menu_area,

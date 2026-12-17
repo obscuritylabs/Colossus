@@ -13,9 +13,8 @@ pub fn resolve_access(
     action_descriptors: impl IntoIterator<Item = ActionDescriptor>,
     tool_descriptors: impl IntoIterator<Item = ToolDescriptor>,
     context: &AccessContext,
-    external_policy: bool,
 ) -> Result<AccessResolution, AccessError> {
-    validate_config(config, external_policy)?;
+    validate_config(config)?;
     let mut actions = BTreeMap::new();
     for descriptor in action_descriptors {
         let name = descriptor.name.clone();
@@ -56,9 +55,7 @@ pub fn resolve_access(
     let resolved_actions = actions
         .values()
         .map(|descriptor| {
-            let (decision, reason) = if external_policy {
-                (AccessDecision::ExternalPolicy, "external policy")
-            } else if deny.contains(&descriptor.name) {
+            let (decision, reason) = if deny.contains(&descriptor.name) {
                 (AccessDecision::Deny, "explicit deny")
             } else if approval.contains(&descriptor.name) {
                 (AccessDecision::RequireApproval, "explicit approval")
@@ -209,7 +206,6 @@ pub fn resolve_access(
     resolved_tools.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(AccessResolution {
         profile: config.profile,
-        external_policy,
         tools: resolved_tools,
         actions: resolved_actions,
     })

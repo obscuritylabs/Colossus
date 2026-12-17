@@ -347,25 +347,22 @@ fn compile_plugin_extensions(
 }
 
 pub(super) struct PluginScopedPolicy {
-    inner: Arc<dyn PolicyDecisionPoint>,
+    inner: BuiltInPolicy,
     skill_roots: BTreeMap<String, PathBuf>,
-    builtin_policy: bool,
     configuration: PluginsConfig,
     store: Option<Arc<PluginStore>>,
 }
 
 impl PluginScopedPolicy {
     pub(super) fn new(
-        inner: Arc<dyn PolicyDecisionPoint>,
+        inner: BuiltInPolicy,
         skill_roots: BTreeMap<String, PathBuf>,
-        builtin_policy: bool,
         configuration: PluginsConfig,
         store: Option<Arc<PluginStore>>,
     ) -> Self {
         Self {
             inner,
             skill_roots,
-            builtin_policy,
             configuration,
             store,
         }
@@ -400,7 +397,7 @@ impl PolicyDecisionPoint for PluginScopedPolicy {
                 decision.reason =
                     "Explicit approval is required to accept unsigned plugin content".into();
             }
-            if self.builtin_policy && decision.outcome != DecisionOutcome::Deny {
+            if decision.outcome != DecisionOutcome::Deny {
                 let paths = plugin_management::management_paths(
                     &operation,
                     &self.configuration,
@@ -449,13 +446,10 @@ impl PolicyDecisionPoint for PluginScopedPolicy {
                 .iter()
                 .find(|restriction| restriction.action == request.action)
             {
-                if self.builtin_policy {
-                    decision.obligations.filesystem = restriction.filesystem.clone();
-                    decision.obligations.allowed_environment =
-                        restriction.allowed_environment.clone();
-                    decision.obligations.network_destinations =
-                        restriction.network_destinations.clone();
-                }
+                decision.obligations.filesystem = restriction.filesystem.clone();
+                decision.obligations.allowed_environment = restriction.allowed_environment.clone();
+                decision.obligations.network_destinations =
+                    restriction.network_destinations.clone();
             } else {
                 decision.outcome = DecisionOutcome::Deny;
             }

@@ -533,6 +533,10 @@ impl Workspace {
             WorkspaceAction::Switch(id) if self.showing_agents() => self.switch(&id),
             WorkspaceAction::Switch(id) => self.open(Some(id), host),
             WorkspaceAction::New => self.open(None, host),
+            WorkspaceAction::Search => self.active.workspace_manager.searching = true,
+            WorkspaceAction::ToggleSidebar => {
+                self.active.sidebar_hidden = !self.active.sidebar_hidden;
+            }
             WorkspaceAction::Browse => {
                 self.invalidate_catalog();
                 self.active.workspace_center = true;
@@ -564,6 +568,7 @@ impl Workspace {
                     self.active.workspace_center = false;
                 } else if self.can_pin(&id) {
                     self.companion_id = Some(id);
+                    self.active.sidebar_hidden = false;
                     self.active.workspace_center = false;
                 }
             }
@@ -728,6 +733,11 @@ impl Workspace {
             })
             .collect();
         self.active.workspace_sessions = rows;
+        self.active.background_decisions = self
+            .background
+            .values()
+            .filter(|state| state.needs_decision())
+            .count();
         self.update_manager();
     }
 

@@ -45,7 +45,6 @@ async fn scratch_grant_requires_matching_live_placement_action_and_project_autho
     };
     assert_eq!(grants(&request, original.clone()), original.filesystem);
     with_code_workspace(ConfinedRoot::bind(&root).unwrap(), project.clone(), async {
-        assert_eq!(opa_input(&request)["code_workspace"]["root"], json!(root));
         assert_eq!(
             grants(&request, original.clone()).last().unwrap().root,
             root.to_str().unwrap()
@@ -56,10 +55,8 @@ async fn scratch_grant_requires_matching_live_placement_action_and_project_autho
         let mut wrong = request.clone();
         wrong.resource = project.join("other").display().to_string();
         assert_eq!(grants(&wrong, original.clone()), original.filesystem);
-        assert!(opa_input(&wrong).get("code_workspace").is_none());
         let restored = serde_json::from_value(serde_json::to_value(&request).unwrap()).unwrap();
         assert_eq!(grants(&restored, original.clone()), original.filesystem);
-        assert!(opa_input(&restored).get("code_workspace").is_none());
 
         let mut nested = request.clone();
         nested.resource = root.join("src/missing/report").display().to_string();

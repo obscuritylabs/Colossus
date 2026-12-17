@@ -207,14 +207,11 @@ fn composer_hint(
     if let Some(tokens) = state.next_prompt.auxiliary_tokens {
         hints.push(format!("Prediction {tokens} tokens"));
     }
-    if state.dictation.port.is_some() {
-        hints.push("F4 dictation".to_owned());
-    }
     if state.preferences.multiline {
         hints.push("Enter newline".to_owned());
     } else {
         hints.push(
-            if width >= 64 {
+            if width >= 86 {
                 "Shift+Enter / Ctrl+J newline"
             } else {
                 "Ctrl+J newline"
@@ -223,10 +220,15 @@ fn composer_hint(
         );
     }
     let draft_rows = layout.cursor_stops.last().map_or(1, |stop| stop.row + 1);
+    if state.structured_completion_context().is_none() {
+        hints.push("/ commands".to_owned());
+    }
+    if state.dictation.port.is_some() {
+        hints.push("F4 dictation".to_owned());
+    }
     if state.composer.has_edit_history() {
         hints.push("Ctrl+Z/Y undo/redo".to_owned());
     }
-    hints.push("F6 select text".to_owned());
     if draft_rows > visible_rows {
         hints.insert(0, format!("row {}/{}", layout.cursor_row + 1, draft_rows));
     }
@@ -246,9 +248,9 @@ fn composer_hint(
         }
     }
     hints.extend([
-        "/ commands".to_owned(),
         "@ skills".to_owned(),
         "Ctrl+R history".to_owned(),
+        "F6 select text".to_owned(),
     ]);
     if let Some(notice) = state.support_report.notice() {
         hints.insert(0, notice.to_owned());

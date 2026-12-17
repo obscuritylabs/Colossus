@@ -364,8 +364,14 @@ fn render_current_agents(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect
     let mut status = state.sidebar.lines(width, palette);
     let details = status.split_off(status.len().min(3));
     lines.extend(status);
+    if !lines.is_empty() && inner.height as usize > lines.len() + nodes.len() + details.len() + 2 {
+        lines.push(Line::default());
+    }
     lines.extend([
-        Line::from(Span::styled(heading, muted.add_modifier(Modifier::BOLD))),
+        Line::styled(
+            heading,
+            ratatui_style(palette.assistant_style()).add_modifier(Modifier::BOLD),
+        ),
         agent_line(
             "",
             "●",

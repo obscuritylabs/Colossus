@@ -21,7 +21,7 @@ Start with the operational layer that matches your job:
 - [Configuration recipes](configuration.md) for a safe, inspectable baseline.
 - [Providers and routing](providers-routing.md) for hosted or local models.
 - [Access and approvals](access-and-approvals.md) for tool visibility and effect decisions.
-- [Policy and OPA](policy-opa.md) for local or remote authorization.
+- [Built-in policy](policy.md) for checking action decisions and result release.
 - [Sandbox](sandbox.md) for filesystem, process, and network containment.
 - [Storage and worker](storage-worker.md) for the canonical journal and multi-client use.
 - [Audit, telemetry, and recovery](audit-telemetry-recovery.md) for evidence and incidents.

@@ -78,6 +78,72 @@ fn scroll_to(state: &mut TuiState, marker: &str) {
 }
 
 #[test]
+fn hiding_and_restoring_the_panel_keeps_the_same_entry_at_the_top() {
+    let mut state = state();
+    state
+        .workspace_sessions
+        .push(crate::workspace_view::WorkspaceSessionRow {
+            id: state.session_id.clone(),
+            title: "Active".into(),
+            status: crate::workspace_view::WorkspaceSessionStatus::Ready,
+            unread: 0,
+        });
+    for i in 0..24 {
+        text_entry(
+            &mut state,
+            format!("Message {i:02} {}", "some more words ".repeat(13)),
+        );
+    }
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    let mut draw = |state: &mut TuiState| {
+        terminal
+            .draw(|frame| render(frame, state, 0, ScreenMode::Alternate))
+            .unwrap();
+    };
+    draw(&mut state);
+    scroll_to(&mut state, "Message 08");
+    for hidden in [true, false] {
+        state.sidebar_hidden = hidden;
+        draw(&mut state);
+        assert_eq!(state.transcript_width == 120, hidden);
+        assert!(top_row(&state).contains("Message 08"));
+    }
+}
+
+#[test]
+fn compact_tools_stay_with_their_reply_across_incremental_draws() {
+    let mut state = state();
+    state.append_entry(user_entry("First request", TranscriptKind::User));
+    text_entry(&mut state, "First thought".into());
+    file_result(&mut state, "first private detail".into());
+    file_result(&mut state, "second private detail".into());
+    text_entry(&mut state, "What I found".into());
+    state.append_entry(user_entry("Next request", TranscriptKind::User));
+    file_result(&mut state, "third private detail".into());
+    text_entry(&mut state, "Second answer".into());
+    let lines = rows(&state);
+    let text = lines.join("\n");
+    assert_eq!(text.matches("● Colossus").count(), 2, "{text}");
+    assert_eq!(text.matches("Read file").count(), 3, "{text}");
+    assert!(!text.contains("private detail"));
+    let tools: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| row.contains("Read file").then_some(i))
+        .collect();
+    assert_eq!(tools[0] + 1, tools[1]);
+    assert!(lines[tools[0]].starts_with("  ▸"));
+    assert_eq!(lines[tools[2] - 1], "● Colossus");
+    let incremental: Vec<_> = (0..state.transcript.len())
+        .flat_map(|i| crate::render::transcript_lines_range(&state, 80, i, i + 1, i > 0))
+        .map(|line| line.to_string())
+        .collect();
+    assert_eq!(lines, incremental);
+    text_entry(&mut state, "Separate message".into());
+    assert_eq!(rows(&state).join("\n").matches("● Colossus").count(), 3);
+}
+
+#[test]
 fn event_toggle_expands_inline_and_preserves_session_work_and_draft() {
     let mut state = state();
     file_result(&mut state, "INLINE_CONTENT_MARKER".into());

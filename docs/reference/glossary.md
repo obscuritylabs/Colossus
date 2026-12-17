@@ -33,7 +33,7 @@ type: reference
 | Projection | Disposable, rebuildable read model derived from canonical events |
 | Quarantine | Private adapter output held until any required post-effect policy allows release |
 | Role | Named model use such as `primary`, `context_summarizer`, or `research_worker` |
-| Safety Kernel | Non-bypassable local validation independent of built-in policy or OPA |
+| Safety Kernel | Local checks every effect must pass even after policy approval |
 | Session | Durable conversation identity and canonical message stream |
 | Skill | Declarative instructions and bounded resources; never executable on activation |
 | Tool | Strict JSON-Schema operation visible to the model in the current run |

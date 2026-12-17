@@ -69,7 +69,7 @@ model output.
 | `support` | Save a local support report without opening a workspace or connecting to a worker |
 | `config` | Create and inspect strict YAML configuration |
 | `audit` | Verify, inspect, anchor, and export journal evidence |
-| `policy` | Diagnose built-in or OPA policy |
+| `policy` | Check [built-in policy](../admin/policy.md) readiness and revision |
 | `projection` | Inspect, drain, or rebuild disposable projections |
 | `state` | Diagnose canonical storage, lease, repositories, and projection readiness |
 | `sandbox` | Diagnose native, OCI, or platform isolation |

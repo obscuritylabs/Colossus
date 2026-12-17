@@ -9,6 +9,7 @@ pub(super) struct BrowserHeader<'a> {
 }
 
 pub(super) struct BrowserAreas {
+    pub(super) search: Rect,
     pub(super) list: Rect,
     pub(super) preview: Option<Rect>,
     pub(super) controls: Rect,
@@ -72,9 +73,13 @@ pub(super) fn render_browser_shell(
     } else {
         (rows[0], None)
     };
-    let left_rows = Layout::vertical([Constraint::Length(4), Constraint::Min(1)]).split(left);
-    render_browser_header(frame, palette, &header, left_rows[0]);
+    // Leave room for more than one result even in a 40×12 terminal.
+    let header_height = if left.height < 10 { 2 } else { 4 };
+    let left_rows =
+        Layout::vertical([Constraint::Length(header_height), Constraint::Min(1)]).split(left);
+    let search = render_browser_header(frame, palette, &header, left_rows[0]);
     BrowserAreas {
+        search,
         list: left_rows[1],
         preview,
         controls: rows[1],
@@ -86,7 +91,7 @@ fn render_browser_header(
     palette: &TerminalPalette,
     header: &BrowserHeader<'_>,
     area: Rect,
-) {
+) -> Rect {
     let title = format!("{} · {}", header.title, header.count);
     let title = if UnicodeWidthStr::width(title.as_str()) <= usize::from(area.width) {
         title
@@ -117,19 +122,18 @@ fn render_browser_header(
         tail.reverse();
         format!("/ {}", tail.concat())
     };
-    let y = area.y.saturating_add(2);
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            search.clone(),
-            ratatui_style(if header.search_active {
-                palette.user_style()
-            } else {
-                palette.meta_style()
-            }),
-        )),
-        Rect::new(area.x, y, area.width, 1),
+    let y = area.y.saturating_add(if area.height >= 4 { 2 } else { 1 });
+    let field = Rect::new(area.x, y, area.width, u16::from(area.height >= 2));
+    let style = chrome_text_style(
+        if header.search_active {
+            palette.user_style()
+        } else {
+            palette.meta_style()
+        },
+        crate::footer::CHROME_BACKGROUND,
     );
-    if header.search_active && area.width > 0 && area.height > 2 {
+    frame.render_widget(Paragraph::new(search.as_str()).style(style), field);
+    if header.search_active && !field.is_empty() {
         frame.set_cursor_position(Position::new(
             area.x.saturating_add(
                 u16::try_from(UnicodeWidthStr::width(search.as_str()))
@@ -139,6 +143,7 @@ fn render_browser_header(
             y,
         ));
     }
+    field
 }
 
 pub(super) fn render_browser_controls(

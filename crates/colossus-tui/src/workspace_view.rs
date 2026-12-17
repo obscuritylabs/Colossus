@@ -39,6 +39,8 @@ pub(super) enum WorkspaceAction {
     New,
     Browse,
     Center,
+    ToggleSidebar,
+    Search,
     History,
     Tab(crate::session_manager::SessionTab),
     Select(String),
@@ -76,7 +78,11 @@ pub(super) fn render_sessions(frame: &mut Frame<'_>, state: &mut TuiState, area:
     }
     let heading = Rect::new(inner.x, inner.y, inner.width, 1);
     frame.render_widget(
-        Paragraph::new("Workspace sessions").style(muted.add_modifier(Modifier::BOLD)),
+        Paragraph::new(format!(
+            "Workspace sessions · {}",
+            state.workspace_sessions.len()
+        ))
+        .style(ratatui_style(palette.assistant_style()).add_modifier(Modifier::BOLD)),
         heading,
     );
     state
@@ -89,7 +95,7 @@ pub(super) fn render_sessions(frame: &mut Frame<'_>, state: &mut TuiState, area:
         inner.width,
         inner.height.saturating_sub(1 + controls_height),
     );
-    render_rows(frame, state, list, false, &palette);
+    render_rows(frame, state, list, &palette);
     if controls_height > 0 {
         let controls = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
         render_actions(
@@ -99,7 +105,7 @@ pub(super) fn render_sessions(frame: &mut Frame<'_>, state: &mut TuiState, area:
             &palette,
             &[
                 ("+ New", WorkspaceAction::New),
-                ("F2 All", WorkspaceAction::Center),
+                ("F2 Sessions", WorkspaceAction::Center),
             ],
         );
     }
@@ -142,13 +148,7 @@ fn render_actions(
     }
 }
 
-fn render_rows(
-    frame: &mut Frame<'_>,
-    state: &mut TuiState,
-    area: Rect,
-    center: bool,
-    palette: &TerminalPalette,
-) {
+fn render_rows(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect, palette: &TerminalPalette) {
     let count = state.workspace_sessions.len();
     state.workspace_selected = state.workspace_selected.min(count.saturating_sub(1));
     if area.height == 0 || area.width == 0 {
@@ -170,17 +170,23 @@ fn render_rows(
         .min(count.saturating_sub(visible));
     for (offset, index) in (start..count).take(visible).enumerate() {
         let row = &state.workspace_sessions[index];
-        let selected = center && state.workspace_selected == index;
         let active = row.id == state.session_id;
         let mut text = session_line(row, active, usize::from(area.width), palette);
-        let style = if selected {
-            browser_selection_style(palette)
+        let style = if active {
+            chrome_band_style(palette).add_modifier(Modifier::BOLD)
         } else {
             Style::default()
         };
-        if selected {
+        if active {
             for span in &mut text.spans {
                 span.style = style;
+            }
+            if let Some(status) = text.spans.last_mut() {
+                status.style = chrome_text_style(
+                    palette.tone_style(row.status.display().2),
+                    crate::footer::CHROME_BACKGROUND,
+                )
+                .add_modifier(Modifier::BOLD);
             }
         }
         let hit = Rect::new(area.x, area.y + offset as u16, area.width, 1);

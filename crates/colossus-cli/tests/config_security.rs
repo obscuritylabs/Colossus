@@ -20,11 +20,11 @@ const RAW_CONFIG_SECRET: &str =
 
 fn command(binary: &Path, config: &Path) -> process_support::IsolatedCommand {
     let mut command = Command::new(binary);
-    let isolated_home = process_support::isolate_user_home(
-        &mut command,
-        config.parent().expect("config directory"),
-    );
+    let workspace = config.parent().expect("config directory");
+    let isolated_home = process_support::isolate_user_home(&mut command, workspace);
     command
+        // Writer leases follow the workspace even when each test has its own home.
+        .current_dir(workspace)
         .args(["--config", config.to_str().expect("config path")])
         .env("COLOSSUS_CONFIG_DISPLAY_JOURNAL_SECRET", JOURNAL_SECRET)
         .env("COLOSSUS_CONFIG_DISPLAY_SIGNING_SECRET", SIGNING_SECRET)
@@ -171,6 +171,12 @@ fn config_show_preserves_only_references_and_unknown_secret_fields_fail_without_
     let effective: Value =
         serde_json::from_slice(&effective.stdout).expect("effective access JSON");
     assert_eq!(effective["profile"], "pinned");
+    assert!(effective.get("external_policy").is_none());
+    assert!(effective["actions"].as_array().is_some_and(|actions| {
+        actions
+            .iter()
+            .any(|action| action["name"] == "provider.openai.chat" && action["decision"] == "allow")
+    }));
     assert!(
         effective["tools"]
             .as_array()
@@ -203,6 +209,43 @@ fn config_show_preserves_only_references_and_unknown_secret_fields_fail_without_
         "{}",
         String::from_utf8_lossy(&rejected.stderr)
     );
+}
+
+#[test]
+fn policy_doctor_reports_builtin_and_rejects_retired_configuration() {
+    let binary = Path::new(env!("CARGO_BIN_EXE_colossus"));
+    let directory = tempdir().expect("directory");
+    let path = directory.path().join("config.json");
+    let mut document = config_document(directory.path());
+    let doctor = |config: &Value| {
+        fs::write(&path, serde_json::to_vec(config).unwrap()).unwrap();
+        command(binary, &path)
+            .args(["policy", "doctor"])
+            .output()
+            .expect("policy doctor")
+    };
+    let ready = doctor(&document);
+    assert_secrets_absent(&ready.stdout);
+    assert_secrets_absent(&ready.stderr);
+    assert!(
+        ready.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ready.stderr)
+    );
+    let report: Value = serde_json::from_slice(&ready.stdout).expect("policy diagnosis");
+    assert_eq!(report["ready"], true);
+    assert_eq!(report["kind"], "built_in");
+    assert_eq!(report["default"], "deny");
+    assert!(report["revision"].as_str().is_some_and(|s| !s.is_empty()));
+
+    document["policy"] = json!({"kind": "opa", "base_url": RAW_CONFIG_SECRET});
+    let rejected = doctor(&document);
+    assert!(!rejected.status.success());
+    assert_secrets_absent(&rejected.stdout);
+    assert_secrets_absent(&rejected.stderr);
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert!(diagnostic.contains("policy.kind 'opa'"), "{diagnostic}");
+    assert!(!diagnostic.contains("raw-config-secret"));
 }
 
 #[test]

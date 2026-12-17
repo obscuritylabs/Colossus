@@ -25,6 +25,7 @@ interface. The default view fills the alternate screen. Add the global
 | `Ctrl-Z` / `F7` | Undo an edit in the focused draft. |
 | `Ctrl-Y` / `F8` | Redo an edit in the focused draft. |
 | `Ctrl-R` | Search earlier submitted prompts. |
+| `F1` | Hide or restore the right sidebar for this conversation when the terminal is wide enough. |
 | `F2` | Open or close the Sessions browser on its Open tab. |
 | `F3` | Toggle compact tool summaries and expanded inline results in the conversation. Keeps the draft and reading position. |
 | Click a tool row | Inspect that event in detail. Left/Right selects an event; Up/Down, PageUp/PageDown, Home/End scroll; Esc closes. Requires captured mouse input in the full-screen view. |
@@ -99,7 +100,8 @@ selects a browser row for preview; Enter opens it. Compact terminals show the li
 | Key | Action in the Sessions browser |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Cycle Open, History, Archived, and Agents. |
-| `/` | Search the current list. |
+| `/` | Search Open, History, or Archived. Clicking the search field also starts editing. |
+| `Ctrl-U` | Clear the filter while editing a session search. |
 | `Up` / `Down` | Highlight a session. |
 | `Home` / `End` | Select the first or last session. |
 | `PageUp` / `PageDown` | Scroll the selected session's preview. |

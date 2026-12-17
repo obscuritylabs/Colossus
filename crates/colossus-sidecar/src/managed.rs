@@ -2184,6 +2184,38 @@ mod tests {
     }
 
     #[test]
+    fn managed_policy_accepts_builtin_review_and_rejects_the_removed_engine() {
+        let instance = tempfile::tempdir().expect("instance");
+        let mut managed = test_managed_runtime();
+        managed.field_overrides = vec![ManagedFieldOverride {
+            field_id: "policy".into(),
+            value: serde_json::json!({"kind": "built_in", "require_post_effect": true}),
+        }];
+        let config = managed_runtime_config(&managed, Uuid::now_v7(), instance.path(), None, false)
+            .expect("built-in policy override");
+        assert!(matches!(
+            config.policy,
+            colossus_runtime::PolicyConfig::BuiltIn {
+                require_post_effect: true
+            }
+        ));
+
+        managed.field_overrides[0].value = serde_json::json!({
+            "kind": "opa",
+            "base_url": "https://policy.example.test",
+            "decision_path": "colossus/effect",
+            "full_content_disclosure_acknowledged": true,
+            "decision_log_masking_verified": true,
+            "timeout_ms": 5000,
+        });
+        assert_eq!(
+            managed_runtime_config(&managed, Uuid::now_v7(), instance.path(), None, false)
+                .expect_err("removed policy must not fall back"),
+            FailureCode::InvalidConfiguration
+        );
+    }
+
+    #[test]
     fn managed_field_overrides_reach_runtime_without_crossing_locked_boundaries() {
         let instance = tempfile::tempdir().expect("instance");
         let mut managed = test_managed_runtime();

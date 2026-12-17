@@ -53,11 +53,11 @@ closes the lifecycle.
 
 - The Safety Kernel rejects unknown capabilities, invalid request shape, unsafe path
   obligations, absent audit durability, invalid/expired/reused permits, oversized policy
-  input, and hard-secret disclosure regardless of policy engine.
+  input, and hard-secret disclosure regardless of the policy decision.
 - Adapter constructors remain private to runtime composition.
 - Effectful adapter methods require an opaque permit external code cannot construct.
 - A permit is authenticated, actor/request/decision-bound, expiring, and single-use.
-- Built-in policy or OPA can authorize an action but cannot disable local validation,
+- Built-in policy can authorize an action but cannot disable local validation,
   sandbox containment, permit checks, quarantine, or terminal journaling.
 - Approval satisfies an obligation and triggers policy re-evaluation. It is not an
   alternate execution path.
@@ -104,7 +104,7 @@ each interval without response bytes; a successful read resets that inactivity t
 provider cannot keep a generation alive indefinitely by dripping bytes. Catalog and other
 non-streaming provider requests continue to use `timeoutMs` as their total transport ceiling.
 The built-in policy adds a one-second cleanup allowance outside the configured generation
-deadline. When an external policy supplies a stricter outer deadline, the streaming adapter
+deadline. When a stricter outer deadline applies, the streaming adapter
 reserves that allowance inside the policy deadline so an already-accepted text batch can still
 cross post-effect authorization and observation before the adapter returns an outcome-unknown
 deadline error.
@@ -264,10 +264,8 @@ owner checks the live run and session and binds a fresh owner-private OS temp
 directory outside the project across approval and foreground execution. Windows
 uses the account's verified private profile as the scratch parent. The
 built-in policy derives access to that one directory only for an eligible
-child whose project grant covers the requested access. An external OPA policy
-receives the trusted target in `input.code_workspace` and, for an isolated
-child, the selected `project` and the exact run `root`. The process adapter narrows the signed job
-to one writable directory, previously granted external executables and
+child whose project grant covers the requested access. The process adapter narrows
+the signed job to one writable directory, previously granted external executables and
 approved Unix read-only resources outside the selected project. The
 native backend supplies its OS runtime dependencies. Scoped filesystem effects
 open files relative to the retained directory and enforce the child permit.
@@ -410,14 +408,13 @@ is parsed only after that authorization and an explicit file grant. Selected cre
 helpers require a nested process permit, and only an opaque credential handle crosses
 their result-release boundary. Verification and installation also check every selected
 trust-profile key and local trust-root path before reading it, including re-verification
-of installed content. Outside-workspace trust paths require explicit operator approval
-under the built-in policy; external policy must supply the corresponding file grants.
+of installed content. Under an isolating boundary, the built-in policy requires
+approval for exact trust paths outside existing filesystem grants.
 Public discovery may request unavailable installation metadata, but this does not expand
 the active run catalog or authorize instruction/resource reads for those installations.
 
-Ambient destination authority does not weaken dedicated security-channel contracts.
-Remote OPA remains HTTPS with pinned CA trust and mTLS identity. WORM audit export
-remains HTTPS-only, create-only, and hash-bound.
+WORM audit export remains HTTPS-only, create-only, and hash-bound even with
+ambient destination authority.
 
 Standalone CLI distribution is a separate operator-initiated network boundary, not an
 agent effect. Repository-owned Unix and PowerShell bootstrap installers contact only
@@ -669,14 +666,14 @@ output.
 
 One explicit bounded PEM CA bundle may augment built-in roots across Colossus-owned
 outbound clients. It is loaded once at runtime startup and never sourced from ambient
-proxy or TLS environment variables. Adapter-specific OPA and PostgreSQL CA policies
-remain exclusive overrides, and public API clients continue to verify their separately
+proxy or TLS environment variables. A custom PostgreSQL CA replaces shared and
+public roots for that connection. Public API clients verify their separately
 provisioned leaf pin. Sandboxed and MCP child processes retain independent TLS stacks.
 One separately configured PEM client certificate and matching key may be offered by
 Colossus-owned outbound TLS clients when a permitted server requests mTLS. Desktop
 holds the imported pair in its native encrypted credential vault and transfers it
 through private sidecar bootstrap IPC; the renderer, model, runtime YAML, and normal
-diagnostics receive no private key. Remote OPA may override that identity explicitly.
+diagnostics receive no private key.
 The Desktop updater uses CA trust but omits the client identity because its signed
 package downloads may redirect to another HTTPS origin.
 
@@ -772,12 +769,11 @@ audit, diagnostics, logs, and released errors never receive the bytes or data UR
 `image.view` reads local images through `filesystem.read_image`, retaining native
 confinement, protected-state exclusions, and mandatory post-effect release. Built-in
 policy also inherits filesystem read denials, approval requirements, and plugin read
-restrictions; OPA evaluates the dedicated action and its bounded read obligations.
-After every file in
-the batch is released and validated, exact bytes are retained as immutable
-owner-bound `run_input` artifacts. The active run registry supplies the owner; tool
-arguments cannot select an owner. Durable tool messages contain verified image
-references, and adapters resolve their bytes only after the provider permit. The
+restrictions. After every file in the batch is released and validated, the runtime
+retains exact bytes as immutable owner-bound `run_input` artifacts. The active run
+registry supplies the owner. Tool arguments cannot select an owner. Durable tool
+messages contain verified image references, and adapters resolve their bytes
+only after the provider permit. The
 agent loop supplies a non-durable image budget shared by pending tool calls;
 normal context preparation compacts older images into metadata markers to keep
 the next provider context within its image limits. Failed calls release no
@@ -838,8 +834,8 @@ New model-issued `shell.run` calls carry bounded, non-authoritative task intent 
 `ProcessSpec`. The original intent, executable, argument vector, and working directory
 are bound by the private request hash and permit. Before policy replaces credential
 fields, the gateway freezes a separate credential-redacted `CommandApprovalContext`.
-Policy adapters receive only a SHA-256 digest of task intent, never its raw explanation;
-this policy-only projection does not replace the request used by approvals or permits.
+The policy decision point receives only a SHA-256 digest of task intent. The
+original request remains bound to approvals and permits.
 Only that context may release the prepared executable, arguments, working directory,
 and agent-provided explanation to the owning run's authorized clients. Environment
 values and stdin are omitted; known secret values and recognizable inline credentials
@@ -1414,8 +1410,7 @@ The built-in policy gives the outer `research.run` orchestration a derived deadl
 contains the configured sequential provider-call, evidence-collection, and orchestration
 budgets. Every nested provider, search, MCP, filesystem, and release effect retains its
 own narrower timeout and terminal evidence. This prevents the generic sandbox deadline
-from interrupting valid research while an inner external operation is active; external
-OPA policy remains responsible for supplying an equivalent bounded research deadline.
+from interrupting valid research while an inner external operation is active.
 
 Provider-visible tool turns preserve the same certainty boundary. The agent stages an
 assistant tool-call message with exactly one terminal tool-observation message per emitted

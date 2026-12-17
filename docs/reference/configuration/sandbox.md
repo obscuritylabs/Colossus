@@ -79,9 +79,8 @@ Those retained destinations do not make the generic fetch tools visible. Use the
 provider transport must also be absent.
 
 The development preset applies only to terminal users and agents without workflow
-lineage. It is rejected with `policy.kind: opa`, because OPA must return complete
-filesystem, executable, environment, network, and limit obligations. It is also rejected
-with `backend: broker`, `external`, or `danger_full_access`, which cannot enforce the
+lineage. Colossus rejects the preset with `backend: broker`, `external`, or
+`danger_full_access` because these backends cannot enforce the
 protected workspace control paths.
 
 Explicit grants remain additive under `workspace-development`:
@@ -101,13 +100,11 @@ Colossus creates and protects the selected workspace's `.colossus` control direc
 before deriving development grants. Shell processes cannot read or modify that directory.
 
 Code Mode's isolated `workspace` operation uses `native` on Linux or macOS
-and `windows_job` on Windows. With built-in policy, a writable project grant
+and `windows_job` on Windows. A writable project grant
 and an eligible `shell.run` allow foreground commands in the runtime-created
 scratch directory. Networked commands use the backend's configured egress
-policy. For a custom OPA policy, `input.code_workspace.root` identifies the
-specific isolated directory to grant and `input.code_workspace.project`
-identifies its source of authority. Each decision still supplies the concrete
-process, filesystem and output obligations. An explicit `host` target requires
+policy. Each command retains its process, filesystem, and output limits.
+An explicit `host` target requires
 the session's existing full-access acknowledgement. See
 [Write a helper and run it again](../../use/agent-runs.md#write-a-helper-and-run-it-again).
 
@@ -444,8 +441,8 @@ that configuration. This is an execution deadline, not a polling or UI refresh i
 
 The model-visible `shell.run` schema advertises the configured timeout ceiling and the
 smaller of `sandbox.maxOutputBytes` and the tool's 1 MiB output bound. There is no separate
-five-minute shell schema ceiling. Request-time policy, including OPA, can impose tighter
-limits; the process adapter enforces those obligations and identifies the rejected field,
+five-minute shell schema ceiling. Policy can impose tighter limits at request time.
+The process adapter enforces those limits and identifies the rejected field,
 requested value, and allowed range before starting the command.
 
 Minimum `timeoutMs` values are 5,000 for OCI, 10,000 for networked OCI, and 10,000 for
@@ -461,8 +458,8 @@ of model `maxOutputTokens`; policies and provider-specific declarations may narr
 The default memory ceiling is 1 GiB (`1073741824` bytes) and is not reserved when
 Colossus starts. Native supervision measures observed process-tree resident memory once
 per OS process, OCI uses the effective value as its container memory cap, and Windows
-applies process and job limits. Explicit configuration or external policy can retain
-stricter deployment values.
+applies process and job limits. Set `maxMemoryBytes` to a lower value for a
+stricter deployment limit.
 
 For a two-minute build with a 4 MiB output ceiling and up to two concurrent effects:
 

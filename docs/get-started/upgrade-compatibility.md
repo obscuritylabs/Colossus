@@ -57,6 +57,10 @@ command. Version 0.10.1 and later require `schemaVersion: 3`, which separates pr
 profiles from model profiles and logical role routing. Schema version 1 is rejected
 instead of being silently reinterpreted.
 
+If your configuration uses `policy.kind: opa`, follow the
+[policy migration guide](../admin/policy.md#migrate-an-older-configuration)
+before starting the upgraded runtime.
+
 Generate a fresh configuration at a separate path. Pass an isolating preset explicitly
 when you do not want the new full-access default:
 

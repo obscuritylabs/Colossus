@@ -11,8 +11,6 @@ pub enum AccessDecision {
     RequireApproval,
     /// The action is deterministically denied.
     Deny,
-    /// An external policy decision point owns the outcome.
-    ExternalPolicy,
 }
 
 /// Effective tool availability.
@@ -48,7 +46,7 @@ pub struct ResolvedTool {
     pub capability: Option<String>,
     /// Classified effect behavior.
     pub action_class: Option<ActionClass>,
-    /// Effective built-in or external-policy result.
+    /// Effective action decision, if the tool has an action.
     pub decision: Option<AccessDecision>,
 }
 
@@ -61,7 +59,7 @@ pub struct ResolvedAction {
     pub class: ActionClass,
     /// Trusted source.
     pub source: CapabilitySource,
-    /// Effective built-in or external-policy result.
+    /// Effective action decision.
     pub decision: AccessDecision,
     /// Profile or explicit override.
     pub reason: String,
@@ -72,8 +70,6 @@ pub struct ResolvedAction {
 pub struct AccessResolution {
     /// Selected profile.
     pub profile: AccessProfile,
-    /// Whether an external PDP owns action outcomes.
-    pub external_policy: bool,
     /// Every candidate tool, including hidden entries.
     pub tools: Vec<ResolvedTool>,
     /// Every known trusted action/capability.

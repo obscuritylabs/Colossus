@@ -21,9 +21,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect) {
         },
     );
     state.workspace_manager.preview_area = areas.preview;
+    state
+        .workspace_hits
+        .push((areas.search, WorkspaceAction::Search));
     let action_height = if areas.list.height >= 8 {
         2
-    } else if areas.list.height >= 6 {
+    } else if areas.list.height >= 4 {
         1
     } else {
         0
@@ -36,6 +39,51 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect) {
     ])
     .split(areas.list);
     draw_tabs(frame, state, &palette, rows[0]);
+    if !state.workspace_manager.searching {
+        draw_actions(frame, state, &palette, rows[1]);
+    }
+    draw_list(frame, state, &palette, rows[2], rows[3]);
+    if let Some(preview) = areas.preview {
+        draw_preview(frame, state, &palette, preview);
+    }
+    let manager = &state.workspace_manager;
+    let archived = manager.tab == SessionTab::Archived;
+    let mut controls = if manager.searching {
+        vec![
+            ("↑/↓", "Select"),
+            ("Ctrl+U", "Clear"),
+            ("Esc", "Finish search"),
+        ]
+    } else {
+        vec![
+            ("Tab", "Views"),
+            ("/", "Search"),
+            ("↑/↓", "Select"),
+            ("Esc", "Back"),
+        ]
+    };
+    if manager.selected_entry().is_some() && !(archived && manager.searching) {
+        controls.insert(
+            0,
+            if archived {
+                ("u", "Restore")
+            } else {
+                ("Enter", "Open")
+            },
+        );
+    }
+    if areas.preview.is_some() && !manager.searching {
+        controls.push(("PgUp/Dn", "Preview"));
+    }
+    render_browser_controls(frame, &palette, areas.controls, &controls);
+}
+
+fn draw_actions(
+    frame: &mut Frame<'_>,
+    state: &mut TuiState,
+    palette: &TerminalPalette,
+    area: Rect,
+) {
     let selected = state.workspace_manager.selected_entry();
     let mut actions = vec![
         ("[n] New", WorkspaceAction::New),
@@ -64,15 +112,15 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect) {
             ));
         }
     }
-    let mut x = rows[1].x;
-    let mut y = rows[1].y;
+    let mut x = area.x;
+    let mut y = area.y;
     for (label, action) in actions {
         let width = label.len() as u16;
-        if x + width > rows[1].right() {
-            x = rows[1].x;
+        if x + width > area.right() {
+            x = area.x;
             y += 1;
         }
-        if y >= rows[1].bottom() || width > rows[1].width {
+        if y >= area.bottom() || width > area.width {
             break;
         }
         let hit = Rect::new(x, y, width, 1);
@@ -83,34 +131,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect) {
         state.workspace_hits.push((hit, action));
         x += width + 2;
     }
-    draw_list(frame, state, &palette, rows[2], rows[3]);
-    if let Some(preview) = areas.preview {
-        draw_preview(frame, state, &palette, preview);
-    }
-    render_browser_controls(
-        frame,
-        &palette,
-        areas.controls,
-        &[
-            ("Tab", "Views"),
-            ("/", "Search"),
-            ("↑/↓", "Select"),
-            (
-                if state.workspace_manager.tab == SessionTab::Archived {
-                    "u"
-                } else {
-                    "Enter"
-                },
-                if state.workspace_manager.tab == SessionTab::Archived {
-                    "Restore"
-                } else {
-                    "Open"
-                },
-            ),
-            ("PgUp/Dn", "Preview"),
-            ("Esc", "Back"),
-        ],
-    );
 }
 
 pub(super) fn draw_tabs(
@@ -121,7 +141,11 @@ pub(super) fn draw_tabs(
 ) {
     let mut x = area.x;
     for tab in SessionTab::ALL {
-        let label = format!(" {} ", tab.label());
+        let label = if area.width >= 33 {
+            format!(" {} ", tab.label())
+        } else {
+            format!("{} ", tab.label())
+        };
         let width = label.len() as u16;
         if x + width > area.right() {
             break;
@@ -183,7 +207,22 @@ fn draw_list(
     let choices = manager.filtered();
     if choices.is_empty() {
         if manager.catalog_error.is_none() {
-            frame.render_widget(Paragraph::new("No matching sessions").style(muted), area);
+            let hint = if manager.query.is_empty() {
+                match manager.tab {
+                    SessionTab::Open => "No open sessions. Press n for a new one.",
+                    SessionTab::History => "No saved sessions yet.",
+                    SessionTab::Archived => "No archived sessions.",
+                    SessionTab::Agents => "No agents.",
+                }
+            } else if manager.searching {
+                "No matching sessions. Ctrl+U clears the search."
+            } else {
+                "No matching sessions. Press / to edit the search."
+            };
+            frame.render_widget(
+                Paragraph::new(hint).style(muted).wrap(Wrap { trim: true }),
+                area,
+            );
         }
         return;
     }
@@ -264,10 +303,15 @@ fn draw_preview(frame: &mut Frame<'_>, state: &TuiState, palette: &TerminalPalet
         ),
         Line::styled(
             format!(
-                "{}{} · {} messages",
+                "{}{} · {} {}",
                 if entry.open { "Open · " } else { "" },
                 entry.status.display().1,
-                entry.summary.message_count
+                entry.summary.message_count,
+                if entry.summary.message_count == 1 {
+                    "message"
+                } else {
+                    "messages"
+                }
             ),
             muted,
         ),

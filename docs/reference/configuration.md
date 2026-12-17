@@ -240,7 +240,7 @@ process launch. YAML contains names and identities, never the values.
 | `access` | No | Tool selection and built-in action overrides; defaults to `allow_all` | [Access](configuration/access.md) |
 | `storage` | Yes | Journal adapter, key provider, and anchor | [Storage](configuration/storage.md) |
 | `network` | No | Brokered HTTP redirect limit, shared CA trust, and mTLS identity | [Network configuration](configuration/network.md) |
-| `policy` | No | Built-in or OPA action decisions; defaults to built-in | [Policy and audit](configuration/policy-audit.md) |
+| `policy` | No | Built-in policy and post-effect release checks | [Policy and audit](configuration/policy-audit.md) |
 | `workflows` | No | Repository and user workflow roots | [Plugins and workflows](configuration/extensions.md) |
 | `providers` | No | Named provider connections; defaults to `echo` | [Providers and models](configuration/providers-models.md) |
 | `models` | No | Named model limits, capabilities, and role routes; defaults to `echo` | [Providers and models](configuration/providers-models.md) |

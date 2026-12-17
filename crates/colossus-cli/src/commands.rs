@@ -19,7 +19,7 @@ pub(super) enum Command {
     Config(ConfigCommand),
     /// Verify and inspect the authoritative journal.
     Audit(AuditCommand),
-    /// Diagnose the active built-in or OPA policy channel.
+    /// Diagnose the built-in policy.
     Policy(PolicyCommand),
     /// Inspect, drain, or rebuild disposable state projections.
     Projection(ProjectionCommand),
@@ -435,7 +435,7 @@ pub(super) struct PolicyCommand {
 
 #[derive(Subcommand)]
 pub(super) enum PolicyAction {
-    /// Check readiness, revision metadata, and decision-log safeguards.
+    /// Show policy readiness, revision, and default decision.
     Doctor,
 }
 

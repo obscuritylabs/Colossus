@@ -94,10 +94,9 @@ operator workflow for routing, deployment policy, and diagnostics.
     `providers.profiles.NAME.timeoutMs` is an optional transport ceiling for that
     connection's catalog and generation requests. Omission selects 5 minutes for remote
     hosts and 15 minutes for `localhost`, IPv4 loopback, or IPv6 loopback. A positive
-    explicit value always wins. With the built-in policy the resolved provider timeout
-    remains effective even when `sandbox.timeoutMs` is lower; the sandbox timeout
-    continues to bound ordinary sandboxed effects. An external OPA decision may impose a
-    stricter timeout obligation.
+    explicit value always wins. The resolved provider timeout remains effective
+    even when `sandbox.timeoutMs` is lower. The sandbox timeout continues to bound
+    ordinary sandboxed effects.
 
     To override the automatic value for one connection:
 

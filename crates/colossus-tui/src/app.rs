@@ -556,6 +556,13 @@ pub(super) fn handle_key(
     if key.code == KeyCode::Esc && state.support_report.cancel() {
         return;
     }
+    if key.code == KeyCode::F(1)
+        && key.modifiers.is_empty()
+        && (state.sidebar_hidden || state.agents.area.is_some() || state.companion_area.is_some())
+    {
+        state.workspace_action = Some(crate::workspace_view::WorkspaceAction::ToggleSidebar);
+        return;
+    }
     if key.code == KeyCode::F(3) {
         state.toggle_event_details();
         return;

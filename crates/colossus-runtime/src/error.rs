@@ -102,7 +102,3 @@ pub(super) fn explicit_secret(variable: &str) -> Result<[u8; 32], RuntimeError> 
         ))
     })
 }
-
-pub(super) fn read_optional(path: Option<&PathBuf>) -> Result<Option<Vec<u8>>, RuntimeError> {
-    path.map(fs::read).transpose().map_err(Into::into)
-}

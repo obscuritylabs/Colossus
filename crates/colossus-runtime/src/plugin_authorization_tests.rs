@@ -251,11 +251,8 @@ async fn plugin_builtin_policy_requires_approval_for_exact_outside_trust_paths()
         ..PluginsConfig::default()
     };
     let policy = PluginScopedPolicy::new(
-        Arc::new(
-            BuiltInPolicy::offline_default().with_action("plugin.verify", DecisionOutcome::Allow),
-        ),
+        BuiltInPolicy::offline_default().with_action("plugin.verify", DecisionOutcome::Allow),
         BTreeMap::new(),
-        true,
         plugins,
         None,
     );
