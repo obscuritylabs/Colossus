@@ -99,9 +99,9 @@ fn open_agents(terminal: &Terminal) {
 }
 
 fn expand_both(terminal: &Terminal) {
-    terminal.send(b"\x1b[H ");
+    terminal.send(b"\x1b[H\x1b[C");
     terminal.wait(CHILDREN[0]);
-    terminal.send(b"\x1b[F ");
+    terminal.send(b"\x1b[F\x1b[C");
     terminal.wait(CHILDREN[1]);
 }
 
@@ -177,6 +177,10 @@ fn exercise_roster(worker_host: bool) {
         |screen, rows| grouped(rows, "working") && !screen.contains("PRIVATE_CHILD"),
     );
     terminal.send(b"\x1b[H\x1b[B\r");
+    terminal.wait("Read-only");
+    terminal.wait("Following");
+    terminal.wait("Task");
+    terminal.send(b"\x1b");
     terminal.wait_for_composer("open a child's parent with its draft", |draft| {
         draft == "keep alpha draft"
     });
@@ -184,11 +188,30 @@ fn exercise_roster(worker_host: bool) {
 
     open_agents(&terminal);
     expand_both(&terminal);
+    terminal.send(b"\x1b[F\r");
+    terminal.wait_until_visual_rows("follow only the running Beta child", |screen, _| {
+        screen.contains("Read-only")
+            && screen.contains("working")
+            && screen.contains("Beta child")
+            && screen.contains("Task")
+            && !screen.contains("Alpha child")
+            && !screen.contains("PRIVATE_CHILD")
+    });
     release.send(()).unwrap();
+    terminal.wait_until_visual_rows("child transcript follows its final reply", |screen, _| {
+        screen.contains("done")
+            && screen.contains("CHILD_RESULT_1")
+            && !screen.contains("CHILD_RESULT_0")
+            && !screen.contains("keep beta draft")
+    });
+    terminal.send(b"\x1b[D");
+    expand_both(&terminal);
     terminal.wait_until_visual_rows("both child jobs finish in place", |screen, rows| {
         grouped(rows, "done") && !screen.contains("CHILD_RESULT")
     });
     terminal.send(b"\x1b[F\r");
+    terminal.wait("CHILD_RESULT_1");
+    terminal.send(b"\x1b");
     terminal.wait_for_composer("Beta retained draft", |draft| draft == "keep beta draft");
     terminal.wait("BETA_PARENT_FINISHED");
     open_agents(&terminal);

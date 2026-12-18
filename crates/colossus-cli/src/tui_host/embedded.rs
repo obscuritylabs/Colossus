@@ -1702,6 +1702,15 @@ impl InteractiveHost for EmbeddedInteractiveHost {
             .map_err(|error| error.to_string())
     }
 
+    async fn subagent_messages(
+        &self,
+        child_session_id: &str,
+    ) -> Result<colossus_contracts::SessionMessagePage, String> {
+        self.runtime
+            .session_messages_page(child_session_id, None, SESSION_BROWSER_PAGE_LIMIT)
+            .map_err(|error| error.to_string())
+    }
+
     async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
         self.session_catalog(false).await
     }

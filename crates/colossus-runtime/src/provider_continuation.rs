@@ -353,6 +353,8 @@ impl GatewayModelProvider {
         if state.is_none()
             && self.keyless
             && allow_tool_evidence
+            // A delegated job may only recover after the binding checks below.
+            && context.subagent_id.is_none()
             && validate_model_transcript(&canonical).is_ok()
         {
             return Ok(Some(ProviderContinuationRequest::ToolEvidence));

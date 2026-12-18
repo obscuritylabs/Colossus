@@ -142,8 +142,11 @@ keyless custody remains bounded process memory. When a keyless runtime has lost 
 checkpoint, an ordinary Execute continuation with a valid committed transcript can
 prepare a fresh response from saved evidence. Tool calls and results appear as
 untrusted text in the recovery request. The request offers no tools, and recovery
-context compaction is transient. Ordinary Execute can also use this path when exact
-replay passes its binding checks but exceeds a tool-result, image, or context budget.
+context compaction is transient. Ordinary Execute and delegated jobs can use this
+path when exact replay passes its binding checks but exceeds a tool-result, image,
+or context budget. Delegated jobs retain their assigned interface and tool ceiling.
+If the child has only peer input, bounded recovery keeps its assignment and inbox
+updates together or returns a budget error.
 The canonical transcript and any active snapshot retain their original authority. A pending tool
 turn still requires reconciliation from effect evidence before provider dispatch.
 

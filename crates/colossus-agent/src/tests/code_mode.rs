@@ -1,6 +1,7 @@
 use super::*;
 mod catalog;
 mod compute;
+mod denial;
 mod placement;
 mod workspace;
 use colossus_contracts::ToolInterface;
@@ -54,6 +55,34 @@ impl CodeModeEvaluator for ScriptedCells {
             .map_or(source, |input| input["code"].as_str().unwrap());
         match source {
             "no_request_exception" => Err(ToolError::Failed("unreleased input text".into())),
+            "withhold" | "withhold_after_write" => {
+                if source == "withhold_after_write" {
+                    broker
+                        .request(Call {
+                            name: "filesystem.write".into(),
+                            arguments: json!({"path":"marker","content":"data","mode":"create"}),
+                        })
+                        .await?;
+                }
+                broker
+                    .request(Store {
+                        key: "staged".into(),
+                        value: json!("not committed"),
+                    })
+                    .await?;
+                Ok("protected output sentinel".into())
+            }
+            "check_discarded" => {
+                assert!(
+                    broker
+                        .request(Load {
+                            key: "staged".into()
+                        })
+                        .await?
+                        .is_null()
+                );
+                Ok("fresh result".into())
+            }
             "after_child_exception" => {
                 for _ in 0..4 {
                     broker
