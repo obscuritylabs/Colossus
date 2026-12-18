@@ -1741,6 +1741,65 @@ async fn tool_evidence_recovery_keeps_latest_results_with_transient_compaction()
 }
 
 #[tokio::test]
+async fn bounded_tool_evidence_keeps_the_delegated_task_and_each_inbox_message() {
+    let provider = Arc::new(SummaryProvider {
+        output: None,
+        calls: AtomicUsize::new(0),
+    });
+    let (_, _, _, service) = fixture(ContextConfig::default(), provider);
+    let peer = |id: &str, text: &str| ModelMessage {
+        agent_message_origin: Some(colossus_contracts::AgentMessageOrigin {
+            message_id: id.into(),
+            sender: colossus_contracts::AgentMessageSender::Participant {
+                participant_id: "parent".into(),
+            },
+            recipient_id: "child".into(),
+        }),
+        ..message(ModelMessageRole::User, text)
+    };
+    let inputs = [
+        peer("delegation:job:1", "Review the source files"),
+        peer("first", "Check the parser"),
+        peer("second", "Mention any gaps"),
+    ];
+    let mut assistant = message(ModelMessageRole::Assistant, "");
+    assistant.tool_calls.push(ModelToolCall {
+        call_id: "read".into(),
+        name: "filesystem.read".into(),
+        arguments: json!({"path": "large.txt"}),
+    });
+    let mut request = preparation_request(
+        vec![
+            inputs[0].clone(),
+            assistant,
+            ModelMessage {
+                tool_call_id: Some("read".into()),
+                ..message(ModelMessageRole::Tool, "x".repeat(60 * 1024))
+            },
+            inputs[1].clone(),
+            inputs[2].clone(),
+        ],
+        false,
+    );
+    request.context.subagent_id = Some("job".into());
+    request.route.limits.input_budget_tokens = 4_096;
+    let prepared = service
+        .prepare_tool_evidence(request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        prepared.strategy.as_deref(),
+        Some("bounded_tool_evidence_recovery")
+    );
+    assert!(prepared.messages.ends_with(&inputs));
+    request.messages[0].content = "x".repeat(60 * 1024).into();
+    assert!(matches!(
+        service.prepare_tool_evidence(request).await,
+        Err(ContextError::BudgetExceeded(_))
+    ));
+}
+
+#[tokio::test]
 async fn bounded_tool_evidence_honors_active_snapshot_and_untyped_outcome() {
     let provider = Arc::new(SummaryProvider {
         output: None,

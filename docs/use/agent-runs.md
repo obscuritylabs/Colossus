@@ -91,6 +91,18 @@ cells, images and scratch storage. If a cell reaches its compute budget, use a
 smaller batch or a simpler calculation. Check completed child calls before
 retrying a cell that performed a write.
 
+In Code-only, a cell can finish and still have its result withheld by content
+checks. This can happen without an approval prompt. For a single computation
+or supported file read, Colossus can send one separately authorized notice per
+run so the model can continue other work. The result and the cell's scratch
+changes stay private. A repeated rejection or a cell that may have made
+changes stops the run.
+
+If `tool.denied` identifies an operation inside a cell, check the recorded
+operations before continuing. Earlier work may have completed. Asking the
+model to continue leaves the denied operation blocked. The model receives
+guidance to proceed with other authorized work and avoid repeating the cell.
+
 When a child operation requires approval, a person reviews it even if risk-auto
 review is enabled. This keeps intermediate cell values out of the separate risk
 assessment model's input.

@@ -20,7 +20,7 @@ pub(super) fn panel_width(terminal_width: u16) -> u16 {
 pub(super) struct AgentNode {
     pub(super) id: String,
     parent_run_id: String,
-    child_session_id: String,
+    pub(super) child_session_id: String,
     pub(super) label: String,
     pub(super) status: SubagentStatus,
     created_at: String,
@@ -82,6 +82,10 @@ pub(super) struct AgentTree {
 }
 
 impl AgentTree {
+    pub(super) fn get(&self, id: &str) -> Option<&Arc<AgentNode>> {
+        self.nodes.get(id)
+    }
+
     pub(super) fn update(&mut self, job: &SubagentJob) {
         self.revision = self.revision.saturating_add(1);
         self.upsert(job, self.revision);
@@ -382,6 +386,7 @@ fn render_current_agents(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect
             muted,
         ),
     ]);
+    let first_child = lines.len();
     for (index, node) in nodes.iter().enumerate() {
         let (symbol, label, tone) = agent_status(node.status);
         let branch = if index + 1 == nodes.len() {
@@ -402,7 +407,22 @@ fn render_current_agents(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect
     lines.extend(details);
     let overflow = lines.len() > usize::from(inner.height);
     let visible = usize::from(inner.height.saturating_sub(u16::from(overflow)));
-    state.agents.scroll = state.agents.scroll.min(lines.len().saturating_sub(visible));
+    let scroll = state.agents.scroll.min(lines.len().saturating_sub(visible));
+    for (index, node) in nodes.iter().enumerate() {
+        let Some(row) = (first_child + index).checked_sub(scroll) else {
+            continue;
+        };
+        if row < visible {
+            state.workspace_hits.push((
+                Rect::new(inner.x, inner.y + row as u16, inner.width, 1),
+                crate::workspace_view::WorkspaceAction::FollowAgent {
+                    parent: state.session_id.clone(),
+                    job: node.id.clone(),
+                },
+            ));
+        }
+    }
+    state.agents.scroll = scroll;
     let total = lines.len();
     let mut visible_lines = lines
         .into_iter()

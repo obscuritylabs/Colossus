@@ -527,9 +527,11 @@ impl ContextService {
             .iter()
             .rposition(ModelMessage::begins_user_turn)
             .or_else(|| {
+                // A delegated task and its inbox updates can all be peer input.
+                // Keep the entire group, including the task, or fail the budget.
                 suffix
                     .iter()
-                    .rposition(|message| message.role == ModelMessageRole::User)
+                    .position(|message| message.role == ModelMessageRole::User)
             })
         else {
             return Err(failure.into());

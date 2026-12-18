@@ -341,7 +341,7 @@ pub(super) fn help_document(completions: &[String]) -> PresentationDocument {
                 ),
                 (
                     "Status sidebar".into(),
-                    "The right sidebar shows current run usage, open tasks, goals, retained memory count, configured MCP servers and subagents. The footer keeps a compact token total when the sidebar cannot fit. A green MCP bubble means successful use in this session. Wheel over it or Alt+PageUp/PageDown to scroll; /tasks, /goals and /agents show full lists.".into(),
+                    "The right sidebar shows current run usage, open tasks, goals, retained memory count, configured MCP servers and subagents. Click a child or press Enter on it in F2 → Agents to follow its activity. Esc returns to the parent. The footer keeps a compact token total when the sidebar cannot fit. A green MCP bubble means successful use in this session. Use the wheel or Alt+PageUp/PageDown to scroll. /tasks, /goals and /agents show full lists.".into(),
                 ),
                 (
                     "Complete".into(),

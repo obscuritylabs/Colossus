@@ -30,6 +30,7 @@ impl Workspace {
         self.active.selecting_text = false;
         self.active.workspace_center = true;
         let manager = &mut self.active.workspace_manager;
+        manager.following = None;
         manager.tab = tab;
         manager.query.clear();
         manager.searching = false;
@@ -50,6 +51,26 @@ impl Workspace {
 
     pub(super) fn showing_agents(&self) -> bool {
         self.active.workspace_center && self.active.workspace_manager.tab == SessionTab::Agents
+    }
+
+    pub(super) fn follow_agent(&mut self, parent: String, job: String) {
+        // Only resolve a row from a retained parent. A child must never go
+        // through bootstrap or become an editable workspace session.
+        let Some(state) = self.retained(&parent).filter(|state| {
+            state.workspace == self.active.workspace
+                && !state.workspace_archiving
+                && !self.archived_catalog.iter().any(|entry| entry.id == parent)
+        }) else {
+            return;
+        };
+        let Some(node) = state.agents.get(&job).cloned() else {
+            return;
+        };
+        self.switch(&parent);
+        self.open_manager(SessionTab::Agents);
+        let manager = &mut self.active.workspace_manager;
+        manager.agents.focus_child(parent, job);
+        manager.following = Some(crate::session_manager::follow::AgentTranscript::new(node));
     }
 
     pub(super) fn invalidate_catalog(&mut self) {
@@ -74,6 +95,7 @@ impl Workspace {
 
     pub(super) fn update_manager(&mut self) {
         if !self.showing_agents() {
+            self.active.workspace_manager.following = None;
             self.active.workspace_manager.agents.clear_groups();
         }
         if !self.active.workspace_center {
@@ -191,6 +213,43 @@ impl Workspace {
     }
 
     pub(super) fn refresh_preview(&mut self, host: Arc<dyn InteractiveHost>) {
+        if self.showing_agents()
+            && let Some(view) = &self.active.workspace_manager.following
+        {
+            if !view.needs_page(&self.active.agents)
+                || self
+                    .preview_read
+                    .task
+                    .as_ref()
+                    .is_some_and(|task| !task.is_finished())
+                || self
+                    .preview_read
+                    .last
+                    .is_some_and(|time| time.elapsed() < Duration::from_secs(1))
+            {
+                return;
+            }
+            let generation = self.catalog_generation;
+            let status = view.status(&self.active.agents);
+            let session = view.job.child_session_id.clone();
+            let events = self.events.clone();
+            self.preview_read.last = Some(Instant::now());
+            self.preview_read.task = Some(tokio::spawn(async move {
+                let page =
+                    tokio::time::timeout(Duration::from_secs(5), host.subagent_messages(&session))
+                        .await
+                        .ok()
+                        .and_then(Result::ok);
+                let _ = events
+                    .send(WorkspaceEvent::AgentPage {
+                        generation,
+                        status,
+                        page,
+                    })
+                    .await;
+            }));
+            return;
+        }
         if !self.active.workspace_center || self.showing_agents() {
             if let Some(task) = self.preview_read.task.take() {
                 task.abort();

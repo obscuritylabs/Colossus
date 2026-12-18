@@ -100,6 +100,15 @@ own functions. A named tool shared across runs uses the existing
 cover record filtering and bounded computation. [Catalog tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-agent/src/tests/code_mode/catalog.rs)
 cover which signatures reach the model.
 
+CLI, TUI, Desktop, VS Code and connected web runs use the same Code-only
+output checks. The agent can continue after one screened computation or
+read-only result with a separately authorized notice. Child denials still
+stop the cell. Agent tests in `tests/code_mode/denial.rs` cover the notice,
+discarded scratch, writes and continuing after a denial. Policy tests in
+`gateway/code_output.rs` distinguish content checks from policy denial.
+The public API and SDK retain their existing tool-result contracts.
+`test_owner` owns connected client acceptance for the new messages.
+
 Hybrid and Code-only JavaScript cells can use browser and computer helpers
 when that run's worker offers the underlying tools. CLI, TUI, Desktop, VS Code,
 and web runs use the same broker, and Workspace-only omits these helpers.
@@ -262,8 +271,8 @@ Their pending native checks remain separate from implementation and historical t
 | Standalone Goal creation | Supported; bounded iterations and caller tool ceiling | Supported; CLI and full-screen TUI `/goal` creation/completion acceptance in embedded and worker hosts | Supported; composer and native request validation evidence | Composer checks worker capability and accepts a limit of 1–50 iterations | Supported on connected runtimes; capability and budget-bound composer |
 | Always On check-ins in an owned local conversation | Standing-chat controls use authenticated local worker IPC. Desktop's inventory reads status from owner-scoped running workers. Wake runs use the existing owned run API. | CLI enrollment, status, pause, and manual wake. TUI opens the same session using its ordinary session selector. | Supported for Managed Local: enrollment and wake controls, cross-Workspace inventory with unavailable status, and a single enrolled thread above Pinned. Fleet uses its existing remote runtime workflows. | Missing: no Always On controls. | Missing: no Always On controls. |
 | Read-only live tail of an open background conversation | Existing transcript and ordered run-feed contracts supply released messages and status. Pinning is local presentation state. | Full-screen TUI supports one same-workspace, same-runtime companion. Intentional difference for one-shot CLI and inline TUI: both keep a single transcript and use ordinary inspection or terminal scrollback. | Partial: live Asides support separate follow-up conversations. Pinning a peer conversation is missing. | Missing: the extension follows the selected conversation. | Partial: Side Chat shows a related conversation alongside its parent. Pinning an arbitrary open peer is missing. |
-| Inspect open sessions and their direct subagents | Existing per-session job reads and released lifecycle events supply stable identities and timestamps. The roster belongs to one TUI process in one workspace. | F2 **Agents** groups direct child jobs in the embedded and authenticated worker TUIs. Standalone `agents list` and `agents show` provide per-session inspection. | The bundled Managed Local terminal uses the worker TUI. Native conversations use their own timeline. | The extension follows the selected application conversation. | Fleet Chat follows the selected application conversation. |
-| Anthropic tool replay recovery | Ordinary Execute can continue a verified oversized replay using saved tool evidence. The keyless missing-checkpoint path also remains available. | Existing CLI resume and TUI continuation use the same runtime recovery. | Managed Local inherits protected replay overflow recovery. | Existing Execute conversations inherit the runtime behavior. | Connected runtimes inherit the ordinary Execute recovery. |
+| Inspect open sessions and their direct subagents | Existing job identities, lifecycle events and bounded session pages supply released activity. The roster belongs to one TUI process in one workspace. | Click a sidebar child or choose a job under F2 **Agents** to follow its read-only transcript in embedded and worker TUIs. Standalone `agents list` and `agents show` provide per-session inspection. | The bundled Managed Local terminal uses the worker TUI. Native conversations use their own timeline. | The extension follows the selected application conversation. | Fleet Chat follows the selected application conversation. |
+| Anthropic tool replay recovery | Ordinary Execute and delegated jobs can answer from saved results when verified replay exceeds bounds. Only ordinary Execute can recover a missing keyless checkpoint. | CLI and TUI use shared recovery for direct and delegated runs. | Managed Local inherits runtime recovery. | Execute conversations and their runtime child jobs inherit recovery. | Connected runtimes use the same recovery rules. |
 | Transient provider HTTP recovery | The provider owns bounded retry. Run updates expose attempt, limit, and HTTP status through the existing SDK contract. | CLI uses runtime retry. TUI shows progress and offers explicit conversation continuation after eligible failures. | The active conversation shows progress and offers Retry for an eligible Execute failure in the saved session. Installed acceptance is unverified. | Shows the retry count. A dedicated Retry control is missing. | Connected runtimes use provider retry. Dedicated progress and Retry controls are missing. |
 | Revision-bound Plan workflow | Supported; source-run-bound Draft continuation | Supported; revision-bound refinement, approval, and execution | Supported; exact-revision Plan continuation | Partial; canonical Plan inspection exists, continuation controls missing | Supported; source-run and revision-bound continuation |
 | Human managed-shell discovery, read, and Stop | Supported; scoped process-session requests | Unverified; dedicated human controls not evidenced by agent-tool tests | Supported; active-shell inspection and Stop | Missing; process-supervision controls unimplemented | Unverified; Fleet human terminals are a distinct workflow |
@@ -414,11 +423,11 @@ Evidence and owned follow-ups:
   `desktop_owner` and `vscode_owner` own assessing equivalent peer-conversation
   controls using the existing feed. `maintenance_coordinator` owns evaluating
   that workflow for Web Chat.
-- **TUI Agents tab** groups direct child jobs with status and activity time and
-  shows pending decisions on their parent. Workspace tests cover compact
-  navigation, draft and decision preservation, delayed and failed reads, and
+- **TUI Agents tab** groups direct child jobs and follows the selected child's
+  newest transcript page. Decisions stay with the parent. Workspace tests cover
+  sidebar clicks, scrolling, draft and decision preservation, delayed and failed reads, and
   retention boundaries. `crates/colossus-cli/tests/concurrent_sessions_tui/agents.rs`
-  exercises the compact PTY workflow through the embedded runtime and an
+  exercises following a running job through completion in the embedded runtime and an
   authenticated worker. `desktop_owner` and `test_owner` own key delivery
   acceptance in a packaged Managed Local terminal. `maintenance_coordinator`
   owns triage of inventory requests across clients or processes.
@@ -445,10 +454,11 @@ Evidence and owned follow-ups:
   recovery, protected restart, an oversized signed replay, and a saved exchange
   whose canonical content also exceeds the budget. The HTTP tests in
   `crates/colossus-runtime/src/provider_observation_tests.rs` cover cumulative
-  tool results that exceed the replay limit during a run and on session resume.
+  tool results that exceed the replay limit during a run, in a child job, and on
+  session resume. Context tests cover preserving the delegated task and peer updates.
   The requests preserve current
   guidance, offer no tools during recovery, and allow ordinary tool access on a
-  later turn. Plan, Goal, workflow, and delegated runs keep their exact replay
+  later turn. Plan, Goal, and workflow runs keep their exact replay
   requirements. Client owners and `test_owner` own rendered and connected client
   acceptance for this behavior.
 - **Compose:** Hosted Chat is the web workflow. `deploy/compose/test-init.ps1`,

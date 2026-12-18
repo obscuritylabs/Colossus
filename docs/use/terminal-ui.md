@@ -48,6 +48,7 @@ and warnings readable. Compact terminals omit the top bar.
 On wider terminals, a right sidebar shows subagents and workspace status,
 including open tasks, goals, plans, retained memory, and configured MCP servers.
 It scrolls independently from the conversation and hides when the terminal is narrow.
+Click a subagent to follow its recorded activity. Esc returns to its parent.
 Press F1 to give the conversation the full width. Press it again to restore
 the sidebar, including any pinned conversation. This choice lasts for the
 current conversation in this terminal. You can also click the panel control

@@ -303,21 +303,26 @@ pub(super) fn terminal_tool_error_result(call: &ToolCall, error: &ToolError) -> 
             unreachable!("only terminal tool errors are settled through this helper")
         }
     };
+    let mut detail = json!({
+        "type": category,
+        "code": code,
+        "message": error.to_string(),
+        "tool": call.name,
+        "recoverable": false,
+        "outcome_certainty": certainty,
+    });
+    if call.name == colossus_tools::CODE_EXEC && matches!(error, ToolError::Denied(_)) {
+        // The denial ends this run. On a later turn the model still needs
+        // to distinguish resuming the task from repeating a blocked call.
+        detail["continuation"] = json!(
+            "If the user asks to continue, proceed with the remaining authorized work. Do not retry this cell, repeat completed effects, or seek withheld content. Ask only if a specific missing input or permission prevents progress."
+        );
+    }
     ToolResult {
         images: Vec::new(),
         call_id: call.call_id.clone(),
         name: call.name.clone(),
-        output: json!({
-            "error": {
-                "type": category,
-                "code": code,
-                "message": error.to_string(),
-                "tool": call.name,
-                "recoverable": false,
-                "outcome_certainty": certainty,
-            }
-        })
-        .to_string(),
+        output: json!({"error": detail}).to_string(),
         exit_code: 1,
     }
 }

@@ -487,6 +487,7 @@ impl CodeCellState {
 
 pub(super) struct CodeCellRun<'a, 'observer> {
     pub(super) interface: ToolInterface,
+    pub(super) allow_output_notice: bool,
     pub(super) workspace: Option<OfferedWorkspace>,
     pub(super) dispatch_call_id: &'a str,
     pub(super) budget: &'a mut ToolCallBudget,
@@ -561,6 +562,8 @@ struct CellProgress {
     operations: u32,
     ordinal: u32,
     settled_children: u32,
+    denied_child: bool,
+    may_have_effects: bool,
     // Authored by the host after durable child completion. Never include paths or bodies.
     workspace_effects: Vec<String>,
     terminal: Option<ToolError>,
@@ -932,6 +935,12 @@ impl CellBroker<'_, '_> {
             colossus.code.child_ordinal = self.progress.ordinal
         );
         let publication = workspace.is_none() && matches!(&operation, ChildOperation::Write(_));
+        // A withheld result must never invite a repeat of a write, command or
+        // other external effect. Unrecognized children keep the terminal path.
+        self.progress.may_have_effects |= !matches!(
+            child.name.as_str(),
+            "echo" | "filesystem.read" | "filesystem.list" | "filesystem.search"
+        );
         let executed = async {
             let owner = || {
                 self.service
@@ -1034,6 +1043,7 @@ impl CellBroker<'_, '_> {
                 },
             )
             .await;
+        self.progress.denied_child = matches!(&executed, Err(ToolError::Denied(_)));
         let result = executed?;
         observed?;
         self.service.verify_code_placement().await?;

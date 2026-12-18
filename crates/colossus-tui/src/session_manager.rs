@@ -3,6 +3,7 @@
 use super::*;
 use crate::workspace_view::{WorkspaceAction, WorkspaceSessionStatus};
 
+pub(super) mod follow;
 mod render;
 pub(super) mod roster;
 
@@ -71,6 +72,7 @@ pub(super) struct SessionManagerState {
     pub(super) preview_area: Option<Rect>,
     pub(super) companion_id: Option<String>,
     pub(super) agents: roster::AgentsView,
+    pub(super) following: Option<follow::AgentTranscript>,
 }
 
 impl SessionManagerState {
@@ -204,7 +206,11 @@ fn ensure_entries(state: &mut TuiState) {
 pub(super) fn render(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect) {
     if state.workspace_manager.tab == SessionTab::Agents {
         state.workspace_manager.preview_area = None;
-        roster::draw(frame, state, area);
+        if state.workspace_manager.following.is_some() {
+            follow::draw(frame, state, area);
+        } else {
+            roster::draw(frame, state, area);
+        }
         return;
     }
     ensure_entries(state);
@@ -217,6 +223,10 @@ pub(super) fn handle_key(state: &mut TuiState, key: KeyEvent) -> bool {
     }
     ensure_entries(state);
     let manager = &mut state.workspace_manager;
+    if let Some(view) = &mut manager.following {
+        state.workspace_action = view.handle_key(key);
+        return true;
+    }
     if manager.tab == SessionTab::Agents {
         state.workspace_action = match key.code {
             KeyCode::Esc => Some(WorkspaceAction::CloseCenter),
@@ -334,7 +344,9 @@ pub(super) fn scroll(state: &mut TuiState, mouse: MouseEvent) {
     } else {
         MOUSE_SCROLL_LINES as isize
     };
-    if state.workspace_manager.tab == SessionTab::Agents {
+    if let Some(view) = &mut state.workspace_manager.following {
+        view.scroll(delta);
+    } else if state.workspace_manager.tab == SessionTab::Agents {
         state.workspace_manager.agents.move_selection(delta);
     } else if state
         .workspace_manager
