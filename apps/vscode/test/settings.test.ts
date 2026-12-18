@@ -68,6 +68,7 @@ test("every editable preference is registered in the extension manifest with mat
     "colossus",
     "black",
     "hacker",
+    "limewire",
   ]);
   assert.deepEqual(properties["colossus.composer.defaultMode"].enum, [
     "plan",
@@ -147,12 +148,20 @@ test("invalid editor settings cannot change run mode or preference defaults", ()
       defaultMode: "execute",
       showToolActivity: false,
       palette: "editor",
+      textSize: "comfortable",
+      autoStart: true,
     },
   );
 });
 
 test("all contributed palettes round-trip through host preference validation", () => {
-  for (const palette of ["editor", "colossus", "black", "hacker"] as const) {
+  for (const palette of [
+    "editor",
+    "colossus",
+    "black",
+    "hacker",
+    "limewire",
+  ] as const) {
     const result = readPreferences((key) =>
       key === "appearance.palette" ? palette : undefined,
     );

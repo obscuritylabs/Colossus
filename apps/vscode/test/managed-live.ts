@@ -5,9 +5,14 @@ import { homedir } from "node:os";
 import { resolve, join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { ManagedRuntime, type ManagedSetup } from "../src/managed.js";
+import {
+  discoverModels,
+  ManagedRuntime,
+  type ManagedSetup,
+} from "../src/managed.js";
 import { connectManaged, type WorkerClient } from "../src/connection.js";
 import { WorkController } from "../src/controller.js";
+import { checkActivation } from "./activation-live.js";
 import { removeManagedFixture } from "./managed-fixture.js";
 
 const root = await mkdtemp(join(homedir(), ".colossus-vscode-managed-test-"));
@@ -148,7 +153,26 @@ function observeReads(client: WorkerClient) {
   };
   return client;
 }
+let catalogRequests = 0;
 const provider = createServer(async (request, response) => {
+  if (request.method === "GET" && request.url === "/v1/models") {
+    catalogRequests++;
+    assert.equal(
+      request.headers.authorization,
+      "Bearer managed-test-private-provider-key",
+    );
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        object: "list",
+        data: [
+          { id: "live-fast", object: "model", owned_by: "fixture" },
+          { id: "live-deep", object: "model", owned_by: "fixture" },
+        ],
+      }),
+    );
+    return;
+  }
   const phase = selectionPhase;
   const requestId = ++requestCount;
   recordDiagnostic(phase, "provider-request", { request: requestId });
@@ -563,6 +587,68 @@ try {
   console.log(
     "Managed Local E2E: provider credentials and model/reasoning selection",
   );
+  const runtimeIdentity = setup.nativeWorkspaceIdentity;
+  assert.ok(runtimeIdentity);
+  await assert.rejects(
+    discoverModels(
+      {
+        ...options,
+        identity: { version: runtimeIdentity.version, sha256: "0".repeat(64) },
+        credentials: [
+          {
+            id: "live-credential",
+            secret: "managed-test-private-provider-key",
+          },
+        ],
+      },
+      providerSetup.providers[0]!,
+      new AbortController().signal,
+    ),
+  );
+  assert.equal(catalogRequests, 0);
+  const models = await discoverModels(
+    {
+      ...options,
+      identity: runtimeIdentity,
+      credentials: [
+        { id: "live-credential", secret: "managed-test-private-provider-key" },
+      ],
+    },
+    providerSetup.providers[0]!,
+    new AbortController().signal,
+  );
+  assert.equal(catalogRequests, 1);
+  assert.deepEqual(models.map((model) => model.id).sort(), [
+    "live-deep",
+    "live-fast",
+  ]);
+  assert.ok(
+    !JSON.stringify(models).includes("managed-test-private-provider-key"),
+  );
+  providerSetup.roles = { research_worker: "fast", context_summarizer: "deep" };
+  providerSetup.services = [
+    {
+      kind: "searxng",
+      profile: "local-search",
+      endpoint: `http://127.0.0.1:${address.port}/search`,
+      agent: true,
+      research: false,
+      credential_id: null,
+    },
+    {
+      kind: "mcp",
+      profile: "local-docs",
+      endpoint: `http://127.0.0.1:${address.port}/mcp`,
+      tools: ["docs.find"],
+      stateless: true,
+      credential_id: null,
+    },
+  ];
+  providerSetup.fields = {
+    "research.maxSources": 12,
+    "agent.maxTurns": 42,
+    "plugins.documentation.autoActivate": false,
+  };
   const providerConnection = await runtime.start({
     ...options,
     setup: providerSetup,
@@ -686,6 +772,7 @@ try {
     setup: {
       ...providerSetup,
       primary: "anthropic",
+      roles: {},
       providers: [
         { ...providerSetup.providers[0]!, kind: "anthropic_messages" },
       ],
@@ -742,6 +829,12 @@ try {
   assert.ok(!projection.includes(providerConnection.approval_broker_bearer));
   assert.ok(!projection.includes(anthropicConnection.bearer));
   assert.ok(!projection.includes(anthropicConnection.approval_broker_bearer));
+  controller.detach();
+  await runtime.stop();
+  console.log(
+    "Managed Local E2E: Quick setup, live save, auto-start and opt-out",
+  );
+  await checkActivation(root);
 } finally {
   controller.detach();
   await Promise.all([runtime.stop(), other.stop()]);

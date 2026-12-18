@@ -23,7 +23,8 @@ struct Start {
     sha256: String,
     macos_developer_preview: bool,
     expected_workspace_identity: Option<WorkspaceBinding>,
-    runtime: ManagedRuntimeConfig,
+    runtime: Option<ManagedRuntimeConfig>,
+    discover: Option<colossus_sdk::ManagedProviderConfig>,
     credentials: Vec<Credential>,
 }
 
@@ -75,18 +76,39 @@ pub(crate) async fn run() -> Result<()> {
     if start.version != 1 || start.credentials.len() > 64 {
         return Err("invalid managed configuration".into());
     }
-    start.runtime.validate()?;
-    let identity = detect_workspace_identity(&start.workspace)?;
+    let home = ColossusHome::ensure_at(&start.home)?;
+    // Check the selected editor folder even when the operation will use the
+    // isolated catalog workspace. A saved key stays bound to the original folder.
+    let editor_identity = detect_workspace_identity(&start.workspace)?;
     if start
         .expected_workspace_identity
         .as_ref()
         .is_some_and(|expected| {
-            expected.version != identity.version() || expected.sha256 != identity.sha256()
+            expected.version != editor_identity.version()
+                || expected.sha256 != editor_identity.sha256()
         })
     {
         return Err(SdkError::WorkspaceIdentityChanged.into());
     }
-    let home = ColossusHome::ensure_at(&start.home)?;
+    // Discovery has its own private workspace and no access to an editor session.
+    let (runtime, probe_workspace) = match (start.runtime, start.discover) {
+        (Some(runtime), None) => (runtime, None),
+        (None, Some(provider)) => (
+            crate::catalog::configuration(provider)?,
+            Some(
+                home.confined_root()
+                    .prepare_directory(std::path::Path::new("provider-catalog"))?,
+            ),
+        ),
+        _ => return Err("invalid managed operation".into()),
+    };
+    runtime.validate()?;
+    let catalog_identity = probe_workspace
+        .as_deref()
+        .map(detect_workspace_identity)
+        .transpose()?;
+    let discovery = catalog_identity.is_some();
+    let identity = catalog_identity.as_ref().unwrap_or(&editor_identity);
     let instance = home.workspace_surface_dir(
         identity.canonical_path(),
         identity.as_ref(),
@@ -108,76 +130,63 @@ pub(crate) async fn run() -> Result<()> {
     } else {
         executable
     };
+    let probe = if discovery {
+        Some(crate::catalog::Probe::new(&instance)?)
+    } else {
+        None
+    };
     let options = SidecarOptions::new(
         instance_id,
         AppPrivateInstanceDir::new(instance)?,
         executable,
         ApiMajor::new(1)?,
     )?;
-    let minimal = start.runtime.access_profile == ManagedAccessProfile::Minimal;
-    let tools = if minimal {
-        vec!["echo".to_owned()]
+    let grant = if discovery {
+        crate::catalog::grant()?
     } else {
-        [
-            "code.exec",
-            "echo",
-            "filesystem.list",
-            "filesystem.read",
-            "filesystem.search",
-            "git.status",
-            "git.diff",
-            "patch.preview",
-            "patch.apply",
-            "shell.run",
-            "user.ask",
-            "plan.create",
-            "plan.update",
-            "plan.show",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+        application_grant(&runtime)?
     };
-    let grant = SidecarApplicationGrant::new(
-        "app:colossus-vscode",
-        [
-            scopes::RUNS_EXECUTE,
-            scopes::RUNS_READ,
-            scopes::RUNS_CONTROL,
-            scopes::PROMPTS_RESPOND,
-        ]
-        .into_iter()
-        .map(ApiScope::new)
-        .collect::<std::result::Result<Vec<_>, _>>()?,
-        ["primary".to_owned()],
-        tools,
-    )?;
-    let mut bootstrap =
-        SidecarBootstrapConfig::new(identity.canonical_path(), start.runtime, grant)?
-            .with_colossus_home(home.root())?
+    let codex = runtime
+        .providers
+        .iter()
+        .any(|provider| provider.kind == colossus_sdk::ManagedProviderKind::OpenAiCodex);
+    let mut bootstrap = SidecarBootstrapConfig::new(identity.canonical_path(), runtime, grant)?
+        .with_colossus_home(home.root())?
+        .with_host_credentials(
+            start
+                .credentials
+                .into_iter()
+                .map(|credential| {
+                    SidecarHostCredential::new(
+                        credential.id,
+                        HostSecret::new(credential.secret.expose().to_owned())
+                            .map_err(|_| SdkError::SidecarFailed)?,
+                    )
+                })
+                .collect::<colossus_sdk::SdkResult<Vec<_>>>()?,
+        )?;
+    if codex {
+        let store = colossus_codex_auth::CodexAuthStore::from_environment()?;
+        if store.load().is_err() {
+            return wire::write(&serde_json::json!({"type":"failed","code":"codex_sign_in"}));
+        }
+        bootstrap = bootstrap.with_codex_auth_path(store.path())?;
+    }
+    if let Some(probe) = &probe {
+        bootstrap = probe.bind(bootstrap)?;
+    } else {
+        bootstrap = bootstrap
             .with_approval_broker_grant(SidecarApprovalBrokerGrant::new(
                 "app:colossus-vscode",
                 ["primary".to_owned()],
             )?)?
-            .with_host_credentials(
-                start
-                    .credentials
-                    .into_iter()
-                    .map(|credential| {
-                        SidecarHostCredential::new(
-                            credential.id,
-                            HostSecret::new(credential.secret.expose().to_owned())
-                                .map_err(|_| SdkError::SidecarFailed)?,
-                        )
-                    })
-                    .collect::<colossus_sdk::SdkResult<Vec<_>>>()?,
-            )?
             .with_connection_observer(Arc::new(EditorConnection {
                 workspace_identity: WorkspaceBinding {
                     version: identity.version(),
                     sha256: identity.sha256().to_owned(),
                 },
             }));
+    }
     // Windows and macOS persist the same birthtime/file-ID authority as Desktop.
     // Linux's SDK independently retains its descriptor-lifetime identity on launch.
     if matches!(identity.version(), 2 | 3) {
@@ -204,6 +213,7 @@ pub(crate) async fn run() -> Result<()> {
             WorkspaceIdentity::from_unix_parts(metadata.dev(), metadata.ino()),
         )?;
     }
+    editor_identity.revalidate()?;
     identity.revalidate()?;
     let lifecycle = NativeSidecarLifecycle::new(bootstrap);
     let mut status = lifecycle.subscribe_status();
@@ -212,6 +222,14 @@ pub(crate) async fn run() -> Result<()> {
         result = Colossus::start_sidecar(&lifecycle, options) => result?,
         _ = wire::read(&mut input) => return Ok(()),
     };
+    if let Some(probe) = probe {
+        let models = tokio::select! {
+            result = probe.models() => result,
+            _ = wire::read(&mut input) => return client.close().await.map_err(Into::into),
+        };
+        client.close().await?;
+        return wire::write(&serde_json::json!({"type":"models","models":models?}));
+    }
     let mut health = tokio::time::interval(Duration::from_secs(3));
     let mut health_failures = 0;
     loop {
@@ -245,4 +263,86 @@ pub(crate) async fn run() -> Result<()> {
     client.close().await?;
     wire::write(&serde_json::json!({"type":"stopped"}))?;
     Ok(())
+}
+
+fn application_grant(runtime: &ManagedRuntimeConfig) -> Result<SidecarApplicationGrant> {
+    let minimal = runtime.access_profile == ManagedAccessProfile::Minimal;
+    let mut tools: Vec<String> = if minimal {
+        vec!["echo".to_owned()]
+    } else {
+        [
+            "code.exec",
+            "echo",
+            "filesystem.list",
+            "filesystem.read",
+            "filesystem.search",
+            "git.status",
+            "git.diff",
+            "patch.preview",
+            "patch.apply",
+            "shell.run",
+            "user.ask",
+            "plan.create",
+            "plan.update",
+            "plan.show",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    };
+    // Only explicitly configured services receive a matching grant, and never in Minimal.
+    if runtime.access_profile == ManagedAccessProfile::Development {
+        if !runtime.search_roles.is_empty() {
+            tools.push("web.search".into());
+        }
+        if !runtime.mcp_servers.is_empty() {
+            tools.extend(["mcp.call", "mcp.servers", "mcp.tools", "mcp.search"].map(str::to_owned));
+        }
+    }
+    let grant = SidecarApplicationGrant::new(
+        "app:colossus-vscode",
+        [
+            scopes::RUNS_EXECUTE,
+            scopes::RUNS_READ,
+            scopes::RUNS_CONTROL,
+            scopes::PROMPTS_RESPOND,
+        ]
+        .into_iter()
+        .map(ApiScope::new)
+        .collect::<std::result::Result<Vec<_>, _>>()?,
+        ["primary".to_owned()],
+        tools,
+    )?;
+
+    Ok(grant)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_tools_require_development_and_configured_routes() {
+        let mut runtime = ManagedRuntimeConfig::echo(ManagedAccessProfile::Development);
+        let grant = |runtime: &ManagedRuntimeConfig| {
+            format!("{:?}", application_grant(runtime).expect("valid grant"))
+        };
+        assert!(!grant(&runtime).contains("web.search"));
+        assert!(!grant(&runtime).contains("mcp."));
+        runtime.search_roles.insert("agent".into(), "local".into());
+        runtime.mcp_servers.push(
+            serde_json::from_value(serde_json::json!({
+                "name": "docs", "transport": "streamable_http",
+                "url": "https://docs.example/mcp", "args": [], "environment_credentials": {},
+                "headers": {}, "credential_headers": {}, "allowed_tools": ["read"],
+                "allow_stateless": false, "research_tools": []
+            }))
+            .expect("managed HTTP server"),
+        );
+        assert!(grant(&runtime).contains("web.search"));
+        assert!(grant(&runtime).contains("mcp.call"));
+        runtime.access_profile = ManagedAccessProfile::Minimal;
+        assert!(!grant(&runtime).contains("web.search"));
+        assert!(!grant(&runtime).contains("mcp."));
+    }
 }

@@ -10,6 +10,10 @@ description = "Native managed-sidecar lifecycle bridge for the VS Code extension
 
 [dependencies]
 colossus-api.workspace = true
+colossus-codex-auth.workspace = true
+colossus-contracts.workspace = true
+colossus-worker-protocol.workspace = true
+getrandom.workspace = true
 colossus-home.workspace = true
 colossus-sdk = { workspace = true, features = ["sidecar"] }
 colossus-sidecar-protocol.workspace = true

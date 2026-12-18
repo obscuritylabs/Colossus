@@ -47,12 +47,26 @@ window.addEventListener(
   "message",
   (
     event: MessageEvent<{
-      preferences?: { palette?: Preferences["palette"] };
-      view?: { preferences?: { palette?: Preferences["palette"] } };
+      preferences?: {
+        palette?: Preferences["palette"];
+        textSize?: Preferences["textSize"];
+      };
+      view?: {
+        preferences?: {
+          palette?: Preferences["palette"];
+          textSize?: Preferences["textSize"];
+        };
+      };
       type?: string;
       palette?: Preferences["palette"];
+      textSize?: Preferences["textSize"];
     }>,
   ) => {
+    const size =
+      event.data.preferences?.textSize ??
+      event.data.view?.preferences?.textSize;
+    if (size === "compact" || size === "comfortable" || size === "large")
+      document.documentElement.dataset.textSize = size;
     const palette =
       event.data.preferences?.palette ??
       event.data.view?.preferences?.palette ??
@@ -61,7 +75,8 @@ window.addEventListener(
       palette === "editor" ||
       palette === "colossus" ||
       palette === "black" ||
-      palette === "hacker"
+      palette === "hacker" ||
+      palette === "limewire"
     )
       applyPalette(palette);
   },

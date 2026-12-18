@@ -1,4 +1,5 @@
 //! Private inherited-channel bridge; the editor owns this process and no public listener.
+mod catalog;
 mod host;
 mod wire;
 

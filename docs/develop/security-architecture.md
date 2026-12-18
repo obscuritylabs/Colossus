@@ -1086,6 +1086,21 @@ The primary and approval broker retain separate grants. Model configuration cann
 widen these grants. Persisted folder identity and native workspace identity must both
 match before use, and the VS Code state surface never shares Desktop or CLI leases.
 
+VS Code binds settings actions to a trusted folder and a host-issued revision.
+The host validates typed edits, displays the adapter and normalized destination
+for native key entry and rejects reuse across changed destinations. An unsaved
+discovery key is eligible for reuse for five minutes on the same setup connection.
+A saved provider lookup checks the native workspace fingerprint when present
+before launching a dedicated Minimal worker with no application tool grant or
+approval broker. The host closes that worker before returning the model list.
+
+Global settings are opt-in templates. Native confirmation precedes adoption in a
+new folder. The host copies each key under a new ID and resets access and the
+execution boundary. Editing a template cannot grant a running workspace new
+tools. Development grants search and MCP tools only for configured services.
+Workspace changes stop the old runtime after persistence even if Settings closes.
+Explicit reselection clears conversation and editor context before reconnecting.
+
 A managed desktop sidecar is a separate signed process, not an in-process extension of
 renderer authority. Its exact signed executable and the bundled TUI CLI are named in a
 SHA-256 manifest whose exact byte digest is patched into, and then sealed by, the signed

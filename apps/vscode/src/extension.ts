@@ -1,7 +1,7 @@
 import { parseInboxInspectionRequest } from "./model.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, sep, join } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import * as vscode from "vscode";
 import {
   connectWorker,
@@ -25,6 +25,7 @@ import {
   PREFERENCE_KEYS,
   readPreferences,
   type SettingsView,
+  type SettingsAction,
 } from "./settings.js";
 import {
   ManagedRuntime,
@@ -32,9 +33,14 @@ import {
   type ManagedSetup,
 } from "./managed.js";
 import {
-  configureManaged,
+  ManagedEditor,
+  Cancelled,
+  browserSettings,
+  checkWorkspace,
+  managedPaths,
   managedCredentials,
   managedKey,
+  hasGlobalSetup,
 } from "./managed-setup.js";
 import type {
   Interaction,
@@ -93,6 +99,30 @@ export function activate(context: vscode.ExtensionContext) {
     | undefined;
   let settingsPanel: vscode.WebviewPanel | undefined;
   let preferenceError = "";
+  let managedEditor: ManagedEditor | undefined;
+  let destination: SettingsView["destination"];
+  let managedNotice = "";
+  let managedError = "";
+  let editing = false;
+  let discovering = false;
+  let needsSetup = false;
+  function clearEditor() {
+    managedEditor?.dispose();
+    managedEditor = undefined;
+    managedError = "";
+    managedNotice = "";
+    destination = undefined;
+  }
+  function externalSelected() {
+    return profile
+      ? !("kind" in profile)
+      : !!folder &&
+          context.workspaceState.get(
+            "colossus.external:" + folder.uri.fsPath,
+            false,
+          );
+  }
+  let activation: Promise<void> | undefined;
   let connecting = false;
   let configuringCredential = false;
   let controller = makeController(folder?.name ?? "Select a workspace");
@@ -114,14 +144,27 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   function publishViews() {
+    const work = {
+      ...lastView,
+      connecting: connecting || editing,
+      connected: lastView.connected && !connecting && !editing,
+      needsSetup,
+      reusableSetup:
+        needsSetup &&
+        !!folder &&
+        vscode.workspace.isTrusted &&
+        !externalSelected() &&
+        hasGlobalSetup(context),
+      external: externalSelected(),
+    };
     void webview?.webview.postMessage({
       type: "state",
-      view: lastView,
+      view: work,
       preferences: preferences(),
     });
     void explorerView?.webview.postMessage({
       type: "state",
-      view: lastView,
+      view: work,
       preferences: preferences(),
     });
     if (
@@ -138,30 +181,33 @@ export function activate(context: vscode.ExtensionContext) {
       connected: lastView.connected,
       error: lastView.error,
     });
+    if (!settingsPanel) return;
+    const git = vscode.workspace.getConfiguration("git", folder?.uri);
     const settings: SettingsView = {
+      editor: {
+        autoRefresh: git.get<boolean>("autorefresh"),
+        detectWorktrees: git.get<boolean>("detectWorktrees"),
+        version: context.extension?.packageJSON.version ?? "",
+      },
+      ...(managedEditor ? { managed: managedEditor.view } : {}),
+      ...(managedEditor?.library
+        ? { library: managedEditor.library.view }
+        : {}),
+      ...(destination ? { destination } : {}),
+      managedNotice,
+      managedError,
       preferences: preferences(),
       preferenceError,
       workspace: lastView.workspace,
       connected: lastView.connected,
-      connecting,
+      connecting: connecting || editing,
       busy: lastView.busy,
       reconnectable: controller.canReconnect,
       hasSavedConnection: !!profile,
       version: lastView.version,
       role: profile?.role ?? "",
       runtimePreview: process.platform === "darwin",
-      runtimeKind:
-        profile && "kind" in profile
-          ? "managed"
-          : profile
-            ? "external"
-            : folder &&
-                context.workspaceState.get(
-                  `colossus.external:${folder.uri.fsPath}`,
-                  false,
-                )
-              ? "external"
-              : "managed",
+      runtimeKind: externalSelected() ? "external" : "managed",
       error: lastView.error,
     };
     void settingsPanel?.webview.postMessage({
@@ -294,6 +340,177 @@ export function activate(context: vscode.ExtensionContext) {
     await controller.inspect(id, kind);
   }
 
+  async function bindEditor(selected: vscode.WorkspaceFolder) {
+    const canonical = await workspaceIdentity(selected.uri.fsPath);
+    await checkWorkspace(selected, canonical);
+    if (disposed || folder !== selected) return;
+    if (
+      !managedEditor ||
+      managedEditor.folder !== selected ||
+      managedEditor.root.path !== canonical.path ||
+      managedEditor.root.identity !== canonical.identity
+    ) {
+      clearEditor();
+      managedEditor = new ManagedEditor(context, selected, canonical);
+    }
+    return managedEditor;
+  }
+
+  async function configureLocal() {
+    await activation;
+    if (connecting || editing || configuringCredential || disposed) return;
+    const selected = await chooseFolder();
+    if (!selected) return;
+    folder = selected;
+    const editor = await bindEditor(selected);
+    if (!editor) return;
+    controller.view.workspace = selected.name;
+    controller.publish();
+    showLocal(editor);
+  }
+  function showLocal(editor: ManagedEditor) {
+    destination = {
+      section: editor.view.catalog.models.length ? "providers" : "setup",
+      id: randomUUID(),
+    };
+    openSettings();
+    publishViews();
+  }
+  async function useGlobalSetup() {
+    await activation;
+    const selected = folder;
+    if (
+      !selected ||
+      !needsSetup ||
+      externalSelected() ||
+      disposed ||
+      connecting ||
+      editing ||
+      discovering ||
+      configuringCredential ||
+      controller.view.busy
+    )
+      return;
+    const owner = await bindEditor(selected);
+    const library = owner?.library?.view;
+    if (!owner || !library?.catalog.models.length) return;
+    await handleManagedAction({
+      type: "editManaged",
+      revision: owner.view.revision,
+      edit: { action: "useDefaults", libraryRevision: library.revision },
+    });
+  }
+
+  async function handleManagedAction(
+    action: Extract<SettingsAction, { type: "editManaged" | "discoverModels" }>,
+    panel?: vscode.WebviewPanel,
+  ) {
+    const workspaceEditor = managedEditor;
+    const owner = workspaceEditor?.library?.owns(action.revision)
+      ? workspaceEditor.library
+      : workspaceEditor;
+    const blocked =
+      disposed ||
+      !owner ||
+      owner.folder !== folder ||
+      editing ||
+      discovering ||
+      connecting ||
+      configuringCredential ||
+      !controller.canReconnect ||
+      controller.view.busy;
+    const wait =
+      "Wait for the current action to finish before changing Managed Local.";
+    if (action.type === "discoverModels") {
+      if (!panel) return;
+      const reply = { type: "catalogModels", requestId: action.requestId };
+      if (blocked) {
+        void panel.webview.postMessage({ ...reply, error: wait });
+        return;
+      }
+      discovering = true;
+      try {
+        const models = await owner.discover(action);
+        if (settingsPanel === panel && managedEditor === workspaceEditor)
+          void panel.webview.postMessage({ ...reply, models });
+      } catch (error) {
+        if (settingsPanel === panel)
+          void panel.webview.postMessage({
+            ...reply,
+            error:
+              error instanceof Cancelled
+                ? "Loading cancelled."
+                : safeError(error),
+          });
+      } finally {
+        discovering = false;
+      }
+      return;
+    }
+    if (blocked) {
+      managedError = wait;
+      publishViews();
+      return;
+    }
+    editing = true;
+    managedError = "";
+    managedNotice = "";
+    publishViews();
+    try {
+      // A committed change belongs to the workspace even if the settings
+      // panel closed while VS Code was saving it. Retire the previous grant
+      // before touching old secrets or starting with the new configuration.
+      const reset = owner.replaced || action.edit.action === "rebind";
+      await owner.edit(action.revision, action.edit, async () => {
+        if (owner.global || disposed || folder !== owner.folder) return;
+        controller.detach();
+        if (reset) {
+          profile = undefined;
+          controller = makeController(owner.folder.name);
+        }
+        await managed.stop();
+      });
+      if (disposed || folder !== owner.folder) return;
+      if (managedEditor && managedEditor !== workspaceEditor) {
+        clearEditor();
+        if (settingsPanel) await bindEditor(owner.folder);
+      }
+      await checkWorkspace(owner.folder, owner.root);
+      if (owner.global) {
+        if (action.edit.action === "setup")
+          destination = {
+            scope: "global",
+            section: "providers",
+            id: randomUUID(),
+          };
+        managedNotice =
+          "Saved globally. Existing workspaces keep their own settings.";
+        return;
+      }
+      needsSetup = false;
+      managedNotice = "Saved. Starting Managed Local…";
+      const firstRun =
+        action.edit.action === "setup" || action.edit.action === "useDefaults";
+      if (firstRun) destination = { section: "providers", id: randomUUID() };
+      editing = false;
+      await startManaged("apply");
+      if (controller.view.connected) {
+        managedNotice = "Saved. Managed Local is ready.";
+        if (firstRun)
+          await vscode.commands.executeCommand("colossus.work.focus");
+      }
+    } catch (error) {
+      managedNotice = "";
+      if (!(error instanceof Cancelled)) {
+        managedError = safeError(error);
+        if (!settingsPanel) controller.error(error);
+      }
+    } finally {
+      editing = false;
+      publishViews();
+    }
+  }
+
   function openSettings() {
     if (settingsPanel) {
       settingsPanel.reveal(vscode.ViewColumn.Active);
@@ -315,6 +532,10 @@ export function activate(context: vscode.ExtensionContext) {
     const listener = panel.webview.onDidReceiveMessage((value) => {
       const action = parseSettingsAction(value);
       if (!action) return;
+      if (action.type === "editManaged" || action.type === "discoverModels") {
+        void handleManagedAction(action, panel);
+        return;
+      }
       if (action.type === "setPreference") {
         void savePreference(action);
         return;
@@ -322,6 +543,18 @@ export function activate(context: vscode.ExtensionContext) {
       void run(async () => {
         switch (action.type) {
           case "ready":
+            if (
+              !managedEditor &&
+              folder &&
+              vscode.workspace.isTrusted &&
+              !externalSelected()
+            ) {
+              const selected = folder;
+              const editor = await bindEditor(selected);
+              if (settingsPanel !== panel) return;
+              if (editor && !editor.view.catalog.models.length && !destination)
+                destination = { section: "setup", id: randomUUID() };
+            }
             publishViews();
             break;
           case "openWork":
@@ -340,6 +573,30 @@ export function activate(context: vscode.ExtensionContext) {
               );
             }
             break;
+          case "openEditorSetting": {
+            if (action.name === "diagnostics") {
+              diagnostics.show(true);
+              break;
+            }
+            // The webview can select a fixed settings page, never a command,
+            // setting value, path, URL or terminal invocation.
+            const setting = {
+              gitRefresh: "git.autorefresh",
+              gitHistory: "scm.graph",
+              worktrees: "git.detectWorktrees",
+              worktreeLimit: "git.detectWorktreesLimit",
+              terminalProfile: "terminal.integrated.defaultProfile",
+              terminalHistory: "terminal.integrated.scrollback",
+              speechLanguage: "accessibility.voice.speechLanguage",
+              speechTimeout: "accessibility.voice.speechTimeout",
+              updates: "extensions.autoUpdate",
+            }[action.name];
+            await vscode.commands.executeCommand(
+              "workbench.action.openSettings",
+              setting,
+            );
+            break;
+          }
           case "openUserSettings":
             await openUserSettings();
             break;
@@ -359,7 +616,10 @@ export function activate(context: vscode.ExtensionContext) {
     panel.onDidDispose(
       () => {
         listener.dispose();
-        if (settingsPanel === panel) settingsPanel = undefined;
+        if (settingsPanel === panel) {
+          settingsPanel = undefined;
+          clearEditor();
+        }
       },
       undefined,
       context.subscriptions,
@@ -400,7 +660,11 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("colossus")) publishViews();
+      if (
+        event.affectsConfiguration("colossus") ||
+        event.affectsConfiguration("git")
+      )
+        publishViews();
     }),
   );
 
@@ -566,7 +830,18 @@ export function activate(context: vscode.ExtensionContext) {
       )
     )
       throw new UserError("Select and connect a trusted workspace.");
-    const current = await workspaceIdentity(folder.uri.fsPath);
+    const target = profile;
+    const selected = folder;
+    const current = await workspaceIdentity(selected.uri.fsPath);
+    if (
+      disposed ||
+      folder !== selected ||
+      profile !== target ||
+      !vscode.workspace.isTrusted
+    )
+      throw new UserError(
+        "The connection changed. Select the trusted workspace again.",
+      );
     if (
       current.path !== profile.workspacePath ||
       current.identity !== profile.workspaceIdentity
@@ -580,7 +855,13 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   async function configureCredentialLocation() {
-    if (connecting || configuringCredential || controller.view.busy)
+    if (
+      connecting ||
+      editing ||
+      discovering ||
+      configuringCredential ||
+      controller.view.busy
+    )
       throw new UserError(
         "Wait for the current connection or run before changing the credential location.",
       );
@@ -674,7 +955,14 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   async function connectExternal() {
-    if (connecting || configuringCredential || !controller.canReconnect) return;
+    if (
+      connecting ||
+      editing ||
+      discovering ||
+      configuringCredential ||
+      !controller.canReconnect
+    )
+      return;
     const recovering = controller.view.busy;
     connecting = true;
     publishViews();
@@ -699,6 +987,7 @@ export function activate(context: vscode.ExtensionContext) {
             )
           : await configure(selected);
       if (!enrolled) return;
+      clearEditor();
       await managed.stop();
       folder = selected;
       await context.workspaceState.update(
@@ -769,14 +1058,21 @@ export function activate(context: vscode.ExtensionContext) {
       )
     )
       return connectExternal();
-    return startManaged(false);
+    return startManaged("manual");
   }
 
-  async function startManaged(configureFirst: boolean) {
+  async function startManaged(reason: "manual" | "automatic" | "apply") {
+    if (reason === "manual" && activation) {
+      await activation;
+      if (controller.view.connected && profile && "kind" in profile) return;
+    }
     if (
       connecting ||
+      editing ||
+      discovering ||
       configuringCredential ||
       !controller.canReconnect ||
+      (controller.view.busy && !(profile && "kind" in profile)) ||
       disposed
     )
       return;
@@ -784,31 +1080,45 @@ export function activate(context: vscode.ExtensionContext) {
     publishViews();
     let client: Awaited<ReturnType<typeof connectManaged>> | undefined;
     try {
-      const selected = await chooseFolder();
+      const selected = reason === "manual" ? await chooseFolder() : folder;
       if (!selected) return;
+      folder = selected;
       const canonical = await workspaceIdentity(selected.uri.fsPath);
-      let setup = context.workspaceState.get<ManagedSetup>(
+      await checkWorkspace(selected, canonical);
+      if (disposed || folder !== selected) return;
+      const setup = context.workspaceState.get<ManagedSetup>(
         managedKey(canonical.path),
       );
-      if (!setup || configureFirst) {
-        const updated = await configureManaged(context, canonical.path);
-        if (!updated) return;
-        setup = updated;
+      needsSetup = !setup || setup.workspaceIdentity !== canonical.identity;
+      if (!setup || needsSetup) {
+        if (reason !== "automatic") {
+          const editor = await bindEditor(selected);
+          if (editor) showLocal(editor);
+        } else if (setup)
+          controller.error(
+            new UserError(
+              "The workspace was replaced. Set up this folder again.",
+            ),
+          );
+        return;
       }
-      if (setup.workspaceIdentity !== canonical.identity)
-        throw new UserError(
-          "The saved workspace was replaced. Use Configure Local Runtime to select this folder again.",
-        );
-      if (disposed || !vscode.workspace.isTrusted) return;
+      if (
+        reason === "automatic" &&
+        (!preferences().autoStart || externalSelected())
+      )
+        return;
       const same =
         profile &&
         "kind" in profile &&
         profile.workspacePath === canonical.path &&
         profile.workspaceIdentity === canonical.identity;
-      if (!same || configureFirst) {
+      if (!same) {
         controller.detach();
+        controller = makeController(selected.name);
         await managed.stop();
       }
+      await checkWorkspace(selected, canonical);
+      if (disposed || folder !== selected) return;
       folder = selected;
       await context.workspaceState.update(
         SELECTED_WORKSPACE,
@@ -833,54 +1143,45 @@ export function activate(context: vscode.ExtensionContext) {
           controller.publish();
         }
       };
+      const reuse = managed.alive && managed.connection;
+      const credentials = reuse ? [] : await managedCredentials(context, setup);
+      await guard();
+      if (disposed) throw new UserError("The extension is closing.");
       const connection =
-        managed.alive && managed.connection
-          ? managed.connection
-          : await managed.start({
-              bundle: join(context.extensionUri.fsPath, "native"),
-              workspace: canonical.path,
-              home: join(context.globalStorageUri.fsPath, "managed-home"),
-              setup,
-              browser: {
-                enabled: vscode.workspace
-                  .getConfiguration("colossus.browser", selected.uri)
-                  .get("enabled", true),
-                maxSessions: vscode.workspace
-                  .getConfiguration("colossus.browser", selected.uri)
-                  .get("maxSessions", 4),
-                publicWeb: vscode.workspace
-                  .getConfiguration("colossus.browser", selected.uri)
-                  .get("publicWeb", true),
-                maxTabs: vscode.workspace
-                  .getConfiguration("colossus.browser", selected.uri)
-                  .get("maxTabs", 8),
-                maxSnapshotNodes: vscode.workspace
-                  .getConfiguration("colossus.browser", selected.uri)
-                  .get("maxSnapshotNodes", 1024),
-              },
-              credentials: await managedCredentials(context, setup),
-              stopped: lost,
-              restarted: () => {
-                lost();
-                controller.view.status =
-                  "Managed Local restarted. Reconnect to restore the conversation; tasks are never resent.";
-                controller.publish();
-              },
-            });
+        reuse ||
+        (await managed.start({
+          ...managedPaths(context),
+          workspace: canonical.path,
+          setup,
+          browser: browserSettings(selected),
+          credentials,
+          stopped: lost,
+          restarted: () => {
+            lost();
+            controller.view.status =
+              "Managed Local restarted. Reconnect to restore the conversation; tasks are never resent.";
+            controller.publish();
+          },
+        }));
       await guard();
       if (disposed) throw new UserError("The extension is closing.");
       client = await connectManaged(connection, managed.pid);
       await guard();
       profile.instanceId = connection.instance_id;
-      if (managed.workspaceIdentity) {
-        setup.nativeWorkspaceIdentity = managed.workspaceIdentity;
-        await context.workspaceState.update(managedKey(canonical.path), setup);
+      if (managed.workspaceIdentity && !setup.nativeWorkspaceIdentity) {
+        await context.workspaceState.update(managedKey(canonical.path), {
+          ...setup,
+          nativeWorkspaceIdentity: managed.workspaceIdentity,
+        });
       }
       const session = context.workspaceState.get<string>(
         `session:${profile.instanceId}:${canonical.path}`,
         "",
       );
+      await guard();
+      if (disposed) throw new UserError("The extension is closing.");
       await controller.attach(client, "primary", session);
+      await guard();
       await context.workspaceState.update(
         `colossus.external:${selected.uri.fsPath}`,
         false,
@@ -898,11 +1199,21 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   async function addContext(selection: boolean) {
+    const target = controller;
+    const generation = target.connectionGeneration;
     await guard();
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.uri.scheme !== "file" || !profile)
       throw new UserError("Open a file in this workspace.");
     const canonical = await realpath(editor.document.uri.fsPath);
+    await guard();
+    if (
+      editing ||
+      connecting ||
+      target !== controller ||
+      target.connectionGeneration !== generation
+    )
+      throw new UserError("The connection changed. Add the file again.");
     const path = relative(profile.workspacePath, canonical);
     if (isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`))
       throw new UserError("Select a file inside the connected workspace.");
@@ -925,9 +1236,11 @@ export function activate(context: vscode.ExtensionContext) {
 
   async function send(action: Extract<ViewAction, { type: "send" }>) {
     let { mode } = action;
-    if (configuringCredential)
+    const target = controller;
+    const generation = target.connectionGeneration;
+    if (connecting || editing || configuringCredential)
       throw new UserError(
-        "Finish configuring the credential location before sending a task.",
+        "Wait for the current setup or connection before sending a task.",
       );
     await guard();
     if ((mode === "execute" || mode === "goal") && folder) {
@@ -957,6 +1270,16 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }
     await guard();
+    if (
+      connecting ||
+      editing ||
+      configuringCredential ||
+      target !== controller ||
+      target.connectionGeneration !== generation
+    )
+      throw new UserError(
+        "The connection changed. Review your draft before sending.",
+      );
     await controller.send(
       action.text,
       mode,
@@ -971,8 +1294,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   const commands: Record<string, () => Promise<unknown> | unknown> = {
     "colossus.connect": connect,
-    "colossus.configureManaged": () => startManaged(true),
-    "colossus.startManaged": () => startManaged(false),
+    "colossus.configureManaged": configureLocal,
+    "colossus.startManaged": () => startManaged("manual"),
     "colossus.connectExternal": async () => {
       await connectExternal();
       if (folder && profile && !("kind" in profile))
@@ -982,7 +1305,13 @@ export function activate(context: vscode.ExtensionContext) {
         );
     },
     "colossus.disconnect": async () => {
-      if (connecting || configuringCredential || !controller.canReconnect)
+      if (
+        connecting ||
+        editing ||
+        discovering ||
+        configuringCredential ||
+        !controller.canReconnect
+      )
         throw new UserError(
           "Wait for the current action or pause observation before disconnecting.",
         );
@@ -995,7 +1324,14 @@ export function activate(context: vscode.ExtensionContext) {
     "colossus.configureCredential": configureCredentialLocation,
     "colossus.showConnectionLog": () => diagnostics.show(true),
     "colossus.forgetConnection": async () => {
-      if (connecting || configuringCredential || controller.view.busy) return;
+      if (
+        connecting ||
+        editing ||
+        discovering ||
+        configuringCredential ||
+        controller.view.busy
+      )
+        return;
       const selected = profile ? undefined : await chooseFolder();
       const path =
         profile?.workspacePath ??
@@ -1080,25 +1416,9 @@ export function activate(context: vscode.ExtensionContext) {
               switch (action.type) {
                 case "ready":
                   controller.publish();
-                  if (!profile && !connecting && folder) {
-                    const selected = folder;
-                    if (
-                      selected.uri.scheme === "file" &&
-                      vscode.workspace.isTrusted &&
-                      !context.workspaceState.get(
-                        `colossus.external:${selected.uri.fsPath}`,
-                        false,
-                      )
-                    ) {
-                      const canonical = await workspaceIdentity(
-                        selected.uri.fsPath,
-                      );
-                      if (
-                        context.workspaceState.get(managedKey(canonical.path))
-                      )
-                        await startManaged(false);
-                    }
-                  }
+                  break;
+                case "useGlobalSetup":
+                  await useGlobalSetup();
                   break;
                 case "connect":
                   await connect();
@@ -1192,7 +1512,10 @@ export function activate(context: vscode.ExtensionContext) {
           (f) => f.uri.toString() === folder?.uri.toString(),
         )
       ) {
+        clearEditor();
         controller.detach();
+        controller = makeController("Select a workspace");
+        controller.publish();
         void managed.stop();
         folder = undefined;
         profile = undefined;
@@ -1202,6 +1525,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push({
     dispose: () => {
       disposed = true;
+      clearEditor();
       controller.detach();
       void managed.stop();
       if (publishTimer) clearTimeout(publishTimer);
@@ -1209,9 +1533,26 @@ export function activate(context: vscode.ExtensionContext) {
   });
   shutdownManaged = async () => {
     disposed = true;
+    clearEditor();
     controller.detach();
     await managed.stop();
   };
+  // Restore only the trusted, selected folder. A webview becoming visible must
+  // never start a second process, undo Stop or replay a task.
+  if (
+    folder &&
+    vscode.workspace.isTrusted &&
+    !externalSelected() &&
+    preferences().autoStart
+  ) {
+    activation = startManaged("automatic")
+      .catch((error) => {
+        if (!disposed) controller.error(error);
+      })
+      .finally(() => {
+        activation = undefined;
+      });
+  }
   // First installation makes the contributed sidebar discoverable once. Later windows
   // retain VS Code's own saved placement and visibility.
   if (

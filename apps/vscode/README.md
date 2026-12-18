@@ -2,9 +2,28 @@
 
 Colossus opens in the sidebar and manages a bundled local runtime by default.
 No separate Colossus installation, worker terminal, or application enrollment is needed.
-Choose **Start Colossus**, configure a provider and model once, and start a conversation.
-Configured workspaces start when the sidebar opens again. The extension uses the
-public TypeScript SDK for Plan, Execute, Goal and Research chat, streamed responses, tool activity,
+Open a trusted folder and choose **Set up Colossus** in chat or run **Colossus: Configure Local Runtime**.
+
+1. Pick a provider. Use an existing Codex sign-in, a hosted API or a local server such as Ollama or LM Studio.
+2. Choose **Load models** and pick one, or enter a model ID. Enter any API key in VS Code’s private password prompt.
+3. Select **Save and start**. You can chat when the sidebar says **Agent online**. Enable development tools if you want the agent to edit files and run commands.
+
+To reuse one setup across folders, choose **Set up a reusable model** or open
+**Global → Quick setup**, then **Save global setup**. In a new workspace, choose
+**Use global settings and start** and review the destinations. VS Code copies
+the provider, models, routing, optional services, settings and keys into that
+workspace. Future changes are independent. Each folder starts with Minimal
+access and Workspace isolated.
+
+Once configured, the selected trusted workspace starts in the background when
+the extension activates, even with the sidebar closed. You can type a draft
+while the agent starts. Send becomes available when the connection is ready.
+Turn automatic startup off under
+**Global → Defaults → Start automatically** or set `colossus.runtime.autoStart`
+to false. Reopening a view after Stop keeps the agent stopped until you start
+it again. External workers still require an explicit connection.
+
+The extension uses the public TypeScript SDK for Plan, Execute, Goal and Research chat, streamed responses, tool activity,
 native approval and question dialogs, cancellation, recent conversations, and recovery
 after disconnect or an extension reload. Explicit selection/file context captures the
 current editor buffer, including unsaved text. **Review changes** opens VS Code's Source
@@ -42,19 +61,38 @@ writer lease are independent of Desktop and CLI instances. Closing a webview doe
 not stop the runtime; **Colossus: Stop or Disconnect**, extension unload, and VS Code
 exit close the owned runtime. An unexpected restart never resends a task.
 
-**Configure Local Runtime** under **Workspace → Connections** adds providers and model
-profiles, changes the default model, replaces a provider key, or changes access.
-Responses, Chat Completions, and native Anthropic Messages providers support HTTPS
-APIs and loopback HTTP servers.
-API keys are entered in native password prompts and stored in VS Code SecretStorage.
-Model capabilities start at Auto. Minimal access allows chat; Development adds the
-bounded filesystem, Git, patch, shell, question, and Plan tools after native confirmation.
-Development also enables Code Mode for compatible models. New setups use **Workspace
-isolated**. Choose **Configure Managed Local → Change execution boundary** to select
-**Full access** and permit authorized commands on the extension host. Existing
-setups keep their previous Full access boundary until changed. Runtime
-policy and native approvals still govern individual effects. MCP and advanced runtime
-configuration remain available through the external-worker connection.
+## Managed Local settings
+
+Use **Colossus: Open Settings** to edit the current workspace or a reusable
+Global setup. Save workspace changes after the active run finishes. The
+extension restarts its managed agent with the new settings.
+
+- **Providers**, **Models** and **Routing** control endpoints, model capabilities,
+  context and output limits, reasoning and role defaults. Use HTTPS or loopback
+  HTTP for Responses, Chat Completions and native Anthropic Messages endpoints.
+  Codex uses the existing ChatGPT sign-in on the extension host. **Offline
+  self-test** checks the bundled runtime by echoing text.
+- **Credentials** replaces or clears provider keys in VS Code SecretStorage.
+  Changing the endpoint or protocol requires a new key. Loading a model list
+  does not send a chat message. A manual model ID works without discovery.
+- **Runtime**, **Plugins**, **Browser**, **Research** and **Advanced** cover turn
+  limits, plugin discovery, documentation guidance, browser budgets, research
+  limits, memory and compaction. Browser settings require a verified browser
+  component and runtime support for browser tools.
+- **MCP** accepts Streamable HTTP servers, a named tool list and an optional bearer
+  token. **Search** routes agent and research queries to SearXNG or SerpAPI.
+  **Telemetry** configures OTLP traces and metrics. Review service destinations
+  in VS Code before saving. **Effective settings** shows the saved configuration
+  and browser defaults with keys and instance identities omitted.
+- **Access** starts at Minimal. Development adds bounded filesystem, Git, patch,
+  shell, question, plan and configured service tools after native confirmation.
+  It enables Code Mode on compatible models. **Sandbox** selects Workspace isolated,
+  Offline isolated or Full access. Existing setups keep their original boundary.
+  Full access allows authorized commands to reach resources available to your
+  OS account. Runtime policy and native approvals still govern individual effects.
+
+For local-process MCP, custom trust roots, client certificates or other
+administrative settings, configure a separate worker and connect it explicitly.
 
 macOS Managed Local is explicitly a Developer Preview. Its manifest-pinned native
 host and sidecar are ad-hoc signed; the SDK checks their live code identity. This
@@ -177,19 +215,15 @@ same-user credential stores retain the limitations described in the SDK guide.
 ## Work in the editor
 
 Use the chat header's settings button or **Colossus: Open Settings** to open a full
-editor tab. **Global → Defaults** changes the default run mode and send shortcut;
-**Global → Appearance** controls tool activity, the Editor (Dark+), Colossus blue, and Hacker (TUI)
-dark palettes, and links to VS Code's theme settings. Desktop offers the same
-neutral dark and Hacker palettes in Global → Appearance → Dark palette. Hacker
-uses the TUI’s green prompts, pale-green text, cyan tools, and amber/red statuses
-on near-black surfaces. Palette choices are saved per host and do not change VS
-Code’s native editor colors. Light and high contrast keep their own colors.
-These preferences are stored in VS Code's user settings and update the chat immediately.
-**Workspace → Connections** connects, disconnects, forgets trust settings, and opens
-diagnostics. Runtime and Access summarize the connected runtime. Use
-**Configure Local Runtime** in Connections to change a Managed Local workspace's
-providers, credentials, model profiles, and access. Configure an External Worker
-through its runtime administration.
+editor tab. **Global → Defaults** controls auto-start, run mode and the send
+shortcut. **Global → Appearance** controls text size, tool activity and the Editor,
+Colossus blue, Black, Hacker and LimeWire palettes. Light and high contrast follow
+VS Code. These preferences are stored in VS Code's user settings and update the
+chat immediately. Under **Global**, Git, Worktrees, Terminal, Dictation and
+Updates & diagnostics open the matching VS Code settings and output channel.
+These pages use the editor’s own features. They do not enable a native voice
+model or change agent command permissions. **Workspace → Connections** starts or stops the local runtime,
+connects to an external worker and opens diagnostics.
 
 Choose **Research** in the composer to expose **Research depth** (Quick, Standard, or
 Deep) and **Evidence sources** (This Workspace, Web, or **MCP connections**). Research
@@ -244,7 +278,7 @@ also reveals it from the Command Palette, including when disconnected.
   the authenticated `sessions.activity` capability and shows the latest 25 released
   activities plus projection freshness. Unsupported workers show availability clearly.
 - **Runtime** lists capabilities available to this enrollment. Goal management beyond creation and cancellation, memory,
-  workflows, process supervision, plugins, session topology, and plan continuation
+  workflows, process supervision, plugin installation, session topology, and plan continuation
   controls are not implemented in the extension yet. Some require additional public
   worker API coverage. Settings do not configure Desktop's private sidecar.
 - If creation or a response has an uncertain outcome, inspect/reconcile the worker's
@@ -319,7 +353,12 @@ npm run test:browser
 npm run test:live
 npm audit --audit-level=high
 npm run package
+npm run test:managed
 ```
+
+The managed acceptance test uses the staged native runtime and an in-memory VS Code
+host. It checks first setup, background restart, opt-out, model discovery against a
+local fixture, native credentials, conversation recovery and workspace identity.
 
 Build `cargo build --locked -p colossus-cli --example sdk_ephemeral_local` from the
 repository root before `test:live`. This acceptance test uses the real worker and

@@ -275,6 +275,18 @@ supervised restart. Callback failure fails launch closed. Provider keys travel f
 VS Code SecretStorage through the same private channel into zeroizing SDK credentials.
 The sidebar receives only safe connection and run projections.
 
+The extension can start a configured trusted folder on activation before opening
+any webview. Saving settings retires the previous connection and reapplies them
+while idle. The extension owns its own Global templates. Applying one to a new
+workspace requires native confirmation, copies secrets to fresh SecretStorage
+IDs and starts at Minimal access with Workspace isolated.
+
+Model discovery uses a separate, short-lived private worker with an isolated
+workspace, an echo primary route and only the requested provider. The native
+host uses authenticated worker IPC for the catalog request. It returns typed
+model cards after shutdown. The webview never receives an IPC address, a worker
+key or the raw provider response. This adds no public SDK method or gRPC service.
+
 VS Code uses a private home under extension global storage and a separate `vscode`
 workspace surface. It does not attach to Desktop's private instance or borrow worker
 enrollment. Workspace trust, persisted folder identity, native SDK identity checks,

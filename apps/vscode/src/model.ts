@@ -125,6 +125,9 @@ export interface ContextView {
   text: string;
 }
 export interface WorkView {
+  needsSetup?: boolean;
+  reusableSetup?: boolean;
+  external?: boolean;
   toolInterfaceProfile?: ToolInterfaceProfile;
   researchToolInterfaceProfile?: ToolInterfaceProfile;
   connected: boolean;
@@ -160,6 +163,7 @@ export type ViewAction =
       type:
         | "ready"
         | "connect"
+        | "useGlobalSetup"
         | "disconnect"
         | "newSession"
         | "stop"
@@ -230,6 +234,7 @@ export function parseAction(value: unknown): ViewAction | undefined {
   const simple = [
     "ready",
     "connect",
+    "useGlobalSetup",
     "disconnect",
     "newSession",
     "stop",

@@ -121,6 +121,9 @@ test("settings use one editor panel, persist user preferences, and never read cr
       onDidChangeWorkspaceFolders: disposable,
       onDidChangeConfiguration: disposable,
       getConfiguration: (namespace: string) => {
+        if (namespace === "git") return { get: () => true };
+        if (namespace === "colossus.browser")
+          return { get: (_key: string, fallback: unknown) => fallback };
         assert.equal(namespace, "colossus");
         return {
           get: (key: string) => config.get(key),
@@ -167,6 +170,7 @@ test("settings use one editor panel, persist user preferences, and never read cr
     TextEncoder,
     TextDecoder,
     structuredClone,
+    AbortController,
     URL,
   });
   module.exports.activate({
@@ -213,6 +217,16 @@ test("settings use one editor panel, persist user preferences, and never read cr
     );
     externalSelected = false;
     await send({ type: "ready" });
+    for (
+      let i = 0;
+      i < 100 &&
+      !(messages.at(-1) as { view: { managed?: unknown } }).view.managed;
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(
+      (messages.at(-1) as { view: { managed?: unknown } }).view.managed,
+    );
     assert.equal(
       (messages.at(-1) as { view: { runtimeKind: string } }).view.runtimeKind,
       "managed",
@@ -251,6 +265,22 @@ test("settings use one editor panel, persist user preferences, and never read cr
       ["colossus.work.focus"],
     ]);
     assert.equal(secretReads, 0);
+    await send({ type: "openEditorSetting", name: "worktrees" });
+    assert.deepEqual(executed.at(-1), [
+      "workbench.action.openSettings",
+      "git.detectWorktrees",
+    ]);
+    const count = executed.length;
+    await send({
+      type: "openEditorSetting",
+      name: "terminal.integrated.sendSequence",
+    });
+    await send({
+      type: "openEditorSetting",
+      name: "updates",
+      value: "untrusted",
+    });
+    assert.equal(executed.length, count);
     const beforeThemeFailure = messages.length;
     themeFailure = true;
     await send({ type: "openThemeSettings" });

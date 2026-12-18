@@ -1146,9 +1146,13 @@ name = "colossus-app-host"
 version = "0.17.0"
 dependencies = [
  "colossus-api",
+ "colossus-codex-auth",
+ "colossus-contracts",
  "colossus-home",
  "colossus-sdk",
  "colossus-sidecar-protocol",
+ "colossus-worker-protocol",
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",

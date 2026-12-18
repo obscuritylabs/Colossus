@@ -1,401 +1,451 @@
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import type { ProviderCatalogModel } from "@colossus/ui/lib/provider-catalog";
 import { UserError } from "./errors.js";
 import { workspaceIdentity } from "./connection.js";
 import {
   runtimeConfiguration,
+  discoverModels,
+  browserFields,
+  type BrowserSettings,
   type ManagedSetup,
   type ManagedProvider,
 } from "./managed.js";
+import {
+  applyEdit,
+  projectCatalog,
+  setupProvider,
+  providerDestination,
+} from "./managed-edits.js";
+import type {
+  ManagedView,
+  ManagedEdit,
+  SettingsAction,
+  SetupSource,
+} from "./settings.js";
 
 export const managedKey = (workspace: string) =>
-  `colossus.managed.v1:${workspace}`;
-const credentialKey = (id: string) => `colossus.provider.v1:${id}`;
-
+  "colossus.managed.v1:" + workspace;
+const libraryKey = "colossus.defaults.v1";
+export function hasGlobalSetup(context: vscode.ExtensionContext) {
+  return !!context.globalState?.get<ManagedSetup>(libraryKey)?.models.length;
+}
+const credentialKey = (id: string) => "colossus.provider.v1:" + id;
+export const managedPaths = (context: vscode.ExtensionContext) => ({
+  bundle: join(context.extensionUri.fsPath, "native"),
+  home: join(context.globalStorageUri.fsPath, "managed-home"),
+});
+export function browserSettings(
+  folder: vscode.WorkspaceFolder,
+): BrowserSettings {
+  const config = vscode.workspace.getConfiguration(
+    "colossus.browser",
+    folder.uri,
+  );
+  return {
+    enabled: config.get("enabled", true),
+    publicWeb: config.get("publicWeb", true),
+    maxSessions: config.get("maxSessions", 4),
+    maxTabs: config.get("maxTabs", 8),
+    maxSnapshotNodes: config.get("maxSnapshotNodes", 1024),
+  };
+}
+const ids = (setup: ManagedSetup | undefined) =>
+  new Set(
+    [...(setup?.providers ?? []), ...(setup?.services ?? [])].flatMap((item) =>
+      item.credential_id ? [item.credential_id] : [],
+    ),
+  );
+async function readKey(context: vscode.ExtensionContext, id: string) {
+  const secret = await context.secrets.get(credentialKey(id));
+  if (!secret)
+    throw new UserError(
+      "A saved key is unavailable. Replace it in Credentials or its service settings.",
+    );
+  return { id, secret };
+}
 export async function managedCredentials(
   context: vscode.ExtensionContext,
   setup: ManagedSetup,
 ) {
-  const credentials: { id: string; secret: string }[] = [];
-  for (const provider of setup.providers) {
-    if (!provider.credential_id) continue;
-    const secret = await context.secrets.get(
-      credentialKey(provider.credential_id),
-    );
-    if (!secret)
-      throw new UserError(
-        "A saved provider credential is unavailable. Configure Local Runtime to replace it.",
-      );
-    credentials.push({ id: provider.credential_id, secret });
-  }
-  return credentials;
+  return Promise.all([...ids(setup)].map((id) => readKey(context, id)));
 }
 
-export async function configureManaged(
-  context: vscode.ExtensionContext,
-  workspace: string,
-): Promise<ManagedSetup | undefined> {
-  const selectedWorkspace = await workspaceIdentity(workspace);
-  let saved = context.workspaceState.get<ManagedSetup>(managedKey(workspace));
-  if (saved && saved.workspaceIdentity !== selectedWorkspace.identity) {
-    const selected = await vscode.window.showWarningMessage(
-      "Set up Colossus for this replacement folder?",
-      {
-        modal: true,
-        detail: `Workspace: ${workspace}\n\nThe saved folder identity has changed. Provider configuration and development access will be reset for this folder. Previous conversation state stays in its original private partition.`,
-      },
-      "Set up this folder",
-    );
-    if (selected !== "Set up this folder") return;
-    saved = undefined;
-  }
-  const setup: ManagedSetup = saved
-    ? structuredClone(saved)
-    : {
-        version: 1,
-        workspaceIdentity: selectedWorkspace.identity,
-        providers: [],
-        models: [],
-        primary: "",
-        access: "minimal",
-        executionBoundary: "workspace_isolated",
-      };
-  const action = saved
-    ? await vscode.window.showQuickPick(
-        [
-          { label: "Add model", id: "model" },
-          { label: "Change default model", id: "default" },
-          { label: "Change access", id: "access", description: setup.access },
-          {
-            label: "Change execution boundary",
-            id: "boundary",
-            description:
-              setup.executionBoundary === "workspace_isolated"
-                ? "Workspace isolated"
-                : "Full access",
-          },
-          { label: "Replace provider credential", id: "credential" },
-          { label: "Select this workspace again", id: "workspace" },
-        ],
-        { title: "Managed Local", ignoreFocusOut: true },
-      )
-    : { id: "model" };
-  if (!action) return;
-  let pendingSecret: { id: string; value: string } | undefined;
-  let clearedCredential: string | undefined;
-  if (action.id === "workspace") {
-    const selected = await vscode.window.showWarningMessage(
-      "Use this folder for Managed Local?",
-      {
-        modal: true,
-        detail: `Workspace: ${workspace}\n\nColossus will bind to the folder currently at this path and reuse the configured providers. Access resets to Minimal. A replacement folder receives its own private state partition.`,
-      },
-      "Select this workspace",
-    );
-    if (selected !== "Select this workspace") return;
-    delete setup.nativeWorkspaceIdentity;
-    setup.workspaceIdentity = selectedWorkspace.identity;
-    setup.access = "minimal";
-    setup.executionBoundary = "workspace_isolated";
-  } else if (action.id === "boundary") {
-    const selected = await vscode.window.showQuickPick(
-      [
-        {
-          label: "Workspace isolated",
-          value: "workspace_isolated" as const,
-          description: "Run helpers in a private workspace",
-        },
-        {
-          label: "Full access",
-          value: "full_access" as const,
-          description: "Permit authorized commands on the host",
-        },
-      ],
-      { title: "Managed Local execution boundary", ignoreFocusOut: true },
-    );
-    if (!selected) return;
-    if (
-      selected.value === "full_access" &&
-      setup.executionBoundary === "workspace_isolated"
-    ) {
-      const confirmed = await vscode.window.showWarningMessage(
-        "Allow authorized tools to run on the host?",
-        {
-          modal: true,
-          detail: `Workspace: ${workspace}\n\nCommands can access files and network resources available to your OS account. Runtime policy and approvals still apply.`,
-        },
-        "Use Full access",
-      );
-      if (confirmed !== "Use Full access") return;
-    }
-    setup.executionBoundary = selected.value;
-  } else if (action.id === "access") {
-    const selected = await vscode.window.showQuickPick(
-      [
-        {
-          label: "Minimal",
-          value: "minimal" as const,
-          description: "Chat without workspace tools",
-        },
-        {
-          label: "Development",
-          value: "development" as const,
-          description:
-            "Read, edit, Git, plans, and shell with native approvals",
-        },
-      ],
-      { title: "Managed Local access", ignoreFocusOut: true },
-    );
-    if (!selected) return;
-    if (selected.value === "development" && setup.access !== "development") {
-      const confirmed = await vscode.window.showWarningMessage(
-        "Allow development tools for this workspace?",
-        {
-          modal: true,
-          detail: `Workspace: ${workspace}\n\nColossus may read and edit files, inspect Git, create plans, and run shell commands. ${setup.executionBoundary === "workspace_isolated" ? "Commands run inside the workspace isolation boundary." : "Full access can reach files and network resources outside this workspace."} Runtime policy and native approval dialogs still apply.`,
-        },
-        "Allow development tools",
-      );
-      if (confirmed !== "Allow development tools") return;
-    }
-    setup.access = selected.value;
-  } else if (action.id === "default") {
-    const selected = await vscode.window.showQuickPick(
-      setup.models.map((model) => ({
-        label: model.model,
-        description: model.provider_profile,
-        model,
-      })),
-      { title: "Default model", ignoreFocusOut: true },
-    );
-    if (!selected) return;
-    setup.primary = selected.model.profile;
-  } else if (action.id === "credential") {
-    const selected = await vscode.window.showQuickPick(
-      setup.providers
-        .filter((provider) => provider.kind !== "echo")
-        .map((provider) => ({ label: provider.profile, provider })),
-      { title: "Provider credential", ignoreFocusOut: true },
-    );
-    if (!selected) return;
-    const value = await vscode.window.showInputBox({
-      title: "Replace provider API key",
-      password: true,
-      ignoreFocusOut: true,
-      prompt:
-        "Stored only in VS Code SecretStorage. Leave empty for a server without authentication.",
-    });
-    if (value === undefined) return;
-    const id = selected.provider.credential_id ?? randomUUID();
-    if (!value && selected.provider.credential_id)
-      clearedCredential = selected.provider.credential_id;
-    selected.provider.credential_id = value ? id : null;
-    if (value) pendingSecret = { id, value };
-  } else {
-    if (setup.models.length >= 64)
-      throw new UserError("Managed Local supports up to 64 model profiles.");
-    const selected = await vscode.window.showQuickPick(
-      [
-        ...setup.providers.map((provider) => ({
-          label: provider.profile,
-          description: provider.kind,
-          provider,
-          protocol: provider.kind,
-        })),
-        {
-          label: "New Responses provider",
-          description: "Responses protocol",
-          protocol: "open_ai_responses" as const,
-        },
-        {
-          label: "New Anthropic provider",
-          description: "Native Messages protocol",
-          protocol: "anthropic_messages" as const,
-        },
-        {
-          label: "New compatible provider",
-          description: "Chat Completions protocol",
-          protocol: "open_ai_compatible" as const,
-        },
-        {
-          label: "Offline self-test",
-          description: "Echo only; no AI provider or credential",
-          protocol: "echo" as const,
-        },
-      ],
-      { title: "Choose a model provider", ignoreFocusOut: true },
-    );
-    if (!selected) return;
-    let provider: ManagedProvider;
-    if ("provider" in selected) provider = selected.provider;
-    else {
-      if (setup.providers.length >= 16)
-        throw new UserError("Managed Local supports up to 16 providers.");
-      let profile = `offline-${setup.providers.length + 1}`;
-      let baseUrl: string | undefined;
-      if (selected.protocol !== "echo") {
-        baseUrl = await vscode.window.showInputBox({
-          title: "Provider API base URL",
-          ...(selected.protocol === "anthropic_messages"
-            ? { value: "https://api.anthropic.com/v1" }
-            : {}),
-          ignoreFocusOut: true,
-          prompt:
-            "Use the provider's versioned API URL. HTTPS is required except on loopback.",
-          validateInput: (value) => {
-            try {
-              const url = new URL(value);
-              return !url.username &&
-                !url.password &&
-                !url.search &&
-                !url.hash &&
-                (url.protocol === "https:" ||
-                  (url.protocol === "http:" &&
-                    ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)))
-                ? undefined
-                : "Use an HTTPS API URL, or a loopback HTTP URL, without credentials or query parameters.";
-            } catch {
-              return "Enter an absolute API URL.";
-            }
-          },
-        });
-        if (!baseUrl) return;
-        const suggested =
-          new URL(baseUrl).hostname
-            .replace(/[^A-Za-z0-9._-]/gu, "")
-            .slice(0, 64) || "provider";
-        const name = await vscode.window.showInputBox({
-          title: "Provider name",
-          value: setup.providers.some(
-            (provider) => provider.profile === suggested,
-          )
-            ? `${suggested}-${setup.providers.length + 1}`
-            : suggested,
-          ignoreFocusOut: true,
-          prompt: "This name appears in the model picker.",
-          validateInput: (value) =>
-            /^[A-Za-z0-9._-]{1,64}$/u.test(value) &&
-            !setup.providers.some((provider) => provider.profile === value)
-              ? undefined
-              : "Use a unique name with 1–64 letters, numbers, dots, underscores, or hyphens.",
-        });
-        if (!name) return;
-        profile = name;
-        const value = await vscode.window.showInputBox({
-          title: "Provider API key",
-          password: true,
-          ignoreFocusOut: true,
-          prompt:
-            "Stored only in VS Code SecretStorage. Leave empty for a server without authentication.",
-        });
-        if (value === undefined) return;
-        if (value) pendingSecret = { id: randomUUID(), value };
-      }
-      provider = {
-        profile,
-        kind: selected.protocol,
-        base_url: baseUrl ?? null,
-        credential_id: pendingSecret?.id ?? null,
-        timeout_ms: 300000,
-      };
-      setup.providers.push(provider);
-    }
-    const model =
-      provider.kind === "echo"
-        ? "echo"
-        : await vscode.window.showInputBox({
-            title: "Model identifier",
-            ignoreFocusOut: true,
-            validateInput: (value) =>
-              value.trim() && value.length <= 256 && !/[\r\n\0]/u.test(value)
-                ? undefined
-                : "Enter the provider's model identifier (up to 256 characters).",
-          });
-    if (!model) return;
-    const integer = async (title: string, value: number) =>
-      vscode.window.showInputBox({
-        title,
-        value: String(value),
-        ignoreFocusOut: true,
-        validateInput: (text) =>
-          /^[0-9]+$/u.test(text) &&
-          Number.isSafeInteger(Number(text)) &&
-          Number(text) > 0 &&
-          Number(text) <= 10000000
-            ? undefined
-            : "Enter a positive token count, up to 10,000,000.",
-      });
-    const contextWindow =
-      provider.kind === "echo"
-        ? "32768"
-        : await integer("Model context window (tokens)", 32768);
-    if (!contextWindow) return;
-    const output =
-      provider.kind === "echo"
-        ? "4096"
-        : await integer("Maximum output (tokens)", 4096);
-    if (!output) return;
-    if (
-      Number(contextWindow) < 1024 ||
-      Number(contextWindow) -
-        Number(output) -
-        Math.max(512, Math.ceil(Number(contextWindow) / 10)) <=
-        0
-    )
-      throw new UserError(
-        "The context window must leave room for input, output, and the runtime safety margin.",
-      );
-    const profile = `model-${randomUUID().slice(0, 8)}`;
-    setup.models.push({
-      profile,
-      provider_profile: provider.profile,
-      model,
-      context_window_tokens: Number(contextWindow),
-      max_output_tokens: Number(output),
-      capabilities: {
-        tool_calls: "auto",
-        streaming: "auto",
-        image_inputs: "auto",
-        server_compaction: "auto",
-        declared: {},
-      },
-    });
-    setup.primary ||= profile;
-  }
-  runtimeConfiguration(setup);
-  // Recheck trust and membership after native dialogs, before persisting or starting.
-  const members = await Promise.all(
-    (vscode.workspace.workspaceFolders ?? [])
-      .filter((folder) => folder.uri.scheme === "file")
-      .map(async (folder) => {
-        const current = await workspaceIdentity(folder.uri.fsPath);
-        return (
-          current.path === selectedWorkspace.path &&
-          current.identity === selectedWorkspace.identity
-        );
-      }),
-  );
-  if (!vscode.workspace.isTrusted || !members.some(Boolean))
+export async function checkWorkspace(
+  folder: vscode.WorkspaceFolder,
+  expected: { path: string; identity: string },
+) {
+  const current = await workspaceIdentity(folder.uri.fsPath);
+  if (
+    !vscode.workspace.isTrusted ||
+    folder.uri.scheme !== "file" ||
+    !vscode.workspace.workspaceFolders?.some(
+      (f) => f.uri.toString() === folder.uri.toString(),
+    ) ||
+    current.identity !== expected.identity ||
+    current.path !== expected.path
+  )
     throw new UserError(
-      "The workspace changed during setup. Open the original trusted folder and retry.",
+      "The workspace changed. Reopen the original trusted folder and retry.",
     );
-  if (pendingSecret)
-    await context.secrets.store(
-      credentialKey(pendingSecret.id),
-      pendingSecret.value,
-    );
-  await context.workspaceState.update(managedKey(workspace), setup);
-  if (clearedCredential) {
-    try {
-      await context.secrets.delete(credentialKey(clearedCredential));
-    } catch {
-      // Retain a reachable reference when OS custody refuses deletion, so the
-      // same native action can retry instead of leaving an orphaned key.
-      await context.workspaceState.update(managedKey(workspace), saved);
-      throw new UserError(
-        "The provider key could not be deleted. Retry clearing authentication in Configure Local Runtime.",
-      );
+}
+
+export class Cancelled extends Error {}
+async function promptKey(destination: string, scope: string) {
+  const value = await vscode.window.showInputBox({
+    title: scope + " · Enter API key · " + destination.split("\n")[0],
+    prompt:
+      "Destination " +
+      destination.split("\n")[1] +
+      " · Saved in VS Code SecretStorage when you apply the setup.",
+    ignoreFocusOut: true,
+    password: true,
+    validateInput: (text) =>
+      text.trim() && text.length <= 16384 && !/[\r\n\0]/u.test(text)
+        ? undefined
+        : "Enter a non-empty key.",
+  });
+  if (!value?.trim()) throw new Cancelled();
+  return value.trim();
+}
+function sameSource(a: SetupSource, b: SetupSource) {
+  return (
+    a.preset === b.preset && a.baseUrl === b.baseUrl && a.useKey === b.useKey
+  );
+}
+
+// One revision per settings snapshot. Never accept a workspace path, secret ID,
+// native fingerprint, or authority-bearing setup object from the webview.
+export class ManagedEditor {
+  private readonly abort = new AbortController();
+  private pending:
+    | {
+        source: SetupSource;
+        key?: string;
+        cards: ProviderCatalogModel[];
+        expires: number;
+      }
+    | undefined;
+  private revision = randomUUID();
+  readonly library?: ManagedEditor;
+  owns(revision: string) {
+    return this.revision === revision;
+  }
+  private observed: string | undefined;
+  // GlobalState is shared by VS Code windows. Invalidate a stale editor or
+  // discovery prompt when the host observes another window's update.
+  private checkLibrary() {
+    if (!this.global) return;
+    const current = JSON.stringify(this.saved);
+    if (current !== this.observed) {
+      this.observed = current;
+      this.revision = randomUUID();
+      this.pending = undefined;
     }
   }
-  return setup;
+  private get scope() {
+    return this.global
+      ? "Reusable global settings"
+      : "Workspace · " + this.root.path;
+  }
+  private get storage() {
+    return this.global ? this.context.globalState : this.context.workspaceState;
+  }
+  private get key() {
+    return this.global ? libraryKey : managedKey(this.root.path);
+  }
+  private get saved() {
+    return this.storage.get<ManagedSetup>(this.key);
+  }
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    readonly folder: vscode.WorkspaceFolder,
+    readonly root: { path: string; identity: string },
+    readonly global = false,
+  ) {
+    if (!global && context.globalState)
+      this.library = new ManagedEditor(context, folder, root, true);
+  }
+  dispose() {
+    this.library?.dispose();
+    this.abort.abort();
+    this.pending = undefined;
+  }
+  get replaced() {
+    const saved = this.saved;
+    return (
+      !this.global && !!saved && saved.workspaceIdentity !== this.root.identity
+    );
+  }
+  get view(): ManagedView {
+    this.checkLibrary();
+    const setup = this.replaced ? undefined : this.saved;
+    return {
+      revision: this.revision,
+      catalog: setup
+        ? projectCatalog(setup)
+        : { providers: [], models: [], roles: {} },
+      services: (setup?.services ?? []).map(
+        ({ credential_id, ...service }) => ({
+          ...service,
+          hasKey: !!credential_id,
+        }),
+      ),
+      fields: setup?.fields ?? {},
+      browserDefaults: browserFields(browserSettings(this.folder)),
+      access: setup?.access ?? "minimal",
+      boundary: setup
+        ? (setup.executionBoundary ?? "full_access")
+        : "workspace_isolated",
+    };
+  }
+  private async guard(revision: string) {
+    await checkWorkspace(this.folder, this.root);
+    this.checkLibrary();
+    if (this.abort.signal.aborted || revision !== this.revision)
+      throw new UserError(
+        "These settings changed. Reopen Settings to review the current values.",
+      );
+  }
+  private async confirm(title: string, detail: string) {
+    if (
+      (await vscode.window.showWarningMessage(
+        title,
+        {
+          modal: true,
+          detail: this.scope + "\n\n" + detail,
+        },
+        "Continue",
+      )) !== "Continue"
+    )
+      throw new Cancelled();
+  }
+  async discover({
+    revision,
+    source,
+  }: Extract<SettingsAction, { type: "discoverModels" }>) {
+    await this.guard(revision);
+    let provider: ManagedProvider;
+    const credentials: { id: string; secret: string }[] = [];
+    this.pending = undefined;
+    if ("profile" in source) {
+      const saved = this.replaced
+        ? undefined
+        : this.saved?.providers.find((p) => p.profile === source.profile);
+      if (!saved || saved.kind === "echo")
+        throw new UserError("Select a saved provider first.");
+      provider = saved;
+      if (saved.credential_id)
+        credentials.push(await readKey(this.context, saved.credential_id));
+    } else {
+      provider = setupProvider(source, []);
+      if (source.useKey) {
+        const secret = await promptKey(
+          providerDestination(provider),
+          this.scope,
+        );
+        provider.credential_id = randomUUID();
+        credentials.push({ id: provider.credential_id, secret });
+      } else
+        await this.confirm(
+          "Load available models?",
+          providerDestination(provider) +
+            (provider.kind === "open_ai_codex"
+              ? "\nUse your existing Codex sign-in."
+              : "\nContact this endpoint without an API key."),
+        );
+    }
+    await this.guard(revision);
+    const cards = await discoverModels(
+      {
+        ...managedPaths(this.context),
+        workspace: this.root.path,
+        credentials,
+        identity:
+          "profile" in source ? this.saved?.nativeWorkspaceIdentity : undefined,
+      },
+      provider,
+      this.abort.signal,
+    );
+    await this.guard(revision);
+    if ("preset" in source)
+      this.pending = {
+        source,
+        cards,
+        ...(credentials[0] ? { key: credentials[0].secret } : {}),
+        expires: Date.now() + 300000,
+      };
+    return cards;
+  }
+
+  // Global defaults are opt-in snapshots. They never include a folder, permission
+  // grant or session, and rotation in one folder cannot modify another's key.
+  private async copyDefaults(
+    libraryRevision: string,
+    writes: Map<string, string>,
+  ): Promise<ManagedSetup> {
+    const source = this.library;
+    const defaults = source?.saved;
+    if (!source || !defaults || (this.saved && !this.replaced))
+      throw new UserError("Use global settings in a new workspace.");
+    await source.guard(libraryRevision);
+    const setup = structuredClone(defaults);
+    const destinations = [
+      ...setup.providers.map(providerDestination),
+      ...(setup.services ?? []).map(
+        (service) => service.kind + "\n" + new URL(service.endpoint).href,
+      ),
+    ];
+    await this.confirm(
+      "Use global settings in this workspace?",
+      "Copy providers, models, routes, runtime settings, service connections and their keys. Start with Minimal access and Workspace isolated. Configured telemetry can export metadata immediately.\n\n" +
+        destinations.join("\n\n"),
+    );
+    await source.guard(libraryRevision);
+    setup.workspaceIdentity = this.root.identity;
+    setup.executionBoundary = "workspace_isolated";
+    setup.access = "minimal";
+    delete setup.nativeWorkspaceIdentity;
+    delete setup.pendingDeletes;
+    for (const item of [...setup.providers, ...(setup.services ?? [])]) {
+      if (!item.credential_id) continue;
+      const { secret } = await readKey(this.context, item.credential_id);
+      item.credential_id = randomUUID();
+      writes.set(item.credential_id, secret);
+    }
+    return setup;
+  }
+  private async removeRetired(setup: ManagedSetup) {
+    const live = ids(setup);
+    const results = await Promise.allSettled(
+      (setup.pendingDeletes ?? [])
+        .filter((id) => !live.has(id))
+        .map((id) => this.context.secrets.delete(credentialKey(id))),
+    );
+    if (results.some((r) => r.status === "rejected"))
+      throw new UserError(
+        "Some unused keys could not be deleted. Check SecretStorage and save again to retry cleanup.",
+      );
+    delete setup.pendingDeletes;
+  }
+
+  async edit(
+    revision: string,
+    edit: ManagedEdit,
+    committed: () => Promise<void>,
+  ) {
+    await this.guard(revision);
+    const original = this.saved;
+    if (
+      this.global &&
+      (edit.action === "rebind" ||
+        edit.action === "access" ||
+        (edit.action === "setup" && edit.access !== "minimal"))
+    )
+      throw new UserError("Choose access separately for each workspace.");
+    if (original?.pendingDeletes) {
+      await this.removeRetired(structuredClone(original));
+      await this.guard(revision);
+    }
+    const replacement = this.replaced;
+    if (replacement) {
+      if (edit.action !== "setup" && edit.action !== "useDefaults")
+        throw new UserError("Set up this replacement folder first.");
+      await this.confirm(
+        "Set up Colossus for this replacement folder?",
+        "Discard the previous provider bindings, keys, services and development access. Conversation state stays in its original private partition.",
+      );
+      await this.guard(revision);
+    }
+    const saved = replacement ? undefined : original;
+    if (!saved && edit.action !== "setup" && edit.action !== "useDefaults")
+      throw new UserError("Complete quick setup first.");
+    const writes = new Map<string, string>();
+    const setup: ManagedSetup =
+      edit.action === "useDefaults"
+        ? await this.copyDefaults(edit.libraryRevision, writes)
+        : saved
+          ? structuredClone(saved)
+          : {
+              version: 1,
+              workspaceIdentity: this.global ? "" : this.root.identity,
+              providers: [],
+              models: [],
+              primary: "",
+              access: "minimal",
+              executionBoundary: "workspace_isolated",
+            };
+    const pending =
+      edit.action === "setup" &&
+      this.pending &&
+      this.pending.expires > Date.now() &&
+      sameSource(this.pending.source, edit.source)
+        ? this.pending
+        : undefined;
+    const card =
+      edit.action === "setup"
+        ? pending?.cards.find((item) => item.id === edit.model)
+        : undefined;
+    if (edit.action !== "useDefaults")
+      await applyEdit(
+        setup,
+        edit,
+        {
+          confirm: (title, detail) => this.confirm(title, detail),
+          key: async (destination) => {
+            const secret =
+              pending?.key ?? (await promptKey(destination, this.scope));
+            const id = randomUUID();
+            writes.set(id, secret);
+            return id;
+          },
+        },
+        card,
+      );
+    runtimeConfiguration(setup, browserSettings(this.folder));
+    const retained = ids(setup);
+    const retired = [...ids(original)].filter((id) => !retained.has(id));
+    delete setup.pendingDeletes;
+    if (replacement && retired.length) setup.pendingDeletes = retired;
+    await this.guard(revision);
+    // New values get fresh IDs. A rejected write cannot overwrite the old key.
+    try {
+      for (const [id, value] of writes)
+        await this.context.secrets.store(credentialKey(id), value);
+      if (edit.action === "useDefaults")
+        await this.library!.guard(edit.libraryRevision);
+      await this.guard(revision);
+      await this.storage.update(this.key, setup);
+    } catch (error) {
+      for (const id of writes.keys())
+        await this.context.secrets.delete(credentialKey(id));
+      throw error;
+    }
+    this.revision = randomUUID();
+    this.pending = undefined;
+    this.checkLibrary();
+    await committed();
+    if (setup.pendingDeletes) {
+      const cleaned = structuredClone(setup);
+      await this.removeRetired(cleaned);
+      await this.storage.update(this.key, cleaned);
+      return cleaned;
+    }
+    try {
+      for (const id of retired)
+        await this.context.secrets.delete(credentialKey(id));
+    } catch {
+      // A single-key edit is reversible. Never restore a replaced folder's authority.
+      if (!replacement) {
+        await this.storage.update(this.key, original);
+        for (const id of writes.keys())
+          await this.context.secrets.delete(credentialKey(id));
+      }
+      throw new UserError(
+        "The old provider key could not be deleted. Check SecretStorage and retry.",
+      );
+    }
+    return setup;
+  }
 }

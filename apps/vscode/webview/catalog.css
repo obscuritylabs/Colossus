@@ -1,0 +1,136 @@
+.vscode-catalog {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vscode-catalog .catalog-settings {
+  padding: 0;
+}
+
+.vscode-catalog .settings-inheritance-note p {
+  margin: 0 0 10px;
+}
+
+.vscode-catalog .catalog-heading h3,
+.vscode-catalog .model-role-routing h3 {
+  margin: 0;
+  font-size: var(--font-size-heading);
+}
+
+.vscode-catalog .catalog-actions-popup button:not(.catalog-delete-action),
+.vscode-catalog .provider-model-card {
+  color: var(--text);
+}
+
+.vscode-catalog .catalog-identity,
+.vscode-catalog .catalog-usage,
+.vscode-catalog .catalog-connection {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vscode-catalog .provider-preset-control {
+  margin-bottom: 12px;
+}
+
+.vscode-catalog .provider-editor label,
+.vscode-catalog .catalog-credential-target label {
+  font-size: var(--font-size-body-sm);
+  font-weight: 600;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.vscode-catalog :is(label .app-select-trigger, label small) {
+  font-weight: 400;
+}
+
+.vscode-catalog .provider-editor label > small,
+.vscode-catalog .model-editor label > small,
+.vscode-catalog .catalog-credential-target small {
+  color: var(--muted);
+}
+
+.vscode-catalog [data-manual-model="true"] .provider-model-picker {
+  display: none;
+}
+
+.vscode-catalog .model-route-grid + .provider-model-picker {
+  margin-top: 14px;
+}
+
+.vscode-catalog .model-capability-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.vscode-catalog .model-feature-control input[type="range"] {
+  padding: 0;
+  margin-inline: 0;
+}
+
+.catalog-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+
+.catalog-credential-target {
+  margin: 12px 0;
+  padding: var(--settings-row-padding);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.catalog-credential-target label {
+  display: grid;
+  gap: 6px;
+}
+
+.catalog-credential-target .catalog-form-actions {
+  margin-bottom: 0;
+}
+
+@container (max-width: 550px) {
+  .vscode-catalog .model-capability-grid,
+  .vscode-catalog .model-role-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 360px) {
+  .vscode-catalog .catalog-inventory-row > th,
+  .vscode-catalog .catalog-details > div {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .vscode-catalog .catalog-details dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .vscode-catalog .catalog-details dd {
+    margin-bottom: 8px;
+  }
+
+  .vscode-catalog .model-editor-icon,
+  .vscode-catalog .provider-editor-heading > .resource-icon {
+    display: none;
+  }
+
+  .vscode-catalog .model-editor-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .vscode-catalog .model-feature-control {
+    padding: 8px;
+  }
+
+  .vscode-catalog .graph-workspace__toolbar {
+    inset-inline: 8px;
+    flex-wrap: wrap;
+  }
+}

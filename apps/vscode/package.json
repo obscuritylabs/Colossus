@@ -229,17 +229,36 @@
             "editor",
             "colossus",
             "black",
-            "hacker"
+            "hacker",
+            "limewire"
           ],
           "enumDescriptions": [
             "Neutral Dark+ surfaces in dark themes; Colossus light tokens in light themes.",
             "Colossus Desktop blue surfaces in dark themes.",
             "Black shadcn surfaces with Colossus accents in dark themes.",
-            "TUI Hacker colors on near-black surfaces in dark themes."
+            "TUI Hacker colors on near-black surfaces in dark themes.",
+            "LimeWire charcoal surfaces with bright lime accents."
           ],
           "default": "editor",
           "scope": "application",
           "description": "Choose the Colossus dark palette. Light and high contrast always follow VS Code."
+        },
+        "colossus.runtime.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Start Managed Local when VS Code opens a trusted, configured workspace. External workers always require a manual connection."
+        },
+        "colossus.appearance.textSize": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "comfortable",
+            "large"
+          ],
+          "default": "comfortable",
+          "scope": "application",
+          "description": "Text size for Colossus chat, workspaces and settings."
         }
       }
     }

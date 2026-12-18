@@ -56,6 +56,30 @@ registry publication remains a hosted release operation.
 
 ## Interface coverage
 
+### VS Code setup and startup
+
+The [VS Code extension](https://github.com/obscuritylabs/Colossus/blob/main/apps/vscode/README.md)
+uses Desktop's shared settings components and the [managed SDK lifecycle](application-sdk.md#managed-local-bootstrap-and-lifecycle).
+It starts the selected configured trusted folder on activation unless disabled.
+Quick setup supports local and hosted model discovery, manual IDs, existing Codex
+sign-in and an offline self-test. Settings cover Global templates, workspace
+providers, models, routes, credentials, access, isolation, HTTP MCP, plugin options,
+browser limits, search, research, telemetry, memory and compaction. Git, Worktrees,
+Terminal, Dictation and Updates & diagnostics route to VS Code's native settings
+and output channel.
+
+| Surface | Scope and follow-up |
+| --- | --- |
+| VS Code | Global templates are copied on confirmation. Separate workspace keys and permissions prevent an edit in another window from granting tools. `vscode_owner` owns live inheritance, in-editor Codex sign-in, advanced MCP and service diagnostics. |
+| Desktop | Keeps its native vault, live inheritance, local-process MCP, certificates, computer controls, companion, dictation and worktree management. `desktop_owner` and `vscode_owner` own shared controls where a host adapter is available. |
+| CLI and TUI | Retain setup commands, interactive configuration and their own runtime lifecycle. Presets and provider protocols agree with Quick setup. |
+| Public API and SDK | Existing native bootstrap and authenticated worker discovery remain authoritative. `maintenance_coordinator` owns interface work for capabilities requiring new public service operations. |
+| Web | Hosted configuration and credentials stay server-side. A browser has no local editor runtime or SecretStorage. |
+
+Evidence includes the app-host grant tests, extension setup and storage tests,
+Playwright settings and layout tests, and the managed acceptance tests for native
+model discovery, activation without opening a view, opt-out, restart and recovery.
+
 The [run tool interface](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
 is owned by the agent service and runtime. The public API freezes the selected
 interface at run admission. CLI, TUI, Desktop, VS Code and web pass an optional

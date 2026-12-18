@@ -1,0 +1,25 @@
+.runtime-fields {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+}
+
+.runtime-fields input[type="number"] {
+  width: min(100%, 10ch);
+}
+
+.runtime-fields input[type="text"] {
+  width: min(100%, 28ch);
+}
+
+.runtime-field-actions {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 800px) {
+  .runtime-fields input[type="text"] {
+    width: 100%;
+  }
+}

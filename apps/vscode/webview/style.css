@@ -190,6 +190,12 @@ h2 {
   max-width: 380px;
   margin: auto;
 }
+.empty #use-global:not([hidden]) {
+  display: block;
+  max-width: 100%;
+  white-space: normal;
+  margin-bottom: 0.6rem;
+}
 .empty img {
   margin-bottom: 12px;
 }
