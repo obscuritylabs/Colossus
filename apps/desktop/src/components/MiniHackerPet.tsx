@@ -3,9 +3,9 @@ import { featureError, getPetContext, petAction } from "../desktop-extras";
 import type { PetContext, PetStatus } from "../desktop-extras";
 import "./desktop-extras.css";
 
-const LABELS: Record<PetStatus, string> = {
+const THOUGHTS: Record<PetStatus, string> = {
   idle: "Ready to build",
-  working: "Working",
+  working: "On it…",
   attention: "Your input is needed",
   complete: "Work complete",
 };
@@ -22,17 +22,23 @@ export function MiniHackerArt({ status }: { status: PetStatus }) {
       <g className="pet-eyes">
         <path d="M48 44h10v6H48zm22 0h10v6H70z" />
       </g>
-      <path
-        className="pet-mouth"
-        d={status === "attention" ? "M61 53h6v9h-6z" : "M56 56h16v4H56z"}
-      />
-      <path className="pet-hands" d="M22 70h18v12H22zm66 0h18v12H88z" />
+      {status === "attention" ? (
+        <path className="pet-mouth" d="M61 53h6v9h-6z" />
+      ) : status === "complete" ? (
+        <path className="pet-mouth" d="M54 54h4v4h12v-4h4v8H54z" />
+      ) : (
+        <path className="pet-mouth" d="M56 56h16v4H56z" />
+      )}
+      <g className="pet-hands">
+        <path d="M22 70h18v12H22z" />
+        <path d="M88 70h18v12H88z" />
+      </g>
       <path className="pet-laptop" d="M32 64h64v32H32zm-10 32h84v7H22z" />
       <path className="pet-screen" d="M38 70h52v20H38z" />
-      <path
-        className="pet-prompt"
-        d="m45 74 6 5-6 5h5l6-5-6-5zm14 9h16v3H59z"
-      />
+      <g className="pet-prompt">
+        <path d="m45 74 6 5-6 5h5l6-5-6-5z" />
+        <path className="pet-cursor" d="M59 83h16v3H59z" />
+      </g>
       {status === "complete" && (
         <path
           className="pet-status-icon"
@@ -106,6 +112,11 @@ export default function MiniHackerPet() {
       className={`developer-pet pet-${context.status} pet-size-${context.size} ${context.motion ? "pet-motion" : ""} ${visibleError ? "pet-has-error" : ""}`}
       aria-label="Colossus developer companion"
     >
+      {!visibleError && (
+        <span className="pet-thought" role="status">
+          {THOUGHTS[context.status]}
+        </span>
+      )}
       <div
         className="pet-character"
         onPointerDown={(event) => {
@@ -117,13 +128,9 @@ export default function MiniHackerPet() {
       >
         <MiniHackerArt status={context.status} />
       </div>
-      {visibleError ? (
+      {visibleError && (
         <span className="pet-error" role="alert" tabIndex={0}>
           {visibleError}
-        </span>
-      ) : (
-        <span className="pet-status" role="status">
-          {LABELS[context.status]}
         </span>
       )}
       <div className="pet-controls">
