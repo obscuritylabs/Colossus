@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -22,11 +23,29 @@ export async function privateProvider(root: string) {
     process.platform === "win32" && existsSync(gitSSL) ? gitSSL : "openssl";
   const run = (...args: string[]) =>
     execFileSync(bin, args, { cwd, stdio: "pipe", windowsHide: true });
+  // OpenSSL 1.1.1 can append -addext to a system v3_ca section, producing
+  // duplicate basic constraints. Define the fixture's extensions exactly once.
+  await writeFile(
+    join(cwd, "fixture.cnf"),
+    `[req]
+distinguished_name = dn
+[dn]
+CN = Colossus Fixture
+[authority]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+`,
+  );
   const keys = [
+    "-config",
+    "fixture.cnf",
     "-newkey",
     "ec",
     "-pkeyopt",
     "ec_paramgen_curve:prime256v1",
+    "-pkeyopt",
+    "ec_param_enc:named_curve",
     "-nodes",
     "-sha256",
   ];
@@ -39,15 +58,15 @@ export async function privateProvider(root: string) {
     "/CN=Colossus Fixture Authority",
     "-days",
     "2",
-    "-addext",
-    "basicConstraints=critical,CA:TRUE",
-    "-addext",
-    "keyUsage=critical,keyCertSign,cRLSign",
+    "-extensions",
+    "authority",
     "-out",
     "ca.pem",
     "-keyout",
     "ca.key",
   );
+  const ca = await readFile(join(cwd, "ca.pem"));
+  assert.ok(new X509Certificate(ca).ca, "Fixture must issue a valid CA");
   for (const name of ["server", "client"]) {
     run(
       "req",
@@ -69,6 +88,7 @@ export async function privateProvider(root: string) {
     );
     run(
       "x509",
+      "-sha256",
       "-req",
       "-in",
       name + ".csr",
@@ -90,7 +110,7 @@ export async function privateProvider(root: string) {
   const requests: string[] = [];
   const server = createServer(
     {
-      ca: await readFile(file("ca.pem")),
+      ca,
       cert: await readFile(file("server.pem")),
       key: await readFile(file("server.key")),
       requestCert: true,
