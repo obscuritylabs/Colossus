@@ -223,11 +223,8 @@ impl ModelSelections {
             } else {
                 Some(crate::cli::parse_tool_interface(argument)?)
             };
-            if requested.is_some_and(|value| !profile.allowed_interfaces.contains(&value)) {
-                return Err(profile
-                    .unavailable_reason
-                    .clone()
-                    .unwrap_or_else(|| "This interface is unavailable.".into()));
+            if let Some(interface) = requested {
+                crate::cli::require_interface_choice(profile, interface)?;
             }
             selection.options.tool_interface = requested;
             if !state.entries.contains_key(session) && state.entries.len() >= 128 {
@@ -568,6 +565,19 @@ mod tests {
                 .tool_interface
                 .is_none()
         );
+        let mut default_profile = profile.clone();
+        default_profile.unavailable_reason = None;
+        let error = selections
+            .tool_interface_command(
+                "one",
+                "workspace-only",
+                &default_profile,
+                ToolInterface::Direct,
+                &json!([]),
+            )
+            .unwrap_err();
+        assert!(error.contains("agent.allowedToolInterfaces"), "{error}");
+        assert!(error.contains("workspace_only"), "{error}");
         assert!(
             selections
                 .tool_interface_command(
@@ -661,6 +671,12 @@ mod tests {
             model_override_interfaces: vec![I::Direct, I::CodeOnly],
             unavailable_reason: Some("Default model cannot call tools.".into()),
         };
+        assert!(crate::cli::check_tui_launch_interface(&baseline, I::CodeOnly, true).is_ok());
+        assert_eq!(
+            crate::cli::check_tui_launch_interface(&baseline, I::CodeOnly, false).unwrap_err(),
+            "Default model cannot call tools."
+        );
+        assert!(crate::cli::check_tui_launch_interface(&baseline, I::WorkspaceOnly, true).is_err());
         let selected = ModelSelection {
             options: options("alternate"),
             ..Default::default()

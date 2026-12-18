@@ -7,7 +7,8 @@ use super::*;
     about = "Auditable Colossus workflow runtime"
 )]
 pub(super) struct Cli {
-    /// Tool interface for agent runs (direct, hybrid, code-only, workspace-only).
+    /// Select an allowed interface (direct, hybrid, code-only, workspace-only).
+    /// Workspace-only requires workspace_only in agent.allowedToolInterfaces.
     #[arg(long, global = true, value_name = "INTERFACE", value_parser = parse_tool_interface)]
     pub(super) tool_interface: Option<colossus_contracts::ToolInterface>,
     /// Repository workspace used by tools and relative configuration paths.
@@ -49,6 +50,35 @@ pub(super) fn parse_tool_interface(
         "workspace-only" => Ok(colossus_contracts::ToolInterface::WorkspaceOnly),
         _ => Err("expected direct, hybrid, code-only, or workspace-only".into()),
     }
+}
+
+pub(super) fn check_tui_launch_interface(
+    profile: &colossus_contracts::ToolInterfaceProfile,
+    requested: colossus_contracts::ToolInterface,
+    interactive: bool,
+) -> Result<(), String> {
+    // Only the interactive TUI can select another model before the first turn.
+    if interactive && profile.model_override_interfaces.contains(&requested) {
+        return Ok(());
+    }
+    require_interface_choice(profile, requested)
+}
+
+pub(super) fn require_interface_choice(
+    profile: &colossus_contracts::ToolInterfaceProfile,
+    requested: colossus_contracts::ToolInterface,
+) -> Result<(), String> {
+    if profile.allowed_interfaces.contains(&requested) {
+        return Ok(());
+    }
+    if let Some(reason) = &profile.unavailable_reason {
+        return Err(reason.clone());
+    }
+    let name = requested.as_str();
+    Err(format!(
+        "{} is unavailable. Check that agent.allowedToolInterfaces includes {name} in the active configuration. Restart the worker or terminal after changing it.",
+        name.replace('_', "-")
+    ))
 }
 
 impl Cli {
