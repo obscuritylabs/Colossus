@@ -1071,6 +1071,7 @@ impl WorkerInteractiveHost {
                 arguments,
                 &profile,
                 research_default,
+                &ping["workspace_capabilities"],
             );
         }
         if name == "model" || name == "effort" {

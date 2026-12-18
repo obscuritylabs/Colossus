@@ -31,6 +31,9 @@ fn released_context_is_command_only_and_immutable() {
         responded_at: None,
     };
     let mut changed = pending.clone();
+    changed.prompt = "Run offline in the isolated workspace.".into();
+    assert!(!same_interaction_challenge(&pending, &changed));
+    changed = pending.clone();
     changed.command_context.as_mut().unwrap().justification = "Changed task.".into();
     assert!(!same_interaction_challenge(&pending, &changed));
     changed = pending.clone();

@@ -1,6 +1,9 @@
 use super::*;
 use colossus_contracts::CodeWorkspaceTarget;
 
+mod files;
+pub use files::add_workspace_files;
+
 /// Model-visible invocation of a bounded JavaScript cell.
 pub const CODE_EXEC: &str = "code.exec";
 
@@ -71,7 +74,7 @@ pub enum CodeCellRequest<'a> {
 pub struct WorkspaceCellRequest {
     /// Runtime authority for workspace-scoped children.
     pub target: CodeWorkspaceTarget,
-    /// JavaScript source (string) or the argument object for a single shell call.
+    /// JavaScript source (string) or a single foreground command or file operation.
     pub input: Value,
     /// Literal text provided separately from the JavaScript source.
     pub inputs: Option<Value>,
@@ -189,8 +192,7 @@ fn workspace_request(
 ) -> Result<CodeCellRequest<'_>, ToolError> {
     let invalid = || ToolError::InvalidArguments {
         tool: CODE_EXEC.into(),
-        message: "workspace requires code or a command with justification and an optional target"
-            .into(),
+        message: "workspace requires code, a file operation or a command with justification".into(),
     };
     let target = match args.get("target") {
         None => CodeWorkspaceTarget::Isolated,
@@ -199,7 +201,18 @@ fn workspace_request(
         _ => return Err(invalid()),
     };
     let inputs = args.get("inputs");
-    let input = if let Some(source) = args.get("code") {
+    let input = if let Some(file) = args.get("file") {
+        if args
+            .keys()
+            .any(|k| !matches!(k.as_str(), "op" | "file" | "target"))
+            || !serde_json::to_vec(args)
+                .is_ok_and(|encoded| encoded.len() <= WORKSPACE_INPUT_ENVELOPE_BYTES)
+            || !files::valid(file, target)
+        {
+            return Err(invalid());
+        }
+        json!({"file": file})
+    } else if let Some(source) = args.get("code") {
         if args
             .keys()
             .any(|key| !matches!(key.as_str(), "op" | "code" | "target" | "inputs"))

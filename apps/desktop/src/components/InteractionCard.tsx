@@ -106,7 +106,7 @@ export function InteractionCard({
         )}
         <p className="muted">
           {content.commandContext
-            ? "Review the full command and choose Allow once or Always allow for this workspace."
+            ? "Review the full command and its scope before deciding."
             : "Review the action details and approve or deny in one window."}
         </p>
         <div className="interaction-actions">

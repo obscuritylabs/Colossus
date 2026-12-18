@@ -271,6 +271,7 @@ impl ApprovalProvider for WorkerInteractiveApproval {
             || decision.reason.clone(),
             |risk_reason| format!("{} Risk-auto: {risk_reason}", decision.reason),
         );
+        let (resource, content) = colossus_policy::approval_display_fields(request);
         let answer = bridge
             .request(WorkerPrompt {
                 prompt_id: Uuid::now_v7().to_string(),
@@ -285,8 +286,8 @@ impl ApprovalProvider for WorkerInteractiveApproval {
                     "code_cell": request.context.code_cell,
                     "causation_id": request.context.causation_id,
                     "action": request.action,
-                    "resource": command_context.map_or(request.resource.as_str(), |context| context.executable.as_str()),
-                    "content": if command_context.is_some() { serde_json::Value::Null } else { request.content.clone() },
+                    "resource": command_context.map_or(resource, |context| context.executable.as_str()),
+                    "content": if command_context.is_some() { &serde_json::Value::Null } else { content },
                     "decision_id": decision.decision_id,
                     "reason": decision.reason,
                     "risk": request.risk,

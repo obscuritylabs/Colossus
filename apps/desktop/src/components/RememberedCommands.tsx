@@ -36,9 +36,9 @@ export function RememberedCommands({ spaceId }: { spaceId: string }) {
     <section className="managed-card">
       <h4>Remembered commands</h4>
       <p>
-        Commands you chose to always allow in this workspace. Colossus matches
-        the full command and working directory. These preferences stay on this
-        computer.
+        Colossus remembers direct commands on this computer by matching the full
+        command and working directory. Code Mode commands require a new decision
+        each time approval is requested.
       </p>
       <p>
         {error

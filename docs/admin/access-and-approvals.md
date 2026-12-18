@@ -122,6 +122,11 @@ In CLI prompts, enter `details` to inspect the complete command before `yes` or 
 In the TUI, use the scrollable Request tab. Desktop offers expandable details and a
 native-owned full-command review window whose **Allow once**, **Always allow**, and
 **Deny** buttons submit the final decision.
+Workspace command reviews show whether the request is offline, asks for
+configured network destinations, or requires the acknowledged host. Check
+the project destination, write mode and byte count for a transfer. Desktop
+requires a new decision for each scoped command. Saved command preferences
+from earlier versions require fresh review after the upgrade.
 Viewing details never approves execution. Changing targets or an expired/stale request
 invalidates the native review. Older command approvals display “Task-specific reason
 unavailable”; other effect approvals keep their existing behavior.

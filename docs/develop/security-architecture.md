@@ -814,7 +814,21 @@ sanitized resource category or HTTP(S) origin. The private policy request hash r
 inside the native runtime. Raw internal action and tool names, absolute paths,
 executables, URL user information, paths, queries, fragments, raw policy reasons,
 effect arguments, and deterministic commitments to those values remain private except
-for the following explicit command-approval release.
+for the following scoped approval disclosures.
+
+Workspace command reviews distinguish an offline isolated command, a request
+to use already configured network destinations, and execution with the host's
+network access. The gateway takes the target and network choice from admitted
+execution context. Agent intent cannot set the disclosure. The request hash
+binds the command, child identity and network choice. The sandbox still applies
+the permitted destinations and its OS restrictions.
+
+For a workspace transfer the approval shows the endpoint and operation. A
+write includes create or replace, a byte count and the validated relative file
+name when it matches the effect destination and passes display checks. Otherwise
+the name is withheld in full. Private absolute paths, content bytes and file
+digests stay out of the transfer review. These summaries leave the effect
+request and the policy input intact.
 
 New model-issued `shell.run` calls carry bounded, non-authoritative task intent outside
 `ProcessSpec`. The original intent, executable, argument vector, and working directory
@@ -1395,7 +1409,7 @@ bindings, cancellation, closing the window during validation, and expiry cannot 
 an allow to the broker. The isolated approval renderer is trusted to collect consent;
 this does not protect against compromise of that renderer or the native runtime.
 
-For unredacted Managed Local commands, **Always allow** stores a native-only fingerprint
+For unredacted direct Managed Local commands, **Always allow** stores a native-only fingerprint
 of the exact executable, argument vector, working directory, workspace directory identity,
 and configuration. It does not match prefixes or patterns. It remembers a command, not
 the contents of scripts/files it invokes or an immutable execution environment. The
@@ -1403,7 +1417,10 @@ preference survives Desktop restarts, remains local to this computer, and is not
 in setup exports. Workspace Access settings can clear it. Native watch/hydration rechecks
 each matching pending interaction and submits a fresh one-use answer through the same
 approval broker; normal policy re-evaluation, sandboxing, and audit still apply. Redacted,
-non-command, and External-target approvals remain one-time decisions.
+non-command, Code Mode and External-target approvals remain one-time decisions.
+This includes host and isolated workspace commands. Earlier preferences
+could match both scoped and ordinary commands. Desktop retires those
+preferences and requires a new decision before remembering a direct command.
 Tool access and execution-boundary choices apply through the existing setup Save and
 start or Workspace Apply action. These explicit permission changes do not open a second
 native confirmation. Automatic adoption of broader Global permissions still waits for

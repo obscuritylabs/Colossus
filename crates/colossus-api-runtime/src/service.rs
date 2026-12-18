@@ -1769,6 +1769,17 @@ impl AgentRunApi for RuntimeAgentRunApi {
                 .any(|value| *value != colossus_contracts::ToolInterface::Direct)
     }
 
+    fn workspace_capabilities(&self, caller: &CallerContext) -> Vec<&'static str> {
+        let principal = caller.principal();
+        if !principal.has_scope(colossus_api::scopes::RUNS_EXECUTE)
+            || principal.allowed_roles().next().is_none()
+        {
+            return Vec::new();
+        }
+        self.runtime
+            .workspace_capabilities(|name| principal.allows_tool(name))
+    }
+
     fn tool_interface_profiles(
         &self,
         caller: &CallerContext,

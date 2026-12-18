@@ -1048,6 +1048,13 @@ the owning application's authorized run interface. They omit environment maps, s
 private policy reasons, and private request hashes, and redact known secret values and
 recognized credential forms. Arbitrary secret literals cannot be inferred from ordinary text.
 Instruction-like text is plain display data, not permission to run another command.
+For Code Mode children, the approval reason carries host-issued attribution.
+Workspace commands also show whether they run offline, request configured
+network access or use the host network. A transfer write identifies the
+endpoint, create or replace intent, permitted relative name and byte count.
+An ambiguous or sensitive file name is withheld. Display this reason in full
+alongside the prepared command, including on the final consent screen.
+Keep file bodies, private paths and hashes out of transfer reviews.
 Other effect arguments remain private.
 Public `shell.run` activity events omit raw tool input, which has not yet crossed
 command preparation or display sanitization. Inspect the pending approval's command
@@ -1057,8 +1064,10 @@ fields, not the repeated invocation, argument vector, working directory, or obse
 origins. Unknown result shapes are withheld. Bounded previews remain parseable JSON on
 reconnect; this display projection does not change runtime/model results or evidence.
 
-The generic approval `reason` retains its existing semantics; display the command
-justification separately as agent-provided. Missing command context means a historical
+Display the command justification separately as agent-provided. The Rust SDK's
+`ApprovalInteraction::is_unscoped_command` recognizes only the ordinary
+command challenge. Treat scoped and unrecognized challenges as one-use.
+Missing command context means a historical
 or non-command interaction, not a reason to synthesize task intent. Full-details views
 must not silently truncate accepted commands. Command context participates in immutable
 challenge validation and durable replay. Public protobuf field 8 is additive; removed

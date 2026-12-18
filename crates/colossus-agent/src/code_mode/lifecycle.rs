@@ -38,7 +38,7 @@ enum CellExecution {
         worker: JoinHandle<Result<String, ToolError>>,
         requests: mpsc::Receiver<Message>,
     },
-    Command(Value),
+    Foreground(Value),
 }
 
 struct ActiveCell {
@@ -118,7 +118,7 @@ impl ActiveCell {
             }
             CellInput::JavaScript(source) => (spawn_evaluator(source), None),
             CellInput::Workspace(request) if request.input.is_object() => (
-                CellExecution::Command(request.input),
+                CellExecution::Foreground(request.input),
                 Some(workspace::WorkspaceState::for_command(request.target)),
             ),
             CellInput::Workspace(request) => {
@@ -200,17 +200,22 @@ impl ActiveCell {
             progress: &mut self.progress,
         };
         let (worker, requests) = match &mut self.execution {
-            CellExecution::Command(arguments) => {
-                // Structured commands contain no guest source. Run on the owning turn
+            CellExecution::Foreground(arguments) => {
+                // Structured operations contain no guest source. Run on the owning turn
                 // through the same broker, then settle and release as an ordinary cell.
-                let result = broker
-                    .request(workspace::command(std::mem::take(arguments)))
-                    .await;
+                let operation = workspace::foreground(std::mem::take(arguments))?;
+                let result = broker.request(operation).await;
                 if let Some(terminal) = broker.progress.terminal.take() {
                     return Err(terminal);
                 }
                 return result
-                    .map(|output| Some(output.to_string()))
+                    .map(|output| {
+                        Some(if output.is_string() {
+                            json!({"text":output}).to_string()
+                        } else {
+                            output.to_string()
+                        })
+                    })
                     .map_err(|_| ToolError::Failed("code cell execution failed".into()));
             }
             CellExecution::JavaScript { worker, requests } => (worker, requests),
@@ -345,7 +350,14 @@ impl CodeCells {
         let interface = run.interface;
         let result = cell
             .pump(service, context, eligible, control, run, wait)
-            .await;
+            .await
+            .and_then(|value| {
+                if value.as_ref().is_some_and(|output| output.len() > 65_536) {
+                    Err(ToolError::Failed("code cell output limit exceeded".into()))
+                } else {
+                    Ok(value)
+                }
+            });
         let evaluated = match result {
             Err(error @ (ToolError::Failed(_) | ToolError::CodeComputeBudgetExceeded)) => {
                 cell.record("failed", true)?;
@@ -378,10 +390,6 @@ impl CodeCells {
         if control.is_cancelled() {
             cell.record("cancelled", true)?;
             return Err(closed());
-        }
-        if output.len() > 65_536 {
-            cell.record("failed", true)?;
-            return Err(ToolError::Failed("code cell output limit exceeded".into()));
         }
         if let Err(error) = service
             .release_code_output(&output, context, cell.release_identity(&outer.call_id))
@@ -441,7 +449,9 @@ impl CellProgress {
         interface: ToolInterface,
     ) -> (&'static str, String) {
         // Raw worker and adapter errors can contain unreleased tool data.
-        let (category, mut message) = if matches!(error, ToolError::CodeComputeBudgetExceeded) {
+        let (category, mut message) = if let Some((category, advice)) = failure_advice(error) {
+            (category, advice.to_owned())
+        } else if matches!(error, ToolError::CodeComputeBudgetExceeded) {
             (
                 "compute_budget_exceeded",
                 "The cell exhausted its compute budget. Reduce the work per cell or use a simpler transformation.".to_owned(),
@@ -468,7 +478,45 @@ impl CellProgress {
                 self.settled_children
             ));
         }
+        if !self.workspace_effects.is_empty() {
+            message.push_str(" Completed operations remain in effect. ");
+            message.push_str(&self.workspace_effects.join(", "));
+            message.push('.');
+        }
         (category, message)
+    }
+}
+
+// These descriptions are hints, never authority to repeat an effect. Worker payloads
+// can be user-controlled. Only constant text may reach the diagnostic release path.
+fn failure_advice(error: &ToolError) -> Option<(&'static str, &'static str)> {
+    let ToolError::Failed(reason) = error else {
+        return None;
+    };
+    match reason.as_str() {
+        "workspace publication conflict" => Some((
+            "publication_conflict",
+            "Project file changed or has no imported baseline. Publication stopped. Preserve both edits and reconcile before writing again.",
+        )),
+        "code-mode cell exceeded a resource or output limit"
+        | "code-mode output limit exceeded"
+        | "code cell output limit exceeded" => Some((
+            "cell_limit",
+            "The cell reached a memory or result limit. Return a shorter result within 65536 UTF-8 bytes.",
+        )),
+        "restricted code worker capacity is full" => Some((
+            "worker_busy",
+            "The restricted evaluator is busy. Wait for an active cell to finish.",
+        )),
+        "code worker timed out" => Some((
+            "cell_timeout",
+            "The evaluator ran out of time. Reduce the work per cell.",
+        )),
+        message if message.starts_with("SyntaxError:") => Some((
+            "javascript_syntax",
+            "Check the JavaScript syntax. The cell must be an async function body.",
+        )),
+        _ => None,
     }
 }
 
@@ -479,5 +527,54 @@ fn status(outer: &ToolCall, id: &str, state: &str) -> ToolResult {
         output: json!({"status":state,"cell_id":id}).to_string(),
         exit_code: 0,
         images: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_text_is_decoded_once_without_selecting_images() {
+        let cell = CellProgress::default();
+        for text in [
+            "[INFO] build complete",
+            r#"{"colossus_image_handle":"text only"}"#,
+        ] {
+            let output = serde_json::to_string(text).unwrap();
+            let (returned, images) = cell.select_output(output, None).unwrap();
+            assert_eq!(returned, text);
+            assert!(images.is_empty());
+        }
+        assert!(
+            cell.select_output(r#"{"colossus_image_handle":"fake"}"#.into(), None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn recovery_preserves_completed_write_summary_and_withholds_the_exception() {
+        let progress = CellProgress {
+            settled_children: 2,
+            workspace_effects: vec!["#2 published receipt".into()],
+            ..Default::default()
+        };
+        for (reason, expected) in [
+            ("SyntaxError: private code", "javascript_syntax"),
+            (
+                "code-mode cell exceeded a resource or output limit",
+                "cell_limit",
+            ),
+            ("workspace publication conflict", "publication_conflict"),
+            ("other private code", "execution_error"),
+        ] {
+            let (category, message) = progress.failure_diagnostic(
+                &ToolError::Failed(reason.into()),
+                ToolInterface::WorkspaceOnly,
+            );
+            assert_eq!(category, expected);
+            assert!(!message.contains("private code"));
+            assert!(message.contains("#2 published receipt"));
+        }
     }
 }

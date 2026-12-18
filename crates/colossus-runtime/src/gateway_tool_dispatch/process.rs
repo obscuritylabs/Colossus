@@ -9,6 +9,10 @@ struct PreparedShell {
 }
 
 impl GatewayToolExecutor {
+    pub(super) fn workspace_runtimes(&self) -> Vec<String> {
+        granted_runtimes(&self.executables, &self.workspace)
+    }
+
     pub(crate) fn prepare_user_shell(
         &self,
         command: &str,
@@ -163,17 +167,28 @@ fn workspace_executable(requested: &str, grants: &[PathBuf]) -> Result<PathBuf, 
         for parent in grants.iter().filter_map(|grant| grant.parent()) {
             candidates.insert(parent.join(path));
             #[cfg(windows)]
-            if path.extension().is_none() {
-                candidates.insert(parent.join(path).with_extension("exe"));
-                candidates.insert(parent.join(path).with_extension("com"));
+            if path.extension().is_none() || versioned_python(requested) {
+                candidates.insert(parent.join(format!("{requested}.exe")));
+                candidates.insert(parent.join(format!("{requested}.com")));
             }
         }
     }
-    let matches = candidates
-        .into_iter()
-        .filter_map(|candidate| canonical_executable(&candidate))
-        .filter(|candidate| grants.contains(candidate))
-        .collect::<BTreeSet<_>>();
+    let mut matches = BTreeSet::new();
+    for candidate in candidates {
+        let resolved = canonical_executable(&candidate);
+        // A lost or redirected grant must not silently select another approved
+        // binary. Preserve normal platform aliases such as /bin/sh -> dash.
+        if grants.contains(&candidate) && resolved.as_ref() != Some(&candidate) {
+            return Err(ToolError::Denied(
+                "workspace executable grant changed".into(),
+            ));
+        }
+        if let Some(executable) = resolved.filter(|path| grants.contains(path)) {
+            colossus_sandbox::validate_workspace_runtime_path(&candidate, &executable)
+                .map_err(|_| ToolError::Denied("managed workspace runtime changed".into()))?;
+            matches.insert(executable);
+        }
+    }
     let mut matches = matches.into_iter();
     let executable = matches.next().ok_or_else(|| {
         ToolError::Denied("workspace executable is not explicitly granted".into())
@@ -184,6 +199,39 @@ fn workspace_executable(requested: &str, grants: &[PathBuf]) -> Result<PathBuf, 
         ));
     }
     Ok(executable)
+}
+
+fn versioned_python(name: &str) -> bool {
+    name.strip_prefix("python3.").is_some_and(|minor| {
+        (1..=2).contains(&minor.len()) && minor.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+// Hints come only from canonical grants. Do not spawn a version probe, scan PATH,
+// or put an arbitrary executable filename into the provider's instructions.
+fn granted_runtimes(grants: &[PathBuf], project: &Path) -> Vec<String> {
+    let names = grants
+        .iter()
+        .filter_map(|path| {
+            let leaf = path.file_name()?.to_str()?;
+            let alias = if cfg!(windows) {
+                let lower = leaf.to_ascii_lowercase();
+                lower.strip_suffix(".exe")?.to_owned()
+            } else {
+                leaf.to_owned()
+            };
+            let supported =
+                matches!(alias.as_str(), "node" | "python" | "python3") || versioned_python(&alias);
+            supported.then_some(alias)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    names
+        .into_iter()
+        .filter(|name| {
+            workspace_executable(name, grants).is_ok_and(|path| !path.starts_with(project))
+        })
+        .take(4)
+        .collect()
 }
 
 impl GatewayToolExecutor {
@@ -334,6 +382,54 @@ fn prepend_managed_ripgrep_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_runtime_hints_require_unique_executable_grants_outside_the_project() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let project = root.join("project");
+        let program = |directory: &str, name: &str| {
+            let directory = root.join(directory);
+            fs::create_dir_all(&directory).unwrap();
+            let executable = directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            fs::write(&executable, b"fixture").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            executable.canonicalize().unwrap()
+        };
+        let mut grants = vec![
+            program("one", "python3.12"),
+            program("one", "node"),
+            program("one", "python3.untrusted"),
+            program("project", "python"),
+        ];
+        let other = program("two", "node");
+        assert_eq!(granted_runtimes(&grants, &project), ["node", "python3.12"]);
+        grants.push(other);
+        assert_eq!(granted_runtimes(&grants, &project), ["python3.12"]);
+        assert!(granted_runtimes(&[], &project).is_empty());
+        fs::remove_file(&grants[1]).unwrap();
+        assert!(workspace_executable("node", &grants).is_err());
+        assert!(workspace_executable(grants[1].to_str().unwrap(), &grants).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_runtime_rejects_redirect_to_another_granted_executable() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let runtime = root.join(format!("colossus-runtime-v1-{}", "a".repeat(64)));
+        fs::create_dir(&runtime).unwrap();
+        let original = runtime.join("node");
+        let substitute = fs::canonicalize("/bin/sh").unwrap();
+        std::os::unix::fs::symlink(&substitute, &original).unwrap();
+        let grants = [original.clone(), substitute];
+        assert!(workspace_executable("node", &grants).is_err());
+        assert!(workspace_executable(original.to_str().unwrap(), &grants).is_err());
+    }
 
     #[test]
     fn isolated_workspace_executable_resolves_only_declared_identities() {

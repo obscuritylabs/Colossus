@@ -16,8 +16,13 @@ pub(crate) fn file_effect(
     }
     let transfer_write = request.action == "filesystem.write"
         && request.content["operation"] == "workspace_transfer";
-    let existing = match root.open_existing_file(relative) {
-        Ok(bound) => {
+    let missing_parent = request.action == "filesystem.write"
+        && target.parent().is_some_and(|parent| {
+            fs::symlink_metadata(parent).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        });
+    let existing = match (!missing_parent).then(|| root.open_existing_file(relative)) {
+        None => None,
+        Some(Ok(bound)) => {
             protected.check_file(bound.file())?;
             let mut data = Vec::new();
             if !transfer_write {
@@ -35,13 +40,13 @@ pub(crate) fn file_effect(
             bound.revalidate(root).map_err(adapter_failure)?;
             Some(data)
         }
-        Err(colossus_home::HomeError::Io { source, .. })
+        Some(Err(colossus_home::HomeError::Io { source, .. }))
             if source.kind() == std::io::ErrorKind::NotFound
                 && request.action == "filesystem.write" =>
         {
             None
         }
-        Err(e) => return Err(adapter_failure(e)),
+        Some(Err(e)) => return Err(adapter_failure(e)),
     };
     if request.action == "filesystem.read" {
         return Ok(QuarantinedEffectResult {
@@ -50,21 +55,24 @@ pub(crate) fn file_effect(
             effect_succeeded: true,
         });
     }
-    if transfer_write {
-        let (bytes, create, result) = prepare_transfer(&request.content, max_output)?;
-        root.revalidate().map_err(adapter_failure)?;
-        publish(root, relative, &bytes, create)?;
-        root.revalidate().map_err(|_| unconfirmed_write())?;
-        return Ok(result);
+    let (bytes, create, result) = if transfer_write {
+        prepare_transfer(&request.content, max_output)?
+    } else {
+        let text = existing
+            .map(String::from_utf8)
+            .transpose()
+            .map_err(adapter_failure)?;
+        let (updated, create, result) =
+            prepare_text_mutation(target, &request.content, text, max_output)?;
+        (updated.into_bytes(), create, result)
+    };
+    if missing_parent {
+        // Defer directory creation until the permit and payload are validated.
+        // A new path never overwrites a file that appeared while preparing it.
+        root.prepare_file(relative).map_err(adapter_failure)?;
     }
-    let text = existing
-        .map(String::from_utf8)
-        .transpose()
-        .map_err(adapter_failure)?;
-    let (updated, create, result) =
-        prepare_text_mutation(target, &request.content, text, max_output)?;
     root.revalidate().map_err(adapter_failure)?;
-    publish(root, relative, updated.as_bytes(), create)?;
+    publish(root, relative, &bytes, create || missing_parent)?;
     root.revalidate().map_err(|_| unconfirmed_write())?;
     Ok(result)
 }
@@ -90,7 +98,7 @@ fn publish(
     let leaf = relative
         .file_name()
         .ok_or_else(|| adapter_failure("workspace file name missing"))?;
-    filesystem::publication::publish(&parent, leaf, bytes, create)
+    filesystem::publication::publish(&parent, leaf, bytes, create, |_| Ok(())).map(drop)
 }
 
 #[cfg(windows)]
@@ -110,6 +118,6 @@ fn publish(
     let leaf = relative
         .file_name()
         .ok_or_else(|| adapter_failure("workspace file name missing"))?;
-    filesystem::publication::publish(&binding, leaf, bytes, create)?;
+    filesystem::publication::publish(&binding, leaf, bytes, create, |_| Ok(()))?;
     binding.revalidate().map_err(|_| unconfirmed_write())
 }

@@ -660,6 +660,10 @@ trap - EXIT HUP INT TERM
 "${PYTHON:-python3}" -B -X warn_default_encoding -W error::EncodingWarning -m unittest discover \
     -s "$script_dir/../tests" -p 'test_google_style_guide.py'
 
+# Exercise offline install integrity and match the sandbox package fingerprint.
+"${PYTHON:-python3}" -B -m unittest discover \
+    -s "$script_dir/../tests" -p 'test_workspace_runtime.py'
+
 # These offline integrity and harness tests use synthetic archives and executable
 # fixtures. The selected Python needs cryptography for PKI input contracts; see
 # docs/develop/testing.md. Ordinary CI never downloads CEF or launches Chromium.

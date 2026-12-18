@@ -39,7 +39,7 @@ impl ApprovalProvider for AuditedApproval {
         &self,
         request: &EffectRequest,
         request_hash: &str,
-        _decision: &PolicyDecision,
+        decision: &PolicyDecision,
         context: Option<&CommandApprovalContext>,
     ) -> Result<Option<ApprovalProof>, PolicyError> {
         assert_eq!(self.executor.calls.load(Ordering::Acquire), 0);
@@ -66,6 +66,14 @@ impl ApprovalProvider for AuditedApproval {
             "executable" => changed.resource.push_str("-changed"),
             "arguments" => changed.content["args"] = json!(["changed"]),
             "cwd" => changed.content["cwd"] = json!("other-directory"),
+            "network" => {
+                assert!(
+                    decision
+                        .reason
+                        .contains("configured network destinations requested")
+                );
+                changed.context.code_workspace_network = false;
+            }
             _ => {
                 return Ok(Some(crate::kernel::approval_proof(
                     request_hash,
@@ -87,7 +95,14 @@ async fn reason_is_audited_before_approval_and_every_changed_field_rejects_its_p
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().canonicalize().unwrap();
     let executable = std::env::current_exe().unwrap().canonicalize().unwrap();
-    for field in ["unchanged", "reason", "executable", "arguments", "cwd"] {
+    for field in [
+        "unchanged",
+        "reason",
+        "executable",
+        "arguments",
+        "cwd",
+        "network",
+    ] {
         let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
         let executor = Arc::new(CountingExecutor {
             calls: AtomicUsize::new(0),
@@ -117,6 +132,17 @@ async fn reason_is_audited_before_approval_and_every_changed_field_rejects_its_p
             json!({"cwd": cwd, "args": ["argument with  spaces", "--flag"], "environment": {}, "stdin_base64": null}),
         );
         request.capabilities = vec!["process.spawn".into()];
+        if field == "network" {
+            request.context.code_cell = Some(colossus_contracts::CodeCellLineage {
+                cell_id: "test".into(),
+                outer_call_id: "outer".into(),
+                ordinal: 1,
+                child_tool: "shell.run".into(),
+            });
+            request.context.code_workspace =
+                Some(colossus_contracts::CodeWorkspaceTarget::Isolated);
+            request.context.code_workspace_network = true;
+        }
         request.command_intent = Some(CommandIntent {
             justification: "Check the requested build.".into(),
         });

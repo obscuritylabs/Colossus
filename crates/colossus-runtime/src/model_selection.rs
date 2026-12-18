@@ -39,6 +39,19 @@ pub(super) fn scoped_terminal_model(
 }
 
 impl Runtime {
+    /// Advisory capabilities for the caller's current tool ceiling. A session may
+    /// separately acknowledge host execution, which is never inferred here.
+    pub fn workspace_capabilities(&self, allowed: impl Fn(&str) -> bool) -> Vec<&'static str> {
+        if self
+            .allowed_tool_interfaces()
+            .iter()
+            .all(|i| *i == colossus_contracts::ToolInterface::Direct)
+        {
+            return Vec::new();
+        }
+        self.agent.workspace_capabilities(allowed)
+    }
+
     /// Resolve only existing configured models, without making a provider request.
     /// Reasoning preferences never change role or execution authority.
     pub fn model_route_with_options(

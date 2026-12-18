@@ -161,6 +161,52 @@ bounded run-local values. Use another interface for Plan drafting and revision,
 Research, and Goal runs, including when executing a Plan with the Goal strategy.
 These modes depend on registered tools.
 
+Use `/tool-interface` in the CLI or TUI to inspect the workspace. The Desktop,
+VS Code and web tool selector shows the execution worker's reported support.
+Older connections may omit this information. A compute-only target has no
+project or process access. An isolated target can run explicitly permitted
+programs. The Node.js and Python labels identify configured interpreter grants
+on that target. They do not guarantee that a package or test runner will work.
+See [install an optional interpreter](../reference/configuration/sandbox.md#optional-nodejs-and-python-for-isolated-workspaces).
+
+### Run a helper without a JavaScript cell
+
+The model can send one file action or one command per `code.exec` call. These
+examples use the same isolated run on a worker with file grants and Node.js.
+The first call writes literal source and creates missing scratch directories.
+
+```json
+{"op":"workspace","file":{"action":"writeText","path":"src/check.cjs","content":"require('node:fs').writeFileSync('answer.txt', String(6 * 7))"}}
+```
+
+On Linux or macOS, run the script with the granted executable.
+
+```json
+{"op":"workspace","argv":["node","src/check.cjs"],"justification":"Calculate the result in scratch."}
+```
+
+On Windows, use the [explicit Node path flags](../reference/configuration/sandbox.md#optional-nodejs-and-python-for-isolated-workspaces).
+For a standalone Python helper the same form accepts the worker's Python
+alias, `-I`, `-B` and the script path. Check the command's `exit_code` before
+reading the result. A successful read returns an object with a `text` field.
+
+```json
+{"op":"workspace","file":{"action":"readText","path":"answer.txt"}}
+```
+
+After verifying the answer, create the project deliverable.
+
+```json
+{"op":"workspace","file":{"action":"exportFile","from":"answer.txt","to":"answer.txt"}}
+```
+
+To start from a project file, use `importFile` with `from` in the project
+and `to` in scratch. Structured transfers require the isolated target and
+both file grants. Each file call accepts up to 96 KiB of JSON. Literal
+content is limited to 64 KiB of UTF-8. For `writeText`, choose `create`
+(the default), `overwrite` or `append`. The policy and review checks for each
+operation also apply when the agent combines several operations in JavaScript.
+
 ### Write a helper and run it again
 
 The `code.exec` declaration advertises the `workspace` operation when the
@@ -223,11 +269,20 @@ outcome is unknown to the caller. Inspect the destination before retrying.
 The transfer ceiling is 4 MiB and the configured limits can lower it. To
 count the project's records with the helper above, replace its sample input
 with an import. To save the helper for another run, export it to the project.
-Transfers create the destination by default. Use `"overwrite"` to replace it.
+Transfers create the destination by default. For an existing project file,
+import it, edit the same scratch copy and export back to the original path
+with `"overwrite"`. A successful export also establishes the version for
+the next edit in the same run. Project directories must exist. The runtime
+checks the last confirmed file identity, permissions and content immediately
+before replacement. A detected change or deletion stops publication. There
+is still a short interval between that check and the filesystem rename.
+On conflict, inspect both versions and reconcile the changes. Use a new
+destination to keep a proposed edit without replacing the project file.
 
 ```javascript
 await workspace.importFile("records.txt", "records.txt", "overwrite");
 const result = await workspace.exec({argv: ["python3", "count.py"], justification: "Count the project records."});
+if (result.exit_code !== 0) return {failed: true, stderr: result.stderr};
 const saved = await workspace.exportFile("count.py", "count.py");
 return {count: result.stdout, saved};
 ```
@@ -239,6 +294,12 @@ storage reopens the same project and journal, it checks recorded directory
 identities and removes scratch left by interrupted runs. Isolated commands run
 offline by default. An explicit `network: true` on `workspace.exec` requests
 the destinations permitted by the existing sandbox policy.
+
+A failed cell discards its staged `store` values. Successful child effects
+such as file writes and commands remain in effect. The failure summary can
+show child numbers, command exits and publication receipts. An unknown
+outcome requires inspection before another attempt. Scratch is temporary,
+so preserve a proposed change before ending the run.
 
 ### Choose host execution
 

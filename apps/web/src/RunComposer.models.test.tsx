@@ -187,6 +187,47 @@ async function mode(value: string) {
   );
 }
 
+it.each([
+  [["tools.workspace.compute.v1"], "JavaScript computation only"],
+  [
+    [
+      "tools.workspace.isolated.v1",
+      "tools.workspace.node.v1",
+      "tools.workspace.python.v1",
+    ],
+    "Isolated · Node.js · Python",
+  ],
+] as const)(
+  "shows the selected worker's workspace support for %j",
+  async (hints, label) => {
+    const target = node();
+    target.presence!.capabilities = [...caps, "tools.code_mode.v1", ...hints];
+    resolveResource = ({ connection, operation }) =>
+      response(
+        connection,
+        operation === "context"
+          ? {
+              capabilities: target.presence!.capabilities,
+              tool_interface_profiles: [
+                {
+                  role: "primary",
+                  default_interface: "direct",
+                  allowed_interfaces: ["direct", "workspace_only"],
+                },
+              ],
+            }
+          : { model_profiles: profiles },
+      );
+    await render(target);
+    await mode("execute");
+    const selector = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Tool interface"]',
+    )!;
+    await act(() => selector.click());
+    expect(document.body.textContent).toContain(`Workspace only · ${label}`);
+  },
+);
+
 it("offers a code interface only for a model proved capable on the selected role", async () => {
   const target = node();
   target.presence!.capabilities = [...caps, "tools.code_mode.v1"];

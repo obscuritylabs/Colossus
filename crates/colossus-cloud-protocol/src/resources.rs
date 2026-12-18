@@ -41,10 +41,53 @@ pub fn advertises_interface(
 /// only the ordinary role interfaces in the original strict JSON envelope.
 #[derive(Default, Serialize, Deserialize)]
 pub struct ModelInterfaceSupport {
+    /// Workspace information from this connection's authenticated execution client.
+    /// Earlier connectors cannot distinguish it from stale enrollment metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_capabilities: Vec<String>,
     /// Tool capability of each explicitly selected configured model.
     pub model_tool_calls: BTreeMap<String, bool>,
     /// Additional role choices requiring a confirmed tool-capable override.
     pub role_interfaces: BTreeMap<String, Vec<colossus_sdk::ToolInterface>>,
+}
+
+/// Allow only a single known target and bounded flags for the active connection.
+/// These describe available tools and never grant authority to a queued task.
+pub fn workspace_hints(capabilities: &[String]) -> Vec<String> {
+    let has = |name: &str| capabilities.iter().any(|cap| cap == name);
+    let mut hints: Vec<_> = [
+        "tools.workspace.compute.v1",
+        "tools.workspace.isolated.v1",
+        "tools.workspace.host.v1",
+    ]
+    .into_iter()
+    .filter(|target| has(target))
+    .map(str::to_owned)
+    .collect();
+    if hints.len() != 1 {
+        return Vec::new();
+    }
+    if !has("tools.workspace.compute.v1") {
+        for name in [
+            "tools.workspace.read.v1",
+            "tools.workspace.write.v1",
+            "tools.workspace.node.v1",
+            "tools.workspace.python.v1",
+        ] {
+            if has(name) {
+                hints.push(name.into());
+            }
+        }
+    }
+    hints
+}
+
+/// Replace any enrollment hints with the SDK evidence attached to this Hello.
+pub fn bind_workspace_hints(capabilities: &mut Vec<String>, support: &ModelInterfaceSupport) {
+    capabilities.retain(|cap| !cap.starts_with("tools.workspace."));
+    if capabilities.iter().any(|cap| cap == CODE_MODE_CAPABILITY) {
+        capabilities.extend(workspace_hints(&support.workspace_capabilities));
+    }
 }
 
 /// Decode the strict legacy model records and any supplemental capability proof.

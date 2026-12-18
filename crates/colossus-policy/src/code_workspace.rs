@@ -37,6 +37,37 @@ impl CodeWorkspacePlacement {
     pub fn current() -> Option<Self> {
         WORKSPACE.try_with(Clone::clone).ok()
     }
+
+    /// Resolve the nearest existing ancestor for a nested scratch write. Both
+    /// the kernel and adapter must authorize that directory before the adapter
+    /// may create private descendants. Project and host writes never qualify.
+    pub fn missing_write_parent(request: &EffectRequest) -> Option<PathBuf> {
+        if request.action != "filesystem.write" {
+            return None;
+        }
+        let placement = isolated_paths(request)?;
+        let target = Path::new(&request.resource);
+        let relative = placement.root.relative(target).ok()?;
+        // Run retirement bounds recursive cleanup to 256 directories.
+        if relative.components().count() > 256 {
+            return None;
+        }
+        let parent = target.parent()?;
+        for ancestor in parent.ancestors() {
+            match fs::symlink_metadata(ancestor) {
+                Ok(metadata) => {
+                    return (ancestor != parent
+                        && ancestor.starts_with(placement.root.path())
+                        && metadata.is_dir()
+                        && fs::canonicalize(ancestor).ok()? == ancestor)
+                        .then(|| ancestor.to_owned());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
 }
 
 fn child_target(request: &EffectRequest) -> Option<CodeWorkspaceTarget> {

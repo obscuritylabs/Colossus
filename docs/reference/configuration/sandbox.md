@@ -280,6 +280,83 @@ The acknowledged `danger_full_access` backend is the intentional exception: `she
 uses an ambient platform shell, resolves command names on the runtime `PATH`, and does
 not require `sandbox.executables` entries.
 
+### Optional Node.js and Python for isolated workspaces
+
+Install interpreters on the machine that runs commands. CLI and TUI use the
+selected local or remote worker. Desktop and VS Code Managed Local use their
+local worker. A web Fleet session uses its selected worker. Hosted Chat and the
+Research evaluator have no workspace shell. An OCI job cannot attach an
+isolated Code Mode workspace. A container running a worker must itself support
+the native sandbox and expose the installed files read-only at the configured
+paths.
+
+Use the [workspace interpreter installer](https://github.com/obscuritylabs/Colossus/blob/main/scripts/install-workspace-runtime.py)
+from the matching Colossus release source with a trusted Python 3.10 or newer.
+The script pins Node.js 24.24.0 and CPython 3.12.16 from Astral's 20261211
+standalone builds for x64 and Arm64 Windows, glibc Linux and macOS. Choose
+an operator-controlled directory outside all projects and writable sandbox
+roots. Keep the package and its parent protected against replacement.
+The worker relies on that protection between verification and process
+creation. Stop users of an installation before updating its files.
+
+On Linux or macOS, an operator with write access to the installation directory
+can stage both interpreters using the following command.
+
+```bash
+python3 -I install-workspace-runtime.py both --root /opt/colossus-runtimes > grants.json
+```
+
+On Windows, the optional read grant allows AppContainers to load the new
+public interpreter files, including Python's DLLs. It applies only to the
+new runtime payload. Leave it off if the installation directory already
+provides the required access. Use PowerShell 7 for UTF-8 output.
+
+```powershell
+python -I install-workspace-runtime.py both --root C:\ColossusRuntimes --windows-appcontainer-read > grants.json
+```
+
+Replace `both` with `node` or `python` for one interpreter. For an offline
+installation, run with `both --sources` on the target to list archive URLs and
+checksums, transfer those exact files using their original filenames, then
+add `--archives` followed by the local archive directory. The installer checks
+each archive's SHA-256 before extracting the interpreter, libraries and
+notices. It omits npm and pip and leaves the worker configuration unchanged.
+
+1. Select `workspace-development` with `native` or `windows_job`. Add the
+   exact paths from `grants.json` to the worker's existing
+   `sandbox.executables`. Review and append the generated read grants to
+   `sandbox.filesystem`. Python needs its library directory on Unix. Linux
+   Node.js reads the system OpenSSL configuration even when offline, so the
+   installer proposes read access to `/etc/ssl/openssl.cnf` when present.
+   Keep the grant limited to that file. Preserve existing entries. In Desktop's
+   workspace settings use **Sandbox** → **Executable allowlist** and
+   **Filesystem grants**. Review the scope of each change. These are process
+   grants that can apply to other authorized tools as well.
+2. Reload the worker and start a new Workspace-only run with `shell.run` and
+   appropriate file access. Ask it to write and run a helper and export a
+   small result. The worker advertises unique granted interpreter names.
+   Use `node`, `python` on Windows or `python3.12` on Unix in the argument
+   vector. Use `-I -B` for a standalone Python helper.
+3. For Windows Node scripts, put `--preserve-symlinks --preserve-symlinks-main`
+   before the script filename to support path resolution under AppContainer.
+   Check the flags in the approval. These options change module identity.
+   Default child-process isolation for `node --test` is unsupported in this
+   environment. Use `--test-isolation=none` only when running the tests in
+   one process is appropriate.
+
+The executable path includes a digest covering the installed files.
+The local process adapter checks the digest after approval and before
+launch when the approved executable is the interpreter itself. Use
+`argv` for this binding. A shell that starts additional processes does
+not provide a separate interpreter check for each subprocess.
+Keep the directory intact. On integrity failure, provision a clean
+copy in another trusted location and review the replacement grants. To
+withdraw the feature, remove the relevant grants, reload the worker, then
+retire unused packages. A worker never installs an interpreter on demand.
+An existing operator-supplied interpreter can also be granted by absolute
+path. Its packaging, integrity and runtime dependencies remain the
+operator's responsibility.
+
 ## Environment variables
 
 `sandbox.environment` contains variable names that an authorized effect may receive.

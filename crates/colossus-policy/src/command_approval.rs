@@ -198,6 +198,12 @@ fn invalid() -> GatewayError {
     GatewayError::Safety("command approval details cannot be displayed safely".into())
 }
 
+/// Withhold a workspace name if the command display recognizers detect
+/// credential-like text. A partially hidden destination can be ambiguous.
+pub(super) fn safe_workspace_name(input: &str) -> bool {
+    !SECRET_FIELDS.is_match(input) && !sanitized(input, &[], &[]).1
+}
+
 fn sanitized(
     text: &str,
     secrets: &[&str],

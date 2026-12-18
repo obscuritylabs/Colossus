@@ -2760,6 +2760,11 @@ fn desktop_capabilities(
         goal: advertised.contains("goal.create"),
         research: selected_managed && advertised.contains("research.create"),
         code_mode: advertised.contains(CODE_MODE_CAPABILITY),
+        workspace_capabilities: advertised
+            .iter()
+            .filter(|name| name.starts_with("tools.workspace."))
+            .map(str::to_owned)
+            .collect(),
         delegation: advertised.contains("agent_runs.delegation"),
         plugins: advertised.contains("plugins.discovery"),
         plugin_skill_selection: advertised.contains("plugins.skill_selection"),

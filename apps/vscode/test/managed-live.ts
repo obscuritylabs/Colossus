@@ -423,6 +423,7 @@ const controller = new WorkController("Managed fixture", {
     );
     assert.equal(approval.value.commandContext?.justification, helperPurpose);
     assert.match(approval.value.reason, /Host operating system/i);
+    assert.match(approval.value.reason, /host's network access/i);
     helperApprovals++;
     return {
       $case: "approvalAnswer",

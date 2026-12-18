@@ -201,6 +201,13 @@ function renderComposer() {
               />
               {view && (
                 <ToolInterfaceSelect
+                  workspaceCapabilities={
+                    mode.value === "execute"
+                      ? view.capabilities
+                          .filter((cap) => cap.enabled)
+                          .map((cap) => cap.name)
+                      : undefined
+                  }
                   value={toolInterface}
                   allowedInterfaces={
                     selectedInterfaceProfile()?.allowedInterfaces ?? []

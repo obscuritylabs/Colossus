@@ -1,8 +1,8 @@
 use crate::writer::RunWriter;
 use async_trait::async_trait;
 use colossus_api::{
-    ApprovalRisk, Interaction, InteractionKind, InteractionResponse, InteractionStatus, RunStatus,
-    RunUpdateKind,
+    ApprovalRisk, Interaction, InteractionKind, InteractionResponse, InteractionStatus,
+    PUBLIC_APPROVAL_PROMPT, RunStatus, RunUpdateKind,
 };
 use colossus_contracts::{
     ApprovalProof, AutomaticApprovalNotice, EffectRequest, PolicyDecision,
@@ -20,7 +20,6 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 const DEFAULT_INTERACTION_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const PUBLIC_APPROVAL_PROMPT: &str = "An effect requires explicit approval";
 const MAX_PUBLIC_ORIGIN_BYTES: usize = 512;
 
 /// Approval behavior selected by a trusted host for public application runs.
@@ -564,6 +563,9 @@ fn public_approval_resource(request: &EffectRequest) -> String {
 
 fn public_approval_prompt(request: &EffectRequest) -> String {
     use colossus_contracts::WorkflowControlOperation as Operation;
+    if let Some(summary) = colossus_policy::workspace_approval_summary(request) {
+        return summary;
+    }
     if matches!(
         request.action.as_str(),
         "workflow.schedule.create" | "workflow.schedule.set_enabled" | "workflow.schedule.delete"
@@ -732,6 +734,46 @@ mod tests {
             );
         }
         assert!(!prompt.contains("0 seconds"));
+    }
+
+    #[test]
+    fn workspace_approval_separates_trusted_scope_from_agent_intent_and_private_content() {
+        use colossus_contracts::{CodeCellLineage, CodeWorkspaceTarget};
+        let mut command = request("shell.run", "node");
+        command.context.code_cell = Some(CodeCellLineage {
+            cell_id: "cell".into(),
+            outer_call_id: "outer".into(),
+            ordinal: 1,
+            child_tool: command.action.clone(),
+        });
+        command.context.code_workspace = Some(CodeWorkspaceTarget::Isolated);
+        assert!(public_approval_prompt(&command).contains("offline"));
+        command.context.code_workspace_network = true;
+        assert!(public_approval_prompt(&command).contains("configured network"));
+        assert_eq!(public_approval_action(&command), "process.execute");
+        assert_eq!(public_approval_resource(&command), "configured executable");
+
+        let mut write = request(
+            "filesystem.write",
+            &std::env::temp_dir()
+                .join("private-project")
+                .join("output.txt")
+                .display()
+                .to_string(),
+        );
+        write.context.code_cell = command.context.code_cell;
+        write.context.code_cell.as_mut().unwrap().child_tool = write.action.clone();
+        write.content = json!({
+            "operation":"workspace_transfer", "mode":"overwrite", "bytes":6,
+            "content_base64":"cHJpdmF0ZQ==", "display_path":"output.txt"
+        });
+        assert_eq!(public_approval_prompt(&write), PUBLIC_APPROVAL_PROMPT);
+        write.context.code_workspace_transfer = true;
+        assert_eq!(
+            public_approval_prompt(&write),
+            "Replace project file \"output.txt\" (6 bytes)."
+        );
+        assert_eq!(public_approval_resource(&write), "workspace resource");
     }
 
     #[test]

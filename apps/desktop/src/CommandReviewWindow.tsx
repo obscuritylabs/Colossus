@@ -78,7 +78,7 @@ export default function CommandReviewWindow() {
           <p className="command-review-scope" id="approval-scope">
             {review.canRemember
               ? "Always allow remembers this exact command and working directory in this workspace. Manage remembered commands in Settings → Workspace → Access."
-              : "This action can be approved once. Remembered approvals are available for commands with complete, unredacted details in a local workspace."}
+              : "This action can be approved once. Only direct commands with complete, unredacted details in a managed local workspace can be remembered."}
           </p>
           <div className="command-review-actions">
             <button
