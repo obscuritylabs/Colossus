@@ -24,11 +24,28 @@ fn fixture() -> (
         }),
         action: "process.execute".into(),
         resource: "configured executable".into(),
-        reason: "Approval required".into(),
+        reason: "An effect requires explicit approval".into(),
         risk: None,
         request_hash: "one-use-binding".into(),
     };
     (root, settings, id, approval)
+}
+
+#[test]
+fn scoped_commands_require_fresh_consent_even_with_identical_prepared_fields() {
+    let (_root, settings, id, direct) = fixture();
+    assert!(allowance(&settings, &id, &direct).is_some());
+    for reason in [
+        "Isolated run workspace · shell.run\nRun offline in the isolated workspace.",
+        "Isolated run workspace · shell.run\nAccess to configured network destinations requested.",
+        "Host operating system · shell.run\nAn effect requires explicit approval",
+        "shell.run · child 1 of code cell x\nAn effect requires explicit approval",
+        "Unknown future scope",
+    ] {
+        let mut scoped = direct.clone();
+        scoped.reason = reason.into();
+        assert!(allowance(&settings, &id, &scoped).is_none());
+    }
 }
 
 #[test]
@@ -125,6 +142,11 @@ fn saved_consent_survives_reopening_and_can_be_cleared() {
     // Capture the normalized persisted workspace configuration, as production does.
     settings = store.load().unwrap();
     let rule = allowance(&settings, &id, &approval).unwrap();
+    assert!(store.command_allowances().unwrap().is_empty());
+    let mut legacy = serde_json::to_value(&rule).unwrap();
+    legacy.as_object_mut().unwrap().remove("version");
+    let legacy = serde_json::from_value(legacy).unwrap();
+    store.save_command_allowances(&[legacy]).unwrap();
     assert!(store.command_allowances().unwrap().is_empty());
     store
         .save_command_allowances(std::slice::from_ref(&rule))

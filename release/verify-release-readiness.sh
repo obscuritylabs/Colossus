@@ -60,6 +60,8 @@ legacy_python_sources=$(git ls-files -- '*.py' ':(exclude)sdk/python/**' \
     ':(exclude)deploy/documentation/build-config.py' \
     ':(exclude)crates/colossus-code-mode/guest/build.py' \
     ':(exclude)scripts/ci/installed-code-mode.py' \
+    ':(exclude)scripts/install-workspace-runtime.py' \
+    ':(exclude)scripts/tests/test_workspace_runtime.py' \
     ':(exclude)scripts/ci/normalize_python_sdist.py' \
     ':(exclude)scripts/ci/dependency-policy.py' \
     ':(exclude)scripts/ci/test-dependency-policy.py' \

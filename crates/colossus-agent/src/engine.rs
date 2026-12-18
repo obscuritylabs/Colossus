@@ -749,18 +749,26 @@ impl AgentService {
                 } else {
                     // Give fresh requests the compact workspace recipe. Exact and
                     // legacy replay selection above use their original instructions.
+                    let workspace_offer =
+                        crate::code_mode::offered_workspace(&turn_definitions, || {
+                            self.workspace_target(&context)
+                        });
                     if let Some(workspace_instructions) =
                         crate::code_mode::isolated_workspace_instructions(
                             &instructions,
                             interface,
-                            crate::code_mode::offered_workspace(&turn_definitions, || {
-                                self.workspace_target(&context)
-                            }),
+                            workspace_offer,
                             &turn_eligible,
                         )
                     {
                         turn_instructions = workspace_instructions;
                     }
+                    self.append_workspace_guidance(
+                        &mut turn_instructions,
+                        &context,
+                        workspace_offer,
+                        interface,
+                    );
                     if recovered_plan_was_written && let Some(plan) = &written_plan {
                         turn_instructions.push_str(&format!(
                             "\n\n[Colossus interrupted Plan recovery]\nThis run resumes the original Plan operation. Canonical Draft plan {} at revision {} already satisfies that operation's one required write. This recovery instruction supersedes any earlier mandatory plan.create or plan.update requirement for this run. Do not create or update a plan again in this run. Finish the response for this persisted Draft, using read-only inspection only if needed.",

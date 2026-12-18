@@ -464,14 +464,15 @@ fn connection_capabilities(
     };
     let mut capabilities = configured.to_vec();
     capabilities.retain(|capability| {
-        ![
-            RESOURCE_CAPABILITY,
-            MODEL_CATALOG_CAPABILITY,
-            TERMINAL_CAPABILITY,
-            TRANSCRIPT_CAPABILITY,
-            CODE_MODE_CAPABILITY,
-        ]
-        .contains(&capability.as_str())
+        !capability.starts_with("tools.workspace.")
+            && ![
+                RESOURCE_CAPABILITY,
+                MODEL_CATALOG_CAPABILITY,
+                TERMINAL_CAPABILITY,
+                TRANSCRIPT_CAPABILITY,
+                CODE_MODE_CAPABILITY,
+            ]
+            .contains(&capability.as_str())
     });
     capabilities.push(RESOURCE_CAPABILITY.into());
     capabilities.push(MODEL_CATALOG_CAPABILITY.into());
@@ -484,6 +485,12 @@ fn connection_capabilities(
         if resources.iter().any(|resource| resource == capability) {
             capabilities.push(capability.into());
         }
+    }
+    if resources
+        .iter()
+        .any(|resource| resource == CODE_MODE_CAPABILITY)
+    {
+        capabilities.extend(colossus_cloud_protocol::workspace_hints(resources));
     }
     capabilities
 }

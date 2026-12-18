@@ -1,6 +1,8 @@
 use super::*;
 use colossus_contracts::CodeCellLineage;
 
+mod publication;
+
 fn request(run: &str, target: CodeWorkspaceTarget) -> (ToolCall, ExecutionContext) {
     let call = ToolCall {
         call_id: format!("{}{}", target.child_call_prefix(), Uuid::now_v7()),

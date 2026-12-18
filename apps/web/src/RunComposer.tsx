@@ -710,6 +710,11 @@ export function RunComposer({
             </details>
           ) : null}
           <ToolInterfaceSelect
+            workspaceCapabilities={
+              mode === "execute" && codeAvailable
+                ? target?.presence?.capabilities
+                : undefined
+            }
             value={toolInterface}
             onChange={setToolInterface}
             allowedInterfaces={allowedInterfaces}

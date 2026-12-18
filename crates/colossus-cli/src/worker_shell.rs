@@ -194,6 +194,7 @@ pub(super) async fn worker_line_runner(
                         argument,
                         &primary,
                         research,
+                        &ping["workspace_capabilities"],
                     )
                 });
             match status {

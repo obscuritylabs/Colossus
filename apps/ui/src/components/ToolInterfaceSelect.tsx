@@ -15,6 +15,20 @@ const compactLabels: Record<ToolInterface, string> = {
 
 const interfaces = ["direct", "hybrid", "code_only", "workspace_only"] as const;
 
+function workspaceLabel(capabilities: readonly string[] | undefined) {
+  const has = (name: string) =>
+    capabilities?.includes(`tools.workspace.${name}.v1`);
+  if (has("compute")) return "JavaScript computation only";
+  if (!has("isolated") && !has("host")) return "";
+  return [
+    has("isolated") ? "Isolated" : "Host approval required",
+    has("node") && "Node.js",
+    has("python") && "Python",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function ToolInterfaceSelect({
   value,
   onChange,
@@ -22,6 +36,7 @@ export function ToolInterfaceSelect({
   allowedInterfaces,
   defaultInterface,
   unavailableReason,
+  workspaceCapabilities,
   compact = false,
 }: {
   value: ToolInterface | "";
@@ -30,9 +45,16 @@ export function ToolInterfaceSelect({
   allowedInterfaces?: readonly ToolInterface[] | undefined;
   defaultInterface?: ToolInterface | undefined;
   unavailableReason?: string | undefined;
+  workspaceCapabilities?: readonly string[] | undefined;
   compact?: boolean;
 }) {
   const descriptionId = useId();
+  const workspace = workspaceLabel(workspaceCapabilities);
+  const description =
+    unavailableReason ||
+    (workspace
+      ? `Workspace support on this runtime · ${workspace}`
+      : "Choose which tools the model sees for this run");
   const defaultLabel = defaultInterface
     ? `Agent default · ${toolInterfaceLabel(defaultInterface)}`
     : "Agent default";
@@ -46,10 +68,8 @@ export function ToolInterfaceSelect({
       <DropdownSelect
         className={compact ? "tool-interface-select--compact" : ""}
         aria-label="Tool interface"
-        {...(compact ? { "aria-describedby": descriptionId } : {})}
-        title={
-          unavailableReason || "Choose which tools the model sees for this run"
-        }
+        aria-describedby={descriptionId}
+        title={description}
         triggerLabel={compact ? compactLabel : undefined}
         value={value}
         disabled={disabled}
@@ -69,15 +89,16 @@ export function ToolInterfaceSelect({
             }
           >
             {toolInterfaceLabel(profile)}
+            {profile === "workspace_only" && workspace
+              ? ` · ${workspace}`
+              : null}
           </option>
         ))}
       </DropdownSelect>
-      {compact ? (
-        <span id={descriptionId} className="sr-only">
-          {value ? toolInterfaceLabel(value) : defaultLabel}
-          {unavailableReason ? `. ${unavailableReason}` : null}
-        </span>
-      ) : null}
+      <span id={descriptionId} className="sr-only">
+        {value ? toolInterfaceLabel(value) : defaultLabel}
+        {unavailableReason || workspace ? `. ${description}` : null}
+      </span>
     </>
   );
 }

@@ -936,6 +936,18 @@ pub struct ApprovalInteraction {
     pub request_hash: String,
 }
 
+impl ApprovalInteraction {
+    /// True only for a direct, unscoped prepared command. A code-cell prompt,
+    /// including one produced by an older worker without network disclosure,
+    /// must always receive a new decision. This predicate grants no authority.
+    pub fn is_unscoped_command(&self) -> bool {
+        self.action == "process.execute"
+            && self.resource == "configured executable"
+            && self.reason == colossus_api::PUBLIC_APPROVAL_PROMPT
+            && self.command_context.is_some()
+    }
+}
+
 /// Exactly one released interaction representation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(

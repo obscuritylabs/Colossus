@@ -449,6 +449,7 @@ impl EmbeddedInteractiveHost {
                 arguments,
                 &profile,
                 self.runtime.resolve_tool_interface("research_worker", None),
+                &serde_json::json!(self.runtime.workspace_capabilities(|_| true)),
             );
         }
         if name == "model" || name == "effort" {

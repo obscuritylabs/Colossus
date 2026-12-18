@@ -29,6 +29,13 @@ pub fn saved_tool_interface(frozen: &[ModelToolDefinition]) -> Option<ToolInterf
 
 /// Reconstruct the declaration used by old continuations that retain only a hash.
 pub(crate) fn replay_declarations(definitions: &[ModelToolDefinition]) -> Vec<ModelToolDefinition> {
+    without_new_properties(definitions, true)
+}
+
+fn without_new_properties(
+    definitions: &[ModelToolDefinition],
+    before_inputs: bool,
+) -> Vec<ModelToolDefinition> {
     let mut declarations = definitions.to_vec();
     if let Some(cell) = declarations.iter_mut().find(|tool| tool.name == CODE_EXEC)
         && let Some(properties) = cell
@@ -36,7 +43,10 @@ pub(crate) fn replay_declarations(definitions: &[ModelToolDefinition]) -> Vec<Mo
             .get_mut("properties")
             .and_then(serde_json::Value::as_object_mut)
     {
-        properties.remove("inputs");
+        properties.remove("file");
+        if before_inputs {
+            properties.remove("inputs");
+        }
     }
     declarations
 }
@@ -54,9 +64,14 @@ fn scoped_projection(
     .find_map(|target| {
         let current = super::project_for_target(scope.eligible, scope.interface, || target);
         let older = legacy_visual_replay_declarations(&current, scope);
-        let mut candidates = vec![replay_declarations(&current), current];
+        let mut candidates = vec![
+            replay_declarations(&current),
+            without_new_properties(&current, false),
+            current,
+        ];
         if let Some(older) = older {
             candidates.push(replay_declarations(&older));
+            candidates.push(without_new_properties(&older, false));
             candidates.push(older);
         }
         candidates

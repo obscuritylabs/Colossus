@@ -9,6 +9,24 @@ pub(super) const DRIVER: &str = include_str!("workspace.js");
 pub(super) const PREFIX: &str = "@colossus/workspace.";
 const STREAM_PREVIEW_BYTES: usize = 4096;
 
+pub(super) fn file_hint(action: &str) -> Option<&'static str> {
+    match action {
+        "readText" => Some(
+            "The workspace file could not be read completely. Check the path, import and text size.",
+        ),
+        "writeText" => {
+            Some("The workspace file could not be written. Check the path and write mode.")
+        }
+        "importFile" => Some(
+            "The import failed. Check the project source, scratch destination and transfer limit.",
+        ),
+        "exportFile" => Some(
+            "The export failed. Verify the destination and inspect prior publications before retrying.",
+        ),
+        _ => None,
+    }
+}
+
 pub(super) fn available(eligible: &[ModelToolDefinition]) -> bool {
     eligible.iter().any(|tool| tool.name == "shell.run")
 }
@@ -67,11 +85,27 @@ impl WorkspaceState {
     }
 }
 
-pub(super) fn command(arguments: Value) -> CodeModeOperation {
-    CodeModeOperation::Call {
-        name: "@colossus/workspace.exec".into(),
-        arguments,
+pub(super) fn foreground(mut arguments: Value) -> Result<CodeModeOperation, ToolError> {
+    if let Some(file) = arguments.get_mut("file") {
+        let action = file
+            .as_object_mut()
+            .and_then(|file| file.remove("action"))
+            .ok_or_else(|| invalid("missing workspace file action"))?;
+        let action = action
+            .as_str()
+            .ok_or_else(|| invalid("invalid workspace file action"))?;
+        if action == "writeText" && file.get("mode").is_none() {
+            file["mode"] = json!("create");
+        }
+        return Ok(CodeModeOperation::Call {
+            name: format!("{PREFIX}{action}"),
+            arguments: file.take(),
+        });
     }
+    Ok(CodeModeOperation::Call {
+        name: format!("{PREFIX}exec"),
+        arguments,
+    })
 }
 
 impl From<WorkspaceCellRequest> for WorkspaceState {
@@ -108,12 +142,17 @@ pub(super) fn help(offered: OfferedWorkspace, eligible: &[ModelToolDefinition]) 
     if offered.transfer_and_network && read && write {
         help["max_transfer_bytes"] = json!(colossus_contracts::WORKSPACE_TRANSFER_LIMIT);
         help["transfer"] = json!(
-            "workspace.importFile(projectPath, workspacePath, mode) and workspace.exportFile(workspacePath, projectPath, mode) copy complete binary or text files within policy bounds and return {bytes,sha256}. Mode defaults to create; use overwrite to replace."
+            "workspace.importFile(projectPath, workspacePath, mode) and workspace.exportFile(workspacePath, projectPath, mode) copy complete binary or text files within policy bounds and return {bytes,sha256}. Use create for new destinations and overwrite for unchanged imported or previously published project files."
         );
     }
     if target == CodeWorkspaceTarget::Host {
         help["command"]["target"] = json!("host");
         help["javascript"]["target"] = json!("host");
+        if help.get("transfer").is_some() {
+            help["transfer"] = json!(
+                "On the host both endpoints resolve in the project. Transfers can only create new copies. Use readText and writeText directly for edits."
+            );
+        }
         help["placement"] = json!(
             "Set target:'host' explicitly on every workspace call. Relative paths resolve from the selected project."
         );

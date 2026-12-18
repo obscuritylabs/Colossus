@@ -6,12 +6,42 @@ pub(super) fn line_interface_argument(line: &str) -> Option<&str> {
     (command == "/tool-interface").then_some(argument.trim())
 }
 
+pub(super) fn workspace_summary(capabilities: &Value) -> String {
+    let has = |name: &str| {
+        capabilities
+            .as_array()
+            .is_some_and(|items| items.iter().any(|cap| cap == name))
+    };
+    if has("tools.workspace.compute.v1") {
+        return "JavaScript computation only".into();
+    }
+    let mut labels = if has("tools.workspace.isolated.v1") {
+        vec!["Isolated"]
+    } else if has("tools.workspace.host.v1") {
+        vec!["Explicit host"]
+    } else {
+        return "Not reported".into();
+    };
+    for (name, label) in [
+        ("tools.workspace.read.v1", "read"),
+        ("tools.workspace.write.v1", "write"),
+        ("tools.workspace.node.v1", "Node.js"),
+        ("tools.workspace.python.v1", "Python"),
+    ] {
+        if has(name) {
+            labels.push(label);
+        }
+    }
+    labels.join(" · ")
+}
+
 pub(super) fn line_interface_command(
     selections: &mut BTreeMap<String, ToolInterface>,
     session: &str,
     argument: &str,
     profile: &ToolInterfaceProfile,
     research_default: ToolInterface,
+    capabilities: &Value,
 ) -> Result<Value, String> {
     match argument {
         "" => {}
@@ -35,6 +65,7 @@ pub(super) fn line_interface_command(
     Ok(
         json!({"effective": selections.get(session).unwrap_or(&profile.default_interface),
         "default": profile.default_interface, "allowed": profile.allowed_interfaces,
+        "workspace": workspace_summary(capabilities),
         "research_effective": selections.get(session).unwrap_or(&research_default),
         "unavailable_reason": profile.unavailable_reason}),
     )
@@ -157,6 +188,7 @@ pub(super) async fn line_runner(
                 argument,
                 &profile,
                 runtime.resolve_tool_interface("research_worker", None),
+                &json!(runtime.workspace_capabilities(|_| true)),
             ) {
                 Ok(status) => print_json(&status)?,
                 Err(error) => eprintln!("{error}"),
@@ -958,6 +990,7 @@ mod interface_tests {
                 value,
                 &profile,
                 ToolInterface::Hybrid,
+                &Value::Null,
             )
         };
         assert!(command("one", "code-only").is_err());

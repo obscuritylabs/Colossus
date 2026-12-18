@@ -55,6 +55,9 @@ pub use code_workspace::{CodeWorkspacePlacement, with_code_workspace};
 mod approval;
 pub use approval::*;
 
+mod workspace_approval;
+pub use workspace_approval::{approval_display_fields, workspace_approval_summary};
+
 mod command_approval;
 pub use command_approval::command_approval_context;
 

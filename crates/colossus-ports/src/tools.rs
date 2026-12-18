@@ -109,6 +109,12 @@ pub trait ToolRegistry: Send + Sync {
 /// The owning runtime selects OS placement and mediates byte-preserving file transfers.
 #[async_trait]
 pub trait CodeWorkspaceOwner: Send + Sync {
+    /// Unambiguous executable aliases available to this placement. Advisory only.
+    /// An interpreter still requires a separately authorized process request.
+    fn runtimes(&self, _context: &ExecutionContext) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Supported OS target for this session. Host authority still requires an explicit request.
     fn target(&self, context: &ExecutionContext)
     -> Option<colossus_contracts::CodeWorkspaceTarget>;

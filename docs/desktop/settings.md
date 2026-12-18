@@ -62,7 +62,9 @@ The permission selector beside the Work composer controls approval-required effe
 
 Managed Local starts in **Risk auto**. Selecting a permission mode applies it directly. You cannot change it during an active managed run. It returns to **Risk auto** after Managed Local restarts. This mode does not change policy decisions, the tool ceiling, the access profile, or the execution boundary. External targets are administered independently and do not expose this local selector.
 
-For a command requiring approval, **Review command…** opens a dedicated window with its full command and working directory. Choose **Allow once**, **Always allow**, or **Deny** there; closing the window leaves the command unapproved. **Always allow** remembers that exact executable, arguments, and working directory for this local workspace. A changed command, replaced workspace directory, or changed workspace configuration requires another decision. Redacted commands and External targets offer **Allow once** only. Remembered decisions survive app restarts, stay on this computer, and are omitted from setup exports. Clear them under **Workspace → Access → Clear remembered commands**. Policy denials and sandbox restrictions still apply.
+For a command requiring approval, **Review command…** opens a window with the command and working directory. Closing it leaves the command unapproved. Check the execution target and network scope before choosing **Allow once** or **Deny**. Workspace commands, redacted commands and External targets require a fresh decision.
+
+For eligible direct commands in Managed Local, **Always allow** remembers the exact executable, arguments and working directory. A changed command, replaced workspace directory or changed workspace configuration requires another decision. Earlier saved commands require review after the consent format upgrade. Remembered decisions survive app restarts, stay on this computer and are omitted from setup exports. Clear them under **Workspace → Access → Clear remembered commands**. Policy denials and sandbox restrictions still apply.
 
 ## Code Mode
 

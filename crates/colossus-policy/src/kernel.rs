@@ -1273,7 +1273,8 @@ pub(super) fn validate_filesystem_containment(
     } else {
         "read"
     };
-    let target = canonical_effect_path(&request.resource, requested_mode == "write")?;
+    let target = canonical_effect_path(&request.resource, requested_mode == "write")
+        .or_else(|error| CodeWorkspacePlacement::missing_write_parent(request).ok_or(error))?;
     if obligations.resource_authority == ResourceAuthority::Ambient {
         return Ok(());
     }

@@ -6482,6 +6482,11 @@ export default function App() {
       modelSelection={modelSelection}
       toolInterface={toolInterface}
       toolInterfaceProfile={toolInterfaceProfile}
+      workspaceCapabilities={
+        mode === "execute"
+          ? desktop.capabilities.workspaceCapabilities
+          : undefined
+      }
       onToolInterfaceChange={
         desktop.capabilities.codeMode === true ||
         toolInterfaceProfile !== undefined

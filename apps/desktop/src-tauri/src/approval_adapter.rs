@@ -53,15 +53,16 @@ pub(crate) async fn pending(
     validate(interaction, request)
 }
 
-/// Exact command consent never compares redacted strings, display labels, or
-/// prefixes. Workspace/configuration binding belongs to the native consent store.
+/// Scope and redaction can only disqualify consent. Exact commands are keyed
+/// by prepared fields. Workspace/configuration binding belongs to the store.
 pub(crate) fn command_key(approval: &ApprovalInteraction) -> Option<String> {
     let context = approval.command_context.as_ref()?;
-    if approval.action != "process.execute" || context.redacted || context.validate().is_err() {
+    if !approval.is_unscoped_command() || context.redacted || context.validate().is_err() {
         return None;
     }
+    // A v1 preference may have been saved for a scoped workspace command.
     let bytes = serde_json::to_vec(&(
-        "colossus-command-consent-v1",
+        "colossus-direct-command-consent-v2",
         &context.executable,
         &context.arguments,
         &context.working_directory,

@@ -14,6 +14,10 @@ pub use colossus_contracts::RunBranchContextMode;
 
 const MAX_PUBLIC_APPROVAL_ORIGIN_BYTES: usize = 512;
 
+/// Canonical unscoped approval prompt. Scoped operations always carry their
+/// own frozen review information, including code-cell attribution.
+pub const PUBLIC_APPROVAL_PROMPT: &str = "An effect requires explicit approval";
+
 /// Validate the command-only exception to categorical public approval disclosure.
 pub fn validate_public_command_context(
     action: Option<&str>,
@@ -1694,6 +1698,12 @@ pub trait AgentRunApi: Send + Sync {
     /// Whether this placement can execute agent code through the code-mode worker.
     fn supports_code_mode(&self) -> bool {
         false
+    }
+
+    /// Stable workspace hints visible under the caller's tool ceiling. Older
+    /// placements return no hints and clients must treat support as unknown.
+    fn workspace_capabilities(&self, _caller: &CallerContext) -> Vec<&'static str> {
+        Vec::new()
     }
 
     /// Caller-visible defaults and allowed overrides; an empty catalog denotes legacy support.

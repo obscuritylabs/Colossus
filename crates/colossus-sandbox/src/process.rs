@@ -226,6 +226,9 @@ impl SandboxProcessExecutor {
             code_workspace::restrict_process(request, &spec, &mut job_obligations)?;
         self.protected.restrict_process(&mut job_obligations)?;
         validate_process_spec(&spec, &request.resource, &job_obligations)?;
+        if job_obligations.sandbox_backend != "oci" {
+            managed_runtime::verify(Path::new(&request.resource)).await?;
+        }
         validate_stdin_completion(&spec, &request.action)?;
         #[cfg(windows)]
         windows_shell::prepare_arguments(&mut spec, request, &job_obligations)?;

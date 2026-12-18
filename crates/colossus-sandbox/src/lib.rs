@@ -68,12 +68,15 @@ pub use common::{
 mod code_workspace;
 mod filesystem;
 pub use colossus_policy::with_code_workspace;
-pub use filesystem::FilesystemExecutor;
 use filesystem::*;
+pub use filesystem::{FilesystemExecutor, with_project_file_version};
 
 mod protected_filesystem;
 pub use protected_filesystem::ProtectedFilesystem;
 use protected_filesystem::ProtectedFilesystemSnapshot;
+
+mod managed_runtime;
+pub use managed_runtime::validate_workspace_runtime_path;
 
 mod process;
 pub use process::SandboxProcessExecutor;

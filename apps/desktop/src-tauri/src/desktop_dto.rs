@@ -381,13 +381,14 @@ impl ClientIdentityStatusDto {
 pub(crate) const CODE_MODE_CAPABILITY: &str = "tools.code_mode.v1";
 
 /// Renderer-safe features advertised for the selected authenticated runtime.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)] // Wire-compatible feature flags are independently optional.
 pub(crate) struct DesktopCapabilitiesDto {
     pub(crate) goal: bool,
     pub(crate) research: bool,
     pub(crate) code_mode: bool,
+    pub(crate) workspace_capabilities: Vec<String>,
     pub(crate) delegation: bool,
     pub(crate) plugins: bool,
     pub(crate) plugin_skill_selection: bool,

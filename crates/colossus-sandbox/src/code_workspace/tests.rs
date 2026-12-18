@@ -92,13 +92,29 @@ fn workspace_file_operations_leave_sibling_files_and_link_targets_untouched() {
     for target in [
         project_file.clone(),
         root.join("alias"),
+        root.join("alias/new-file"),
         root.join("sibling/input"),
+        root.join("sibling/new-dir/input"),
     ] {
         let mut request = workspace_request("filesystem.write", &target);
         request.content = json!({"text":"new", "mode":"overwrite"});
         assert!(file_effect(&bound, &target, &request, 8192, &protected).is_err());
     }
     assert_eq!(fs::read_to_string(project_file).unwrap(), "project bytes");
+    assert!(!project.path().join("new-dir").exists());
+    let target = root.join("new-dir/sub/record.txt");
+    let mut request = workspace_request("filesystem.write", &target);
+    request.content = json!({"text":"new", "mode":"invalid"});
+    assert!(file_effect(&bound, &target, &request, 8192, &protected).is_err());
+    assert!(!root.join("new-dir").exists());
+    request.content["mode"] = json!("create");
+    file_effect(&bound, &target, &request, 8192, &protected).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    let permissions = fs::metadata(target.parent().unwrap())
+        .unwrap()
+        .permissions();
+    assert_eq!(permissions.mode() & 0o077, 0);
+    assert!(file_effect(&bound, &target, &request, 8192, &protected).is_err());
 }
 
 #[tokio::test]

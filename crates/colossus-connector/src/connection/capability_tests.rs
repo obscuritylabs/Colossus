@@ -39,6 +39,50 @@ fn a_legacy_controller_cannot_start_a_non_direct_research_default() {
 }
 
 #[test]
+fn legacy_hello_and_missing_code_support_drop_stale_workspace_metadata() {
+    use colossus_cloud_protocol::{ModelInterfaceSupport, bind_workspace_hints};
+    let mut caps = vec![
+        CODE_MODE_CAPABILITY.into(),
+        "tools.workspace.isolated.v1".into(),
+    ];
+    let mut support = ModelInterfaceSupport::default();
+    bind_workspace_hints(&mut caps, &support);
+    assert_eq!(caps, [CODE_MODE_CAPABILITY]);
+    support.workspace_capabilities = vec![
+        "tools.workspace.compute.v1".into(),
+        "tools.workspace.node.v1".into(),
+    ];
+    bind_workspace_hints(&mut caps, &support);
+    assert_eq!(caps, [CODE_MODE_CAPABILITY, "tools.workspace.compute.v1"]);
+    caps.remove(0);
+    bind_workspace_hints(&mut caps, &support);
+    assert!(caps.is_empty());
+}
+
+#[test]
+fn workspace_hints_require_live_code_capability_and_verified_resource_names() {
+    let saved = vec![
+        "tools.workspace.isolated.v1".into(),
+        "tools.workspace.python.v1".into(),
+    ];
+    assert!(
+        !connection_capabilities(&saved, &saved, false)
+            .iter()
+            .any(|c| c.starts_with("tools.workspace."))
+    );
+    let live = vec![
+        CODE_MODE_CAPABILITY.into(),
+        "tools.workspace.compute.v1".into(),
+        "tools.workspace.unknown".into(),
+    ];
+    let caps = connection_capabilities(&saved, &live, false);
+    assert!(caps.contains(&live[1]));
+    assert!(!caps.contains(&live[2]));
+    assert!(!caps.contains(&saved[0]));
+    assert!(!caps.contains(&saved[1]));
+}
+
+#[test]
 fn stale_registration_cannot_advertise_a_code_evaluator() {
     let caps = vec![CODE_MODE_CAPABILITY.into()];
     assert!(!connection_capabilities(&caps, &[], false).contains(&caps[0]));

@@ -134,6 +134,9 @@ test("Workspace-only is available for Execute runs", async ({ page }) => {
   };
   view.capabilities.push(
     { name: "tools.code_mode.v1", enabled: true, detail: "" },
+    { name: "tools.workspace.isolated.v1", enabled: true, detail: "" },
+    { name: "tools.workspace.node.v1", enabled: true, detail: "" },
+    { name: "tools.workspace.python.v1", enabled: false, detail: "" },
     { name: "goal.create", enabled: true, detail: "" },
   );
   await open(page, view);
@@ -144,10 +147,12 @@ test("Workspace-only is available for Execute runs", async ({ page }) => {
   await modes.getByText("Goal", { exact: true }).click();
   await picker.click();
   await expect(workspace).toBeDisabled();
+  await expect(workspace).not.toContainText("Node.js");
   await page.keyboard.press("Escape");
 
   await modes.getByText("Execute", { exact: true }).click();
   await picker.click();
+  await expect(workspace).toHaveText("Workspace only · Isolated · Node.js");
   await workspace.click();
   await page
     .getByRole("textbox", { name: "Task for Colossus" })

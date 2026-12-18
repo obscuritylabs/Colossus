@@ -57,6 +57,27 @@ async fn scratch_grant_requires_matching_live_placement_action_and_project_autho
         assert_eq!(grants(&wrong, original.clone()), original.filesystem);
         let restored = serde_json::from_value(serde_json::to_value(&request).unwrap()).unwrap();
         assert_eq!(grants(&restored, original.clone()), original.filesystem);
+
+        let mut nested = request.clone();
+        nested.resource = root.join("src/missing/report").display().to_string();
+        let mut granted = original.clone();
+        grant_run_scratch(&nested, &mut granted);
+        let validate = crate::kernel::validate_filesystem_containment;
+        validate(&nested, &granted).unwrap();
+        assert!(!root.join("src").exists());
+        assert!(validate(&nested, &original).is_err());
+        nested.context.code_workspace = None;
+        assert!(validate(&nested, &granted).is_err());
+        nested.context.code_workspace = Some(CodeWorkspaceTarget::Host);
+        assert!(validate(&nested, &granted).is_err());
+        nested.context.code_workspace = Some(CodeWorkspaceTarget::Isolated);
+        nested.resource = project.join("src/missing/report").display().to_string();
+        assert!(validate(&nested, &granted).is_err());
+        nested.resource = root.join("src/../missing/report").display().to_string();
+        assert!(validate(&nested, &granted).is_err());
+        std::os::unix::fs::symlink(&project, root.join("sibling")).unwrap();
+        nested.resource = root.join("sibling/missing/report").display().to_string();
+        assert!(validate(&nested, &granted).is_err());
     })
     .await;
 }

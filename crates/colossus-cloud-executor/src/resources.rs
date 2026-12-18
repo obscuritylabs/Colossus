@@ -22,14 +22,19 @@ pub struct ExecutionResources {
 impl ExecutionResources {
     /// Authenticated model capability evidence for this connector generation.
     pub fn model_interface_support(&self) -> colossus_cloud_protocol::ModelInterfaceSupport {
+        let workspace_capabilities = colossus_cloud_protocol::workspace_hints(&self.capabilities);
         if !self
             .capabilities
             .iter()
             .any(|capability| capability == "agent_runs.model_selection")
         {
-            return Default::default();
+            return colossus_cloud_protocol::ModelInterfaceSupport {
+                workspace_capabilities,
+                ..Default::default()
+            };
         }
         colossus_cloud_protocol::ModelInterfaceSupport {
+            workspace_capabilities,
             model_tool_calls: self
                 .model_profiles
                 .iter()
