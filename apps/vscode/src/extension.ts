@@ -1,3 +1,4 @@
+import { nativeCertificates } from "./certificates.js";
 import { parseInboxInspectionRequest } from "./model.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -402,7 +403,10 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   async function handleManagedAction(
-    action: Extract<SettingsAction, { type: "editManaged" | "discoverModels" }>,
+    action: Extract<
+      SettingsAction,
+      { type: "editManaged" | "discoverModels" | "certificates" }
+    >,
     panel?: vscode.WebviewPanel,
   ) {
     const workspaceEditor = managedEditor;
@@ -457,6 +461,23 @@ export function activate(context: vscode.ExtensionContext) {
     managedNotice = "";
     publishViews();
     try {
+      if (action.type === "certificates") {
+        const restart = managed.alive && !!profile && "kind" in profile;
+        const changed = await owner.changeCertificates(action, async () => {
+          if (disposed || folder !== owner.folder || !restart) return;
+          controller.detach();
+          await managed.stop();
+        });
+        if (!changed || disposed || folder !== owner.folder) return;
+        await checkWorkspace(owner.folder, owner.root);
+        managedNotice =
+          "Global certificates updated. Restart agents in other windows to apply the change.";
+        if (restart) {
+          editing = false;
+          await startManaged("apply");
+        }
+        return;
+      }
       // A committed change belongs to the workspace even if the settings
       // panel closed while VS Code was saving it. Retire the previous grant
       // before touching old secrets or starting with the new configuration.
@@ -532,7 +553,11 @@ export function activate(context: vscode.ExtensionContext) {
     const listener = panel.webview.onDidReceiveMessage((value) => {
       const action = parseSettingsAction(value);
       if (!action) return;
-      if (action.type === "editManaged" || action.type === "discoverModels") {
+      if (
+        action.type === "editManaged" ||
+        action.type === "discoverModels" ||
+        action.type === "certificates"
+      ) {
         void handleManagedAction(action, panel);
         return;
       }
@@ -1145,6 +1170,7 @@ export function activate(context: vscode.ExtensionContext) {
       };
       const reuse = managed.alive && managed.connection;
       const credentials = reuse ? [] : await managedCredentials(context, setup);
+      const certificates = reuse ? {} : await nativeCertificates(context);
       await guard();
       if (disposed) throw new UserError("The extension is closing.");
       const connection =
@@ -1155,6 +1181,7 @@ export function activate(context: vscode.ExtensionContext) {
           setup,
           browser: browserSettings(selected),
           credentials,
+          certificates,
           stopped: lost,
           restarted: () => {
             lost();

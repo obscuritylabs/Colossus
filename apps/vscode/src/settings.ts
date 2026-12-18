@@ -43,7 +43,21 @@ export const PREFERENCE_KEYS = {
 export type Access = "minimal" | "development";
 export type Boundary =
   "workspace_isolated" | "offline_isolated" | "full_access";
+export interface CertificateSummary {
+  count: number;
+  fingerprint: string;
+  expires: string;
+}
+export type CertificateAction =
+  "importCA" | "removeCA" | "importClient" | "removeClient";
+export interface CertificateStatus {
+  unavailable?: ("ca" | "client")[];
+  ca?: CertificateSummary;
+  client?: CertificateSummary;
+}
+
 export interface ManagedView {
+  certificates?: CertificateStatus;
   revision: string;
   catalog: CatalogView;
   access: Access;
@@ -160,6 +174,7 @@ export interface SettingsView {
 }
 
 export type SettingsAction =
+  | { type: "certificates"; revision: string; action: CertificateAction }
   | { type: "openEditorSetting"; name: (typeof editorSettingNames)[number] }
   | { type: "editManaged"; revision: string; edit: ManagedEdit }
   | {
@@ -223,6 +238,14 @@ export function parseSettingsAction(
   )
     return input as SettingsAction;
   if (typeof input.revision === "string" && validProfile(input.revision)) {
+    if (
+      input.type === "certificates" &&
+      exact(input, "type", "revision", "action") &&
+      ["importCA", "removeCA", "importClient", "removeClient"].some(
+        (name) => name === input.action,
+      )
+    )
+      return input as SettingsAction;
     if (
       input.type === "editManaged" &&
       exact(input, "type", "revision", "edit") &&

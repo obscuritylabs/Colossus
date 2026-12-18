@@ -224,7 +224,12 @@ export async function verifyNativeBundle(directory: string) {
   };
 }
 
+export interface NativeCertificates {
+  ca?: { id: string; sha256: string };
+  client?: { certificate: string; key: string };
+}
 type NativeOptions = {
+  certificates?: NativeCertificates;
   bundle: string;
   workspace: string;
   home: string;
@@ -247,6 +252,7 @@ function launch(
       sha256: bundle.sidecar.sha256,
       macos_developer_preview: bundle.macosDeveloperPreview,
       expected_workspace_identity: options.identity ?? null,
+      certificates: options.certificates,
       ...request,
       credentials: options.credentials,
     }),
@@ -290,6 +296,8 @@ function launch(
   return child;
 }
 
+const certificateError =
+  "The imported CA bundle or client certificate is unavailable. Replace or remove it in Global → Certificates.";
 const signInError =
   "Sign in to Codex with ChatGPT on the VS Code extension host, then try again.";
 export async function discoverModels(
@@ -330,7 +338,14 @@ export async function discoverModels(
       if (frame?.type === "models" && Array.isArray(frame.models) && !models) {
         models = frame.models.filter((model) => validModel(model?.id));
         child.stdin.end();
-      } else fail(frame?.code === "codex_sign_in" ? signInError : undefined);
+      } else
+        fail(
+          frame?.code === "certificates"
+            ? certificateError
+            : frame?.code === "codex_sign_in"
+              ? signInError
+              : undefined,
+        );
     });
     child.stdout.on("data", (chunk: Buffer) => {
       try {
@@ -367,6 +382,7 @@ export class ManagedRuntime {
     workspace: string;
     home: string;
     setup: ManagedSetup;
+    certificates?: NativeCertificates;
     browser?: BrowserSettings;
     credentials: { id: string; secret: string }[];
     stopped: () => void;
@@ -393,17 +409,19 @@ export class ManagedRuntime {
           this.binding = undefined;
         }
         const detail =
-          code === "codex_sign_in"
-            ? signInError
-            : code === "workspace_busy"
-              ? "Another Colossus owner is using this workspace's managed state. Close that owner before starting here."
-              : code === "workspace_changed"
-                ? "The workspace changed during startup. Select the original folder again."
-                : code === "bundle_verification_failed"
-                  ? "The bundled runtime failed native verification. Reinstall the VSIX."
-                  : code === "invalid_configuration"
-                    ? "The managed provider or model configuration was rejected. Use Configure Local Runtime to correct it."
-                    : "Managed Local could not start. Check the provider setup and native credential store, then retry.";
+          code === "certificates"
+            ? certificateError
+            : code === "codex_sign_in"
+              ? signInError
+              : code === "workspace_busy"
+                ? "Another Colossus owner is using this workspace's managed state. Close that owner before starting here."
+                : code === "workspace_changed"
+                  ? "The workspace changed during startup. Select the original folder again."
+                  : code === "bundle_verification_failed"
+                    ? "The bundled runtime failed native verification. Reinstall the VSIX."
+                    : code === "invalid_configuration"
+                      ? "The managed provider or model configuration was rejected. Use Configure Local Runtime to correct it."
+                      : "Managed Local could not start. Check the provider setup and native credential store, then retry.";
         reject(new UserError(detail));
         child.stdin.destroy();
       };

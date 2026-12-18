@@ -275,6 +275,13 @@ supervised restart. Callback failure fails launch closed. Provider keys travel f
 VS Code SecretStorage through the same private channel into zeroizing SDK credentials.
 The sidebar receives only safe connection and run projections.
 
+For both model discovery and normal startup, VS Code configures the SDK's
+`with_additional_ca_bundle_path` with an owner-private snapshot of the verified
+PEM trust bundle for that host lifetime. Supervised restarts use the same
+snapshot. The host uses `with_client_identity` for a separately imported chain and
+key retrieved from SecretStorage. These settings apply across Managed Local
+workspaces on the extension host. Public API certificate pins stay independent.
+
 The extension can start a configured trusted folder on activation before opening
 any webview. Saving settings retires the previous connection and reapplies them
 while idle. The extension owns its own Global templates. Applying one to a new

@@ -10,6 +10,7 @@ import {
 } from "../src/settings.js";
 import { element, applyPalette } from "./ui.js";
 
+import { Certificates } from "./certificates.js";
 import { ManagedPage, managedTabs } from "./managed-pages.js";
 import {
   EditorSettings,
@@ -19,6 +20,7 @@ import {
 const editorTabs = Object.keys(editorPages) as EditorPage[];
 type Scope = "global" | "workspace";
 type Section =
+  | "certificates"
   | "appearance"
   | "defaults"
   | "connections"
@@ -36,6 +38,7 @@ const saved = api.getState();
 const labels: Record<Section, string> = {
   ...managedTabs,
   ...editorPages,
+  certificates: "Certificates",
   appearance: "Appearance",
   defaults: "Defaults",
   connections: "Connections",
@@ -66,6 +69,7 @@ const sharedTabs: Section[] = [
   "appearance",
   "defaults",
   ...editorTabs,
+  "certificates",
   ...localTabs.filter((name) => name !== "sandbox"),
 ];
 const initialView: SettingsView = {
@@ -206,6 +210,7 @@ function Settings() {
           scope === "global" &&
           (id === "appearance" ||
             id === "defaults" ||
+            id === "certificates" ||
             editorTabs.some((tab) => tab === id))
             ? "VS Code"
             : global
@@ -308,6 +313,17 @@ function Settings() {
                 ))}
             </div>
           )}
+        {library && global && (query || section === "certificates") && (
+          <section
+            data-section="certificates"
+            data-scope="global"
+            className="settings-page"
+            aria-label="Certificates settings"
+          >
+            <h2>Certificates</h2>
+            <Certificates library={library} busy={busy} post={post} />
+          </section>
+        )}
         {local &&
           localTabs
             .filter((name) => tabs.includes(name))
@@ -329,6 +345,18 @@ function Settings() {
                       "setup",
                     ].includes(name) && <h2>{labels[name]}</h2>}
                     {page(name)}
+                    {name === "setup" && library && !query && (
+                      <details className="setup-certificates">
+                        <summary>
+                          Manage global certificates for private services
+                        </summary>
+                        <Certificates
+                          library={library}
+                          busy={busy}
+                          post={post}
+                        />
+                      </details>
+                    )}
                   </section>
                 ),
             )}

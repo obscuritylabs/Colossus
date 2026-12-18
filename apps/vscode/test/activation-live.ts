@@ -1,6 +1,8 @@
 /** Exercise the real extension entrypoint and native runtime with an in-memory VS Code API. */
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { privateProvider } from "./certificates-live.js";
+import type { CertificateAction, SetupSource } from "../src/settings.js";
 import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -34,6 +36,8 @@ export async function checkActivation(root: string) {
   };
   const saved = new Map<string, unknown>();
   const global = new Map<string, unknown>();
+  const files: string[] = [];
+  const vault = new Map<string, string>();
   const inert = () => ({ dispose() {} });
   async function until(predicate: () => boolean, detail: string) {
     const limit = performance.now() + 60000;
@@ -51,6 +55,7 @@ export async function checkActivation(root: string) {
     let close = () => {};
     let pending: (() => void) | undefined;
     let resolveWork: ((view: unknown) => void) | undefined;
+    let catalog: { error?: string; models?: { id: string }[] } | undefined;
     let starts = 0;
     let reads = 0;
     const vscode = {
@@ -92,6 +97,10 @@ export async function checkActivation(root: string) {
           if (id === "colossus.work") resolveWork = provider.resolveWebviewView;
           return inert();
         },
+        showOpenDialog: async () =>
+          files.length
+            ? [{ scheme: "file", fsPath: files.shift() }]
+            : undefined,
         showWarningMessage: async () => "Continue",
         showErrorMessage: (message: string) => assert.fail(message),
         createWebviewPanel: () => ({
@@ -104,6 +113,13 @@ export async function checkActivation(root: string) {
             },
             postMessage: (message: { type: string; view: SettingsView }) => {
               if (message.type === "settings") settings = message.view;
+              if (message.type === "catalogModels")
+                catalog = message as typeof message &
+                  NonNullable<typeof catalog>;
+              assert.doesNotMatch(
+                JSON.stringify(message),
+                /BEGIN (?:CERTIFICATE|.*PRIVATE KEY)|tls-fixture|colossus.clientIdentity|\.pem"/u,
+              );
               return Promise.resolve(true);
             },
           },
@@ -158,8 +174,19 @@ export async function checkActivation(root: string) {
         },
       },
       secrets: {
-        get: async () =>
-          assert.fail("Offline self-test cannot need a credential"),
+        get: async (key: string) => {
+          assert.ok(
+            vault.has(key),
+            "Offline self-test cannot need a credential",
+          );
+          return vault.get(key);
+        },
+        store: async (key: string, value: string) => {
+          vault.set(key, value);
+        },
+        delete: async (key: string) => {
+          vault.delete(key);
+        },
       },
     });
     return {
@@ -172,6 +199,62 @@ export async function checkActivation(root: string) {
         await until(() => !!settings?.managed, "managed settings");
       },
       view: () => settings!,
+      async certificate(action: CertificateAction, ...picks: string[]) {
+        files.push(...picks);
+        send({
+          type: "certificates",
+          revision: settings!.library!.revision,
+          action,
+        });
+        await until(() => !settings!.connecting, action);
+        assert.equal(files.length, 0);
+        return settings!.managedError;
+      },
+      async discover(source: SetupSource) {
+        catalog = undefined;
+        send({
+          type: "discoverModels",
+          source,
+          requestId: "private-test",
+          revision: settings!.managed!.revision,
+        });
+        await until(() => !!catalog, "model discovery");
+        return catalog as
+          { error?: string; models?: { id: string }[] } | undefined;
+      },
+      async chat() {
+        let click: (value: unknown) => void = () => assert.fail();
+        let answered = false;
+        resolveWork!({
+          webview: {
+            asWebviewUri: ({ fsPath }: { fsPath: string }) => fsPath,
+            cspSource: "fixture",
+            onDidReceiveMessage: (fn: typeof click) => {
+              click = fn;
+              return inert();
+            },
+            postMessage: (message: {
+              type: string;
+              view: { messages?: { text: string }[]; error?: string };
+            }) => {
+              if (message.type === "state") {
+                assert.ok(!message.view.error, message.view.error);
+                answered = !!message.view.messages?.some((m) =>
+                  m.text.includes("Authenticated private response"),
+                );
+              }
+              return Promise.resolve(true);
+            },
+          },
+          onDidDispose: inert,
+        });
+        click({
+          type: "send",
+          text: "Verify my private provider",
+          mode: "execute",
+        });
+        await until(() => answered && !settings!.busy, "private turn");
+      },
       async useGlobal() {
         let reusable = false;
         let click: (value: unknown) => void = () =>
@@ -317,6 +400,121 @@ export async function checkActivation(root: string) {
     assert.equal(adopted.access, "minimal");
     assert.notEqual(adopted.workspaceIdentity, setup.workspaceIdentity);
     assert.ok(adopted.nativeWorkspaceIdentity);
+    await app.end();
+    saved.clear();
+    const secure = join(root, "secure-provider");
+    await mkdir(secure);
+    folder.uri.fsPath = secure;
+    folder.uri.toString = () => secure;
+    const provider = await privateProvider(root);
+    try {
+      console.log(
+        "Managed Local E2E: verify CA, mTLS model discovery, turn and removal",
+      );
+      app = await start(true);
+      await app.open("colossus.connect");
+      assert.ok((await app.discover(provider.source))?.error);
+      assert.match(
+        (await app.certificate("importCA", provider.key)) ?? "",
+        /only CA certificates/,
+      );
+      assert.equal(await app.certificate("importCA", provider.ca), "");
+      assert.equal(app.view().library!.certificates?.ca?.count, 1);
+      const originalCA = app.view().library!.certificates?.ca;
+      const malformed = join(root, "malformed.pem");
+      await writeFile(malformed, " " + (await readFile(provider.ca, "utf8")));
+      assert.match(
+        (await app.certificate("importCA", malformed)) ?? "",
+        /only CA certificates/,
+      );
+      assert.deepEqual(app.view().library!.certificates?.ca, originalCA);
+      assert.ok((await app.discover(provider.source))?.error);
+      assert.equal(provider.requests.length, 0);
+      assert.match(
+        (await app.certificate(
+          "importClient",
+          provider.client,
+          provider.mismatch,
+        )) ?? "",
+        /matching unencrypted/,
+      );
+      assert.equal(vault.size, 0);
+      assert.equal(
+        await app.certificate("importClient", provider.client, provider.key),
+        "",
+      );
+      assert.equal(vault.size, 1);
+      // A valid client identity cannot substitute for server authentication.
+      assert.equal(await app.certificate("removeCA"), "");
+      assert.ok((await app.discover(provider.source))?.error);
+      assert.equal(provider.requests.length, 0);
+      assert.equal(await app.certificate("importCA", provider.ca), "");
+      assert.equal(await app.certificate("importCA", provider.ca), "");
+      assert.equal((await readdir(join(root, "certificates"))).length, 1);
+      const publicMeta = JSON.stringify([
+        ...global.values(),
+        ...saved.values(),
+      ]);
+      assert.doesNotMatch(publicMeta, /BEGIN |tls-fixture|\.pem"/u);
+      const certDir = join(root, "certificates");
+      const copy = join(certDir, (await readdir(certDir))[0]!);
+      const good = await readFile(copy);
+      await writeFile(copy, Buffer.concat([good, Buffer.from("\n")]));
+      assert.match(
+        (await app.discover(provider.source))?.error ?? "",
+        /imported CA bundle/,
+      );
+      await writeFile(copy, good);
+      const lookup = await app.discover(provider.source);
+      assert.equal(lookup?.error, undefined);
+      assert.equal(lookup?.models?.[0]?.id, "private-model");
+      app.edit({
+        action: "setup",
+        source: provider.source,
+        access: "minimal",
+        model: "private-model",
+      });
+      await until(
+        () =>
+          !!app.view().managedError ||
+          (app.view().connected && !app.view().connecting),
+        "private setup",
+      );
+      assert.equal(app.view().managedError, "");
+      await app.chat();
+      const home = join(root, "managed-home");
+      const snapshots = async () =>
+        (await readdir(home)).filter((name) =>
+          /^vscode-ca-.*\.pem$/u.test(name),
+        );
+      const live = await snapshots();
+      assert.equal(
+        live.length,
+        1,
+        "only the agent retains a snapshot after discovery",
+      );
+      await writeFile(copy, "changed after startup");
+      assert.deepEqual(await readFile(join(home, live[0]!)), good);
+      await writeFile(copy, good);
+      assert.deepEqual(provider.requests, [
+        "/v1/models",
+        "/v1/chat/completions",
+      ]);
+      assert.equal(await app.certificate("removeClient"), "");
+      assert.equal(app.starts(), 2);
+      assert.equal(vault.size, 0);
+      assert.ok((await app.discover(provider.source))?.error);
+      await app.stop();
+      assert.deepEqual(await snapshots(), []);
+      assert.equal(await app.certificate("removeCA"), "");
+      assert.equal(app.starts(), 2, "removal must respect Stop");
+      assert.deepEqual(await readdir(certDir), []);
+      console.log(
+        "Managed Local E2E: private CA and mTLS discovery, chat, rotation and removal passed",
+      );
+    } finally {
+      provider.close();
+    }
   } finally {
     await app.end();
   }

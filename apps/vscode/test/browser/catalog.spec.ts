@@ -653,3 +653,110 @@ test("only the currently selected provider can populate model identity and limit
     }),
   );
 });
+
+test("Quick setup and Global Certificates request native imports and removal without passing keys or paths", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  const empty = { models: [], providers: [], roles: {} };
+  await open(page, "setup", empty, false);
+  const settings = {
+    ...view(empty),
+    library: { ...view(empty).managed, revision: "global-cert-1" },
+  };
+  await publish(page, settings);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page
+    .getByText("Manage global certificates for private services")
+    .click();
+  await button("Import PEM").focus();
+  await page.keyboard.press("Enter");
+  const actions = () =>
+    page.evaluate(() =>
+      (window as unknown as Host).actions.filter(
+        (a) => a.type === "certificates",
+      ),
+    );
+  expect(await actions()).toEqual([
+    { type: "certificates", action: "importCA", revision: "global-cert-1" },
+  ]);
+  await page.getByRole("button", { name: /^Global/u }).click();
+  await button("Certificates").click();
+  await expect(
+    page.getByRole("heading", { name: "Certificates" }),
+  ).toBeVisible();
+  await button("Import PEM pair").click();
+  await expect(
+    page.locator('input[type="file"], input[type="password"]'),
+  ).toHaveCount(0);
+  const active = {
+    ...settings,
+    library: {
+      ...settings.library,
+      revision: "global-cert-2",
+      certificates: {
+        ca: {
+          fingerprint: "a48b760e".repeat(8),
+          count: 3,
+          expires: "2029-12-31",
+        },
+        client: {
+          fingerprint: "9a45a032".repeat(8),
+          count: 1,
+          expires: "2028-02-02",
+        },
+      },
+    },
+  };
+  await publish(page, active);
+  await expect(page.getByText(/3 imported/u)).toBeVisible();
+  await expect(page.getByText(/2028-02-02/u)).toBeVisible();
+  await expect(
+    page.getByText(active.library.certificates.ca.fingerprint),
+  ).toBeVisible();
+  await fits(page);
+  await page.screenshot({ path: "artifacts/certificates.png" });
+  await button("Replace PEM").click();
+  await button("Replace PEM pair").click();
+  await button("Remove identity").click();
+  await button("Remove bundle").click();
+  expect(await actions()).toEqual([
+    { type: "certificates", revision: "global-cert-1", action: "importCA" },
+    { type: "certificates", revision: "global-cert-1", action: "importClient" },
+    ...["importCA", "importClient", "removeClient", "removeCA"].map(
+      (action) => ({ type: "certificates", revision: "global-cert-2", action }),
+    ),
+  ]);
+  await publish(page, { ...active, busy: true });
+  await expect(button("Remove identity")).toBeDisabled();
+  await publish(page, active);
+  await page.setViewportSize({ width: 360, height: 860 });
+  await page.evaluate(() => {
+    document.body.className = "vscode-light";
+  });
+  await fits(page);
+  await page.screenshot({ path: "artifacts/certificates-compact.png" });
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("mTLS");
+  await expect(button("Remove identity")).toBeVisible();
+  await expect(button("Remove bundle")).toBeHidden();
+  await publish(page, {
+    ...active,
+    library: {
+      ...active.library,
+      revision: "global-cert-3",
+      certificates: { unavailable: ["client"] },
+    },
+  });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "saved reference" }),
+  ).toBeVisible();
+  await button("Reset identity").click();
+  expect((await actions()).at(-1)).toEqual({
+    type: "certificates",
+    revision: "global-cert-3",
+    action: "removeClient",
+  });
+  await fits(page);
+});

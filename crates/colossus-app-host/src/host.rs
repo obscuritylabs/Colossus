@@ -26,6 +26,7 @@ struct Start {
     runtime: Option<ManagedRuntimeConfig>,
     discover: Option<colossus_sdk::ManagedProviderConfig>,
     credentials: Vec<Credential>,
+    certificates: Option<crate::certificates::Certificates>,
 }
 
 #[derive(Deserialize)]
@@ -150,7 +151,7 @@ pub(crate) async fn run() -> Result<()> {
         .providers
         .iter()
         .any(|provider| provider.kind == colossus_sdk::ManagedProviderKind::OpenAiCodex);
-    let mut bootstrap = SidecarBootstrapConfig::new(identity.canonical_path(), runtime, grant)?
+    let bootstrap = SidecarBootstrapConfig::new(identity.canonical_path(), runtime, grant)?
         .with_colossus_home(home.root())?
         .with_host_credentials(
             start
@@ -165,6 +166,13 @@ pub(crate) async fn run() -> Result<()> {
                 })
                 .collect::<colossus_sdk::SdkResult<Vec<_>>>()?,
         )?;
+    let Ok((mut bootstrap, _ca_snapshot)) = start
+        .certificates
+        .unwrap_or_default()
+        .apply(&home, bootstrap)
+    else {
+        return wire::write(&serde_json::json!({"type":"failed","code":"certificates"}));
+    };
     if codex {
         let store = colossus_codex_auth::CodexAuthStore::from_environment()?;
         if store.load().is_err() {

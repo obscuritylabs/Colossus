@@ -91,8 +91,8 @@ extension restarts its managed agent with the new settings.
   Full access allows authorized commands to reach resources available to your
   OS account. Runtime policy and native approvals still govern individual effects.
 
-For local-process MCP, custom trust roots, client certificates or other
-administrative settings, configure a separate worker and connect it explicitly.
+For local-process MCP or other worker administration, configure a separate
+worker and connect it explicitly.
 
 macOS Managed Local is explicitly a Developer Preview. Its manifest-pinned native
 host and sidecar are ad-hoc signed; the SDK checks their live code identity. This
@@ -102,6 +102,30 @@ runtime on the extension host, with that host's credential store.
 
 **Colossus: Connect External Worker** retains the separately enrolled worker workflow
 below. Use **Colossus: Start Managed Local** to return to the bundled runtime.
+
+## Connect to private HTTPS services
+
+Open **Colossus: Open Settings → Global → Certificates** in a trusted Managed
+Local workspace. You can also expand **Manage global certificates for private
+services** in Quick setup before loading models.
+
+1. For a private certificate authority, select **Import PEM**. Pick a PEM bundle
+   containing up to 256 CA certificates (4 MiB total). Review its SHA-256
+   fingerprint before trusting it. The extension keeps a copy and adds these
+   authorities to the runtime's built-in trust roots.
+2. For mutual TLS, select **Import PEM pair**. Pick the client certificate chain
+   with the leaf first, then its matching unencrypted PEM private key (64 KiB
+   per file). Check the leaf fingerprint. VS Code stores the pair in SecretStorage.
+3. Use **Load models** to check a private provider. **Replace PEM**, **Replace PEM
+   pair**, **Remove bundle** and **Remove identity** let you rotate or remove
+   either selection independently. Reimport renewed files.
+
+One bundle and one client identity apply to model discovery and permitted managed
+connections across workspaces on this VS Code host. Any permitted TLS service
+that asks for a client certificate may receive your identity. A running agent
+restarts after changes. Restart agents in other windows to apply changes there.
+Desktop, external workers, browser identities, subprocesses and the operating
+system trust store keep their own settings.
 
 ## Build and install
 
@@ -359,6 +383,8 @@ npm run test:managed
 The managed acceptance test uses the staged native runtime and an in-memory VS Code
 host. It checks first setup, background restart, opt-out, model discovery against a
 local fixture, native credentials, conversation recovery and workspace identity.
+It uses OpenSSL (from Git for Windows or PATH) to create a temporary CA and a
+mutual TLS provider for authenticated discovery, a chat turn and removal checks.
 
 Build `cargo build --locked -p colossus-cli --example sdk_ephemeral_local` from the
 repository root before `test:live`. This acceptance test uses the real worker and

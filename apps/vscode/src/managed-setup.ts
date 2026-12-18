@@ -1,4 +1,10 @@
 import * as vscode from "vscode";
+import {
+  certificateRevision,
+  certificateStatus,
+  editCertificates,
+  nativeCertificates,
+} from "./certificates.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ProviderCatalogModel } from "@colossus/ui/lib/provider-catalog";
@@ -122,6 +128,7 @@ export class ManagedEditor {
   private pending:
     | {
         source: SetupSource;
+        trust: string;
         key?: string;
         cards: ProviderCatalogModel[];
         expires: number;
@@ -137,7 +144,10 @@ export class ManagedEditor {
   // discovery prompt when the host observes another window's update.
   private checkLibrary() {
     if (!this.global) return;
-    const current = JSON.stringify(this.saved);
+    const current = JSON.stringify([
+      this.saved,
+      certificateRevision(this.context),
+    ]);
     if (current !== this.observed) {
       this.observed = current;
       this.revision = randomUUID();
@@ -183,6 +193,7 @@ export class ManagedEditor {
     const setup = this.replaced ? undefined : this.saved;
     return {
       revision: this.revision,
+      ...(this.global ? { certificates: certificateStatus(this.context) } : {}),
       catalog: setup
         ? projectCatalog(setup)
         : { providers: [], models: [], roles: {} },
@@ -221,6 +232,21 @@ export class ManagedEditor {
     )
       throw new Cancelled();
   }
+  async changeCertificates(
+    request: Extract<SettingsAction, { type: "certificates" }>,
+    committed: () => Promise<void>,
+  ) {
+    if (!this.global) throw new UserError("Open Global → Certificates.");
+    const changed = await editCertificates(
+      this.context,
+      request.action,
+      () => this.guard(request.revision),
+      (title, detail) => this.confirm(title, detail),
+      committed,
+    );
+    this.checkLibrary();
+    return changed;
+  }
   async discover({
     revision,
     source,
@@ -257,11 +283,15 @@ export class ManagedEditor {
         );
     }
     await this.guard(revision);
+    const trust = certificateRevision(this.context);
+    const certificates = await nativeCertificates(this.context);
+    await this.guard(revision);
     const cards = await discoverModels(
       {
         ...managedPaths(this.context),
         workspace: this.root.path,
         credentials,
+        certificates,
         identity:
           "profile" in source ? this.saved?.nativeWorkspaceIdentity : undefined,
       },
@@ -269,8 +299,11 @@ export class ManagedEditor {
       this.abort.signal,
     );
     await this.guard(revision);
+    if (trust !== certificateRevision(this.context))
+      throw new UserError("Certificates changed. Reload the model list.");
     if ("preset" in source)
       this.pending = {
+        trust,
         source,
         cards,
         ...(credentials[0] ? { key: credentials[0].secret } : {}),
@@ -380,6 +413,7 @@ export class ManagedEditor {
       edit.action === "setup" &&
       this.pending &&
       this.pending.expires > Date.now() &&
+      this.pending.trust === certificateRevision(this.context) &&
       sameSource(this.pending.source, edit.source)
         ? this.pending
         : undefined;

@@ -3,9 +3,13 @@ import { test, type TestContext } from "node:test";
 import { build } from "esbuild";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import {
+  parseSettingsAction,
+  type CertificateAction,
+} from "../src/settings.js";
 import { workspaceIdentity } from "../src/connection.js";
 import type { ManagedSetup } from "../src/managed.js";
 import type { ManagedEditor } from "../src/managed-setup.js";
@@ -37,7 +41,9 @@ async function fixture(t: TestContext) {
   const folder = {
     uri: { scheme: "file", fsPath: path, toString: () => path },
   };
+  const settings = new Map<string, unknown>();
   const state = {
+    files: [] as string[],
     saved: undefined as ManagedSetup | undefined,
     library: undefined as ManagedSetup | undefined,
     saveFails: false,
@@ -59,6 +65,10 @@ async function fixture(t: TestContext) {
       }),
     },
     window: {
+      async showOpenDialog() {
+        const fsPath = state.files.shift();
+        return fsPath ? [{ scheme: "file", fsPath }] : undefined;
+      },
       async showInputBox(options: {
         password: boolean;
         title: string;
@@ -101,10 +111,17 @@ async function fixture(t: TestContext) {
   });
   const editor = new module.exports.ManagedEditor(
     {
+      globalStorageUri: { fsPath: path },
       globalState: {
-        get: () => state.library,
-        async update(_key: string, value: ManagedSetup) {
-          state.library = structuredClone(value);
+        get: (key: string) =>
+          key === "colossus.defaults.v1" ? state.library : settings.get(key),
+        async update(key: string, value: ManagedSetup) {
+          if (key === "colossus.defaults.v1")
+            state.library = structuredClone(value);
+          else {
+            if (state.saveFails) throw new Error("private storage failure");
+            settings.set(key, structuredClone(value));
+          }
         },
       },
       workspaceState: {
@@ -140,7 +157,7 @@ async function fixture(t: TestContext) {
     editor.edit(revision, edit, async () => {
       state.committed++;
     });
-  return { save, stored, state, editor, vscode };
+  return { save, stored, state, editor, vscode, settings };
 }
 
 test("global defaults require consent, duplicate keys under fresh IDs and never transfer workspace authority", async (t) => {
@@ -307,4 +324,154 @@ test("closing Settings during a write preserves the obligation to retire the pre
   });
   assert.equal(state.saved?.executionBoundary, "offline_isolated");
   assert.equal(state.committed, 2);
+});
+
+test("certificate actions accept a revision and fixed operation only", () => {
+  for (const action of [
+    "importCA",
+    "removeCA",
+    "importClient",
+    "removeClient",
+  ]) {
+    const request = { type: "certificates", revision: "global-1", action };
+    assert.deepEqual(parseSettingsAction(request), request);
+    for (const field of [
+      "file",
+      "path",
+      "id",
+      "pem",
+      "key",
+      "fingerprint",
+      "endpoint",
+      "trusted",
+    ])
+      assert.equal(
+        parseSettingsAction({ ...request, [field]: "injected" }),
+        undefined,
+      );
+    assert.equal(
+      parseSettingsAction({ ...request, action: "installRoot" }),
+      undefined,
+    );
+  }
+});
+
+test("invalid certificate references block connections and can be reset without opening or deleting their targets", async (t) => {
+  const { editor, settings, stored } = await fixture(t);
+  const library = editor.library!;
+  const before = library.view.revision;
+  settings.set("colossus.certificates.v1.client", { id: "../unverified" });
+  const sentinel = "colossus.clientIdentity.v1.../unverified";
+  stored.set(sentinel, "untouched");
+  const view = library.view;
+  assert.notEqual(view.revision, before);
+  assert.equal(view.certificates?.unavailable?.[0], "client");
+  assert.doesNotMatch(JSON.stringify(view), /unverified/u);
+  await assert.rejects(
+    library.discover({
+      type: "discoverModels",
+      revision: view.revision,
+      requestId: "test",
+      source: {
+        preset: "ollama",
+        baseUrl: "http://localhost:11434/v1",
+        useKey: false,
+      },
+    }),
+    /Cannot read the imported/u,
+  );
+  await library.changeCertificates(
+    { type: "certificates", action: "removeClient", revision: view.revision },
+    async () => {},
+  );
+  assert.equal(library.view.certificates?.unavailable, undefined);
+  assert.equal(settings.get("colossus.certificates.v1.client"), undefined);
+  assert.equal(stored.get(sentinel), "untouched");
+});
+
+test("client identity changes require native review, retain the active pair on failure, and retire replaced secrets", async (t) => {
+  const { editor, state, stored, vscode } = await fixture(t);
+  const library = editor.library!;
+  const pair = ["connector-cert.pem", "connector-key.pem"].map((name) =>
+    resolve("../../sdk/testdata", name),
+  );
+  const change = (
+    action: CertificateAction,
+    revision = library.view.revision,
+  ) =>
+    library.changeCertificates(
+      { type: "certificates", revision, action },
+      async () => {
+        state.committed++;
+      },
+    );
+  await assert.rejects(
+    editor.changeCertificates(
+      {
+        type: "certificates",
+        revision: editor.view.revision,
+        action: "importCA",
+      },
+      async () => {},
+    ),
+    /Global/u,
+  );
+  state.files.push(pair[0]!);
+  assert.equal(await change("importClient"), false);
+  assert.equal(state.committed, 0);
+  state.confirm = false;
+  state.files.push(...pair);
+  await assert.rejects(change("importClient"));
+  assert.equal(stored.size, 0);
+  state.confirm = true;
+  const before = library.view.revision;
+  state.files.push(...pair);
+  await change("importClient");
+  const original = [...stored.keys()][0]!;
+  assert.equal(stored.size, 1);
+  assert.equal(library.view.certificates?.client?.count, 1);
+  assert.doesNotMatch(
+    JSON.stringify(library.view),
+    /BEGIN |connector-key|clientIdentity|testdata/u,
+  );
+  await assert.rejects(change("removeClient", before), /changed/u);
+  const bad = join(editor.root.path, "broken.pem");
+  const certificate = await readFile(pair[0]!, "utf8");
+  for (const malformed of [
+    " " + certificate,
+    "\uFEFF" + certificate,
+    certificate.trimEnd() + certificate,
+    certificate.replace("\n-----END", "-----END"),
+  ]) {
+    await writeFile(bad, malformed);
+    state.files.push(bad, pair[1]!);
+    await assert.rejects(change("importClient"), /matching unencrypted/u);
+  }
+  await writeFile(bad, " " + (await readFile(pair[1]!, "utf8")));
+  state.files.push(pair[0]!, bad);
+  await assert.rejects(change("importClient"), /matching unencrypted/u);
+  assert.deepEqual([...stored.keys()], [original]);
+  state.saveFails = true;
+  state.files.push(...pair);
+  await assert.rejects(change("importClient"), /could not be saved/u);
+  assert.deepEqual([...stored.keys()], [original]);
+  state.saveFails = false;
+  state.deleteFails = true;
+  await assert.rejects(change("removeClient"), /could not be removed/u);
+  assert.equal(library.view.certificates?.client?.count, 1);
+  state.deleteFails = false;
+  state.files.push(...pair);
+  await change("importClient");
+  assert.equal(stored.size, 1);
+  assert.ok(!stored.has(original));
+  state.reviewing = () => {
+    vscode.workspace.isTrusted = false;
+  };
+  await assert.rejects(change("removeClient"), /workspace changed/u);
+  assert.equal(stored.size, 1);
+  state.reviewing = () => {};
+  vscode.workspace.isTrusted = true;
+  await change("removeClient");
+  assert.equal(stored.size, 0);
+  assert.equal(library.view.certificates?.client, undefined);
 });

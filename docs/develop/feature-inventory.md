@@ -66,19 +66,23 @@ sign-in and an offline self-test. Settings cover Global templates, workspace
 providers, models, routes, credentials, access, isolation, HTTP MCP, plugin options,
 browser limits, search, research, telemetry, memory and compaction. Git, Worktrees,
 Terminal, Dictation and Updates & diagnostics route to VS Code's native settings
-and output channel.
+and output channel. Global Certificates manages a PEM CA bundle and a separate
+mutual TLS identity for discovery and Managed Local across workspaces on the
+extension host. Existing agents in other windows require a restart.
 
 | Surface | Scope and follow-up |
 | --- | --- |
 | VS Code | Global templates are copied on confirmation. Separate workspace keys and permissions prevent an edit in another window from granting tools. `vscode_owner` owns live inheritance, in-editor Codex sign-in, advanced MCP and service diagnostics. |
-| Desktop | Keeps its native vault, live inheritance, local-process MCP, certificates, computer controls, companion, dictation and worktree management. `desktop_owner` and `vscode_owner` own shared controls where a host adapter is available. |
+| Desktop | Keeps its native vault, live inheritance, local-process MCP, separate certificate storage, computer controls, companion, dictation and worktree management. `desktop_owner` and `vscode_owner` own shared controls where a host adapter is available. |
 | CLI and TUI | Retain setup commands, interactive configuration and their own runtime lifecycle. Presets and provider protocols agree with Quick setup. |
-| Public API and SDK | Existing native bootstrap and authenticated worker discovery remain authoritative. `maintenance_coordinator` owns interface work for capabilities requiring new public service operations. |
+| Public API and SDK | The existing native CA and client identity bootstrap also supports VS Code model discovery. Public worker certificate pins are unaffected. `maintenance_coordinator` owns interface work for capabilities requiring new public service operations. |
 | Web | Hosted configuration and credentials stay server-side. A browser has no local editor runtime or SecretStorage. |
 
 Evidence includes the app-host grant tests, extension setup and storage tests,
 Playwright settings and layout tests, and the managed acceptance tests for native
 model discovery, activation without opening a view, opt-out, restart and recovery.
+A local HTTPS fixture requires mutual TLS for model discovery and a chat turn and
+rejects connections after client identity removal.
 
 The [run tool interface](../use/agent-runs.md#choose-the-tool-interface-for-a-run)
 is owned by the agent service and runtime. The public API freezes the selected
