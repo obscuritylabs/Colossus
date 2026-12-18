@@ -159,6 +159,45 @@ test("inspector shows saved identities, exact revisions, released output and act
   ).toBe("#f7f9fc");
 });
 
+test("a new folder can adopt global settings and draft while starting without sending a run", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 355, height: 760 });
+  await open(page, "/");
+  const publish = async (view: ReturnType<typeof initialView>) =>
+    page.evaluate(
+      (view) => window.postMessage({ type: "state", view }, "*"),
+      view,
+    );
+  const initial = initialView("New project");
+  await publish({ ...initial, needsSetup: true, reusableSetup: true });
+  const use = page.getByRole("button", {
+    name: "Use global settings and start",
+  });
+  await expect(use).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Choose another model" }),
+  ).toBeVisible();
+  await page.screenshot({ path: "artifacts/new-folder.png" });
+  await use.press("Enter");
+  expect(await actions(page)).toContainEqual({ type: "useGlobalSetup" });
+  await publish({ ...initial, connecting: true });
+  const prompt = page.getByRole("textbox", { name: "Task for Colossus" });
+  await prompt.fill("Describe this repository");
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeDisabled();
+  await prompt.press("Control+Enter");
+  await publish({ ...initial, connected: true });
+  await expect(prompt).toHaveValue("Describe this repository");
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled();
+  expect(await actions(page)).not.toContainEqual(
+    expect.objectContaining({ type: "send" }),
+  );
+});
+
 test("composer grows with the draft and retains busy drafts without automatically sending", async ({
   page,
 }) => {

@@ -1,0 +1,74 @@
+.global-library {
+  color: var(--muted);
+  margin-block: 0 1rem;
+  max-width: 48rem;
+}
+.global-library button {
+  max-width: 100%;
+  white-space: normal;
+}
+.managed-form {
+  max-width: 48rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.managed-form form,
+.managed-form label:not(.inline-choice) {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--settings-gap, 0.6rem);
+}
+.managed-form form {
+  gap: 1rem;
+}
+.managed-form .inline-choice {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+}
+.managed-form .inline-choice input {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.managed-form p {
+  color: var(--muted);
+  margin-block-start: 0;
+}
+.managed-form label + p {
+  margin-block-start: -0.35rem;
+}
+.managed-form form > button {
+  justify-self: start;
+}
+.managed-form .app-select,
+.managed-form input:not([type="checkbox"]),
+.managed-form button {
+  max-width: 100%;
+  min-width: 0;
+}
+.managed-form .provider-catalog-heading {
+  flex-wrap: wrap;
+}
+.managed-form .provider-catalog-heading button {
+  white-space: normal;
+}
+.settings-page pre {
+  overflow: auto;
+  max-width: 100%;
+  font: var(--font-size-body) / var(--line-height-body) var(--font-mono);
+}
+.settings-page button {
+  overflow-wrap: anywhere;
+}
+.settings-page,
+.settings-page form,
+.settings-page [data-search] {
+  min-width: 0;
+}
+.settings-page .app-select {
+  min-width: 0;
+}
+.settings-page .app-select-trigger {
+  max-width: 100%;
+}

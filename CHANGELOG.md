@@ -8,6 +8,35 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-18
+
+### VS Code 0.3.0
+
+- Choose a provider and model in Quick setup. The bundled agent starts automatically
+  in configured, trusted workspaces. Turn off automatic startup in Settings.
+- Reuse Global settings across folders while keeping workspace credentials and
+  permissions separate. Review models, routing, access and services in the editor.
+- Open **Global → Certificates** to import, replace or remove a private CA bundle
+  and a client certificate with its matching key. Model discovery and chat use
+  these settings across managed workspaces on this VS Code host. Restart agents
+  in other windows after a change.
+
+<!-- colossus:release-notes base=v0.17.0 -->
+
+### Merged changes
+
+#### Added
+
+- **vscode:** simplify setup and start the managed agent automatically ([fd2b2a1](https://github.com/obscuritylabs/Colossus/commit/fd2b2a1add201aa54b7fd304738d5d49b698888f))
+- **vscode:** manage private CAs and client certificates ([e3b234a](https://github.com/obscuritylabs/Colossus/commit/e3b234a4a54d16b8fac8f0cdc25a5f1bc8137fb4))
+- **workspace:** run approved helpers without JavaScript and protect publication ([#465](https://github.com/obscuritylabs/Colossus/pull/465))
+
+**Source:** [9b5c884](https://github.com/obscuritylabs/Colossus/commit/9b5c88435c4e53372ec919d74f60716aa9f311e0)
+
+**Full changelog:** [v0.17.0...v0.18.0](https://github.com/obscuritylabs/Colossus/compare/v0.17.0...v0.18.0)
+
+<!-- /colossus:release-notes -->
+
 ## [0.17.0] - 2026-12-15
 
 ### Before upgrading

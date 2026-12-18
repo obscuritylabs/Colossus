@@ -69,5 +69,19 @@ for (const path of ["/", "/explorer", "/inspector", "/settings"]) {
       "hacker",
     );
     await expect.poll(() => token("--blue")).toBe("#00ff66");
+    await page.evaluate(() =>
+      window.postMessage(
+        {
+          type: "palette",
+          preferences: { palette: "limewire", textSize: "large" },
+        },
+        "*",
+      ),
+    );
+    await expect.poll(() => token("--main")).toBe("#191b1c");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-text-size",
+      "large",
+    );
   });
 }

@@ -87,6 +87,7 @@ test("desktop-style settings navigate, search and request validated host changes
   });
   await page.goto("/settings");
   const view: SettingsView = {
+    editor: { autoRefresh: true, detectWorktrees: true, version: "0.2.1" },
     preferences: DEFAULT_PREFERENCES,
     preferenceError: "",
     workspace: "Colossus",
@@ -113,6 +114,26 @@ test("desktop-style settings navigate, search and request validated host changes
       ),
     )
     .toContainEqual({ type: "openThemeSettings" });
+  for (const [pageName, setting, action] of [
+    ["Worktrees", "Detect Git worktrees", "worktrees"],
+    ["Git", "Automatic refresh", "gitRefresh"],
+    ["Terminal", "Default profile", "terminalProfile"],
+    ["Dictation", "Speech language", "speechLanguage"],
+    ["Updates & diagnostics", "Connection diagnostics", "diagnostics"],
+  ] as const) {
+    await page.getByRole("button", { name: pageName, exact: true }).click();
+    await page
+      .getByRole("button", { name: "Open " + setting, exact: true })
+      .press("Enter");
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { actions: unknown[] }).actions.at(-1),
+        ),
+      )
+      .toEqual({ type: "openEditorSetting", name: action });
+  }
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await choose(page, "Surface palette", "Colossus blue");
   await expect(page.locator("html")).toHaveAttribute(
     "data-palette",

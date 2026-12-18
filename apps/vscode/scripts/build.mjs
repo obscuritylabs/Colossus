@@ -139,7 +139,13 @@ await writeFile(
   ),
 );
 await cp("webview/style.css", "dist/style.css");
-await cp("webview/settings.css", "dist/settings.css");
+// Preserve the settings editors’ bundled CSS alongside the host overrides.
+await writeFile(
+  "dist/settings.css",
+  (await readFile("dist/settings.css", "utf8")) +
+    "\n" +
+    (await readFile("webview/settings.css", "utf8")),
+);
 await cp("node_modules/@colossus/ui/styles/select.css", "dist/select.css");
 await cp("webview/workspace.css", "dist/workspace.css");
 await cp("node_modules/@colossus/ui/styles/theme.css", "dist/theme.css");

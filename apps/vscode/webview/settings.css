@@ -1,11 +1,18 @@
 body {
   background: var(--main);
 }
+.settings-scope-context {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
 .settings-main {
+  position: relative;
   padding: 20px 28px 40px;
 }
 .surface-breadcrumb {
-  font-size: 0.85em;
+  font-size: var(--font-size-body-sm);
   color: var(--muted);
   margin: 0 0 16px;
 }
@@ -14,12 +21,12 @@ body {
   margin-bottom: 28px;
 }
 .settings-page h2 {
-  font-size: 1.6em;
+  font-size: var(--font-size-title);
   margin: 0 0 5px;
   font-weight: 600;
 }
 .settings-page h3 {
-  font-size: 1.05em;
+  font-size: var(--font-size-body);
   font-weight: 600;
   margin: 26px 0 12px;
 }
@@ -51,9 +58,33 @@ body {
   font-weight: 500;
 }
 .setting-row p {
-  font-size: 0.9em;
+  font-size: var(--font-size-body-sm);
   color: var(--muted);
   margin: 4px 0 0;
+}
+.certificate-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.certificate-actions button {
+  max-width: 100%;
+  white-space: normal;
+}
+.certificate-fingerprint {
+  display: block;
+  user-select: all;
+  overflow-wrap: break-word;
+  font-size: var(--font-size-body-sm);
+}
+.setup-certificates {
+  margin-top: 1.25rem;
+}
+.setup-certificates summary {
+  cursor: pointer;
+  color: var(--accent);
+  margin-bottom: 0.75rem;
 }
 .setting-row .app-select {
   min-width: 120px;
@@ -67,7 +98,7 @@ body {
 }
 .setting-value {
   color: var(--muted);
-  font-size: 0.9em;
+  font-size: var(--font-size-body-sm);
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -112,10 +143,13 @@ body {
   }
   .managed-settings-tabs {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-block: 4px;
   }
   .managed-settings-tabs button {
     width: auto;
+    flex-shrink: 0;
   }
   .settings-main {
     padding: 16px;

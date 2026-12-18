@@ -62,7 +62,7 @@ app.innerHTML = `<header class="work-header"><div class="work-heading"><img data
 <button id="history" class="icon-button" aria-label="Open workspace data" title="Sessions and plans"><span class="icon icon-history" aria-hidden="true"></span></button>
 <button id="new" class="icon-button" aria-label="New conversation" title="New conversation"><span class="icon icon-plus" aria-hidden="true"></span></button>
 <button id="settings" class="icon-button" aria-label="Open Colossus settings" title="Settings"><span class="icon icon-settings" aria-hidden="true"></span></button></div></header>
-<main id="conversation" aria-label="Colossus work"><section id="empty" class="empty"><img data-brand-mark alt="" width="48" height="48"><h2>What would you like to work on?</h2><p>Plan a change, inspect code, or build something with Colossus.</p><button id="connect">Start Colossus</button><p id="connect-hint" class="muted">Start your bundled local runtime to get started. Configure a provider once; Colossus manages the rest.</p></section>
+<main id="conversation" aria-label="Colossus work"><section id="empty" class="empty"><img data-brand-mark alt="" width="48" height="48"><h2>What would you like to work on?</h2><p>Plan a change, inspect code, or build something with Colossus.</p><button id="use-global" hidden>Use global settings and start</button><button id="connect">Start Colossus</button><p id="connect-hint" class="muted">Start your bundled local runtime to get started. Configure a provider once; Colossus manages the rest.</p></section>
 <section id="messages" role="log" aria-label="Conversation messages"></section></main>
 <footer class="work-dock"><section id="interactions" aria-label="Pending interactions"></section><div id="error" class="error" role="alert" hidden></div>
 <div class="composer"><div id="context" class="context" hidden></div><div id="composer-fields"></div></div>
@@ -130,6 +130,7 @@ function selectedInterfaceProfile() {
 function canSend() {
   return (
     !!view?.connected &&
+    !view.connecting &&
     !view.busy &&
     !!draft.trim() &&
     canUseToolInterface(selectedInterfaceProfile(), toolInterface) &&
@@ -295,15 +296,17 @@ function renderComposer() {
           id="prompt"
           aria-label="Task for Colossus"
           value={draft}
-          disabled={!view?.connected}
+          disabled={!view?.connected && !(view?.connecting && !view.external)}
           placeholder={
-            view?.busy
-              ? "Draft your next task…"
-              : mode.value === "plan"
-                ? "Describe the work you want Colossus to plan…"
-                : mode.value === "research"
-                  ? "Ask a question to investigate with cited evidence…"
-                  : "Ask Colossus to work on something…"
+            view?.connecting
+              ? "Draft a task while your agent starts…"
+              : view?.busy
+                ? "Draft your next task…"
+                : mode.value === "plan"
+                  ? "Describe the work you want Colossus to plan…"
+                  : mode.value === "research"
+                    ? "Ask a question to investigate with cited evidence…"
+                    : "Ask Colossus to work on something…"
           }
           onChange={(event) => {
             draft = event.target.value;
@@ -396,6 +399,7 @@ button("changes", "reviewChanges");
 button("settings", "openSettings");
 button("workspace", "openSettings");
 button("connect", "connect");
+button("use-global", "useGlobalSetup");
 button("history", "openWorkspace");
 function send() {
   if (!canSend() || !view) return;
@@ -492,7 +496,28 @@ function render(next: WorkView) {
   element("error").textContent = next.error;
   element("error").hidden = !next.error;
   element("empty").hidden = next.messages.length > 0;
+  const reusable = !!next.reusableSetup && !next.connected && !next.connecting;
+  element("use-global").hidden = !reusable;
+  element("connect").classList.toggle("secondary", reusable);
   element("connect").hidden = next.connected;
+  element("connect").textContent = next.connecting
+    ? "Starting…"
+    : next.external
+      ? "Connect worker"
+      : next.needsSetup
+        ? reusable
+          ? "Choose another model"
+          : "Set up Colossus"
+        : "Start Colossus";
+  element("connect-hint").textContent = next.connecting
+    ? "Restoring your workspace…"
+    : next.external
+      ? "Reconnect to the enrolled worker for this workspace."
+      : next.needsSetup
+        ? reusable
+          ? "Review your saved setup for this folder. Development tools stay off until you enable them."
+          : "Choose a provider and model once. Colossus starts the local agent for you."
+        : "Your local agent runs inside VS Code.";
   element("connect-hint").hidden = next.connected;
   element<HTMLButtonElement>("connect").disabled = next.connecting;
   element("resume").hidden = !next.busy || !next.reconnectable;
