@@ -172,7 +172,8 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
             "fast": {"providerProfile": "fast", "model": "live-fast", "reasoningEffort": "low", "contextWindowTokens": 32000, "maxOutputTokens": 4000, "capabilities": {"toolCalls": false, "streaming": true}},
             "deep": {"providerProfile": "deep", "model": "live-deep", "reasoningEffort": "high", "contextWindowTokens": 32000, "maxOutputTokens": 4000, "capabilities": {"toolCalls": true, "streaming": true}},
         }, "roles": {"primary": "fast"}})).unwrap();
-        config.access = serde_json::from_value(json!({"profile": "pinned", "tools": {"include": []}, "actions": {"allow": ["provider.openai.chat", "presentation.history.append", "context.show", "plugin.list"]}})).unwrap();
+        config.agent.allowed_tool_interfaces = colossus_contracts::ToolInterface::ALL.to_vec();
+        config.access = serde_json::from_value(json!({"profile": "pinned", "tools": {"include": ["echo"]}, "actions": {"allow": ["provider.openai.chat", "presentation.history.append", "context.show", "plugin.list"]}})).unwrap();
         config.sandbox.network_destinations = vec![deep_origin, fast_origin];
         fs::write(
             workspace.join("config.json"),
@@ -205,6 +206,8 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         }
         let terminal = Terminal::start(command);
         terminal.wait("Enter sends");
+        let empty = terminal.command("/tools", "No items.");
+        assert!(!empty.contains("echo"), "{empty}");
         open_picker(&terminal, "/model", "Models · 2 configured");
         terminal.send(b"\x1b[200~deep\x1b[201~");
         // The unfiltered list already contains live-deep. Observe the pasted
@@ -236,6 +239,12 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
         terminal.wait("› deep · live-deep · selected");
         terminal.send(b"\x1b");
         terminal.wait("Enter sends");
+        terminal.command("/tool-interface workspace-only", "workspace_only");
+        let tools = terminal.command("/tools", "code.exec");
+        assert!(
+            tools.contains("Workspace-only") && !tools.contains("echo"),
+            "{tools}"
+        );
         terminal.command("/tool-interface code-only", "code_only");
         open_picker(&terminal, "/effort", "Choose reasoning effort");
         terminal.send(b"low");
@@ -348,7 +357,7 @@ fn workspace_only_launch_checks_the_runtime_owner_before_opening_a_session() {
                 .stdin
                 .take()
                 .unwrap()
-                .write_all(b"/tool-interface\nWORKSPACE_LAUNCH_OK\n/quit\n")
+                .write_all(b"/tool-interface\n/tools\nWORKSPACE_LAUNCH_OK\n/quit\n")
                 .unwrap();
             let output = child.wait_with_output().unwrap();
             assert!(output.status.success(), "{output:?}");
@@ -357,6 +366,8 @@ fn workspace_only_launch_checks_the_runtime_owner_before_opening_a_session() {
                 stdout.contains("\"effective\": \"workspace_only\""),
                 "{stdout}"
             );
+            assert!(stdout.contains("\"name\": \"code.exec\""), "{stdout}");
+            assert!(!stdout.contains("\"name\": \"echo\""), "{stdout}");
             assert!(
                 stdout.contains("WORKSPACE_LAUNCH_OK"),
                 "{stdout}: {}",
@@ -373,14 +384,29 @@ fn embedded_and_worker_line_runners_report_and_apply_the_requested_interface() {
         let workspace = directory.path().canonicalize().unwrap();
         let home = process_support::isolated_user_home(&workspace);
         let binary = test_binary(&workspace);
-        let (origin, requests) = provider(&["LINE_CODE_OK", "LINE_DIRECT_OK", "LINE_HYBRID_OK"]);
+        let (origin, requests) = provider(&[
+            "LINE_CODE_OK",
+            "LINE_WORKSPACE_OK",
+            "LINE_DIRECT_OK",
+            "LINE_HYBRID_OK",
+        ]);
         let mut config = RuntimeConfig::offline_template(workspace.join("state.redb"));
+        config.agent.allowed_tool_interfaces = colossus_contracts::ToolInterface::ALL.to_vec();
         config.workflows.repository = workspace.join("workflows");
         config.workflows.user = config.workflows.repository.clone();
         fs::create_dir_all(&config.workflows.repository).unwrap();
         config.providers = serde_json::from_value(json!({"profiles":{"local":{"kind":"open_ai_compatible","baseUrl":format!("{origin}/v1"),"timeoutMs":5000}}})).unwrap();
         config.models = serde_json::from_value(json!({"profiles":{"chat":{"providerProfile":"local","model":"line-test","contextWindowTokens":32000,"maxOutputTokens":4000,"capabilities":{"toolCalls":true,"streaming":true}}},"roles":{"primary":"chat"}})).unwrap();
-        config.access = serde_json::from_value(json!({"profile":"pinned","tools":{"include":["echo","code.exec"]},"actions":{"allow":["provider.openai.chat","presentation.history.append","context.show","plugin.list"]}})).unwrap();
+        config.access = serde_json::from_value(json!({
+            "profile":"pinned",
+            "tools":{"include":["echo","code.exec","goal.show","goal.update","image.view"]},
+            "actions":{"allow":["provider.openai.chat","presentation.history.append","context.show","plugin.list"]}
+        })).unwrap();
+        // Make image.view a real registry member. The selected model has no image input.
+        let images = workspace.join("images");
+        fs::create_dir_all(&images).unwrap();
+        config.sandbox.filesystem =
+            serde_json::from_value(json!([{"root":images,"mode":"read"}])).unwrap();
         config.sandbox.network_destinations = vec![origin];
         fs::write(
             workspace.join("config.json"),
@@ -405,10 +431,16 @@ fn embedded_and_worker_line_runners_report_and_apply_the_requested_interface() {
         let input = [
             "/tool-interface",
             "/tool-interface code-only",
+            "/tools",
             "First scripted request",
+            "/tool-interface workspace-only",
+            "/tools",
+            "Workspace request",
             "/tool-interface direct",
+            "/tools",
             "Second scripted request",
             "/tool-interface default",
+            "/tools",
             "Third scripted request",
             "/quit",
             "",
@@ -436,7 +468,7 @@ fn embedded_and_worker_line_runners_report_and_apply_the_requested_interface() {
             .collect();
         assert_eq!(
             effective,
-            ["hybrid", "code_only", "direct", "hybrid"],
+            ["hybrid", "code_only", "workspace_only", "direct", "hybrid"],
             "{stdout}"
         );
         assert!(stdout.contains("LINE_HYBRID_OK"), "{stdout}");
@@ -450,7 +482,52 @@ fn embedded_and_worker_line_runners_report_and_apply_the_requested_interface() {
                 .collect()
         };
         assert_eq!(names(&requests[0]), ["code_exec"]);
-        assert_eq!(names(&requests[1]), ["echo"]);
-        assert_eq!(names(&requests[2]), ["echo", "code_exec"]);
+        assert_eq!(names(&requests[1]), ["code_exec"]);
+        assert_eq!(names(&requests[2]), ["echo"]);
+        assert_eq!(names(&requests[3]), ["echo", "code_exec"]);
+
+        // Each slash result is a JSON array interleaved with line-runner activity.
+        let listings: Vec<_> = stdout
+            .match_indices("\n[")
+            .filter_map(|(start, _)| {
+                serde_json::Deserializer::from_str(&stdout[start + 1..])
+                    .into_iter::<Vec<Value>>()
+                    .next()?
+                    .ok()
+            })
+            .collect();
+        assert_eq!(listings.len(), requests.len(), "{stdout}");
+        for (listing, request) in listings.iter().zip(&requests) {
+            let displayed: Vec<_> = listing
+                .iter()
+                .map(|item| item["name"].as_str().unwrap().replace('.', "_"))
+                .collect();
+            assert_eq!(displayed, names(request), "{stdout}");
+        }
+        assert!(
+            listings[0][0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("Code-only")
+        );
+        assert!(
+            listings[1][0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("No registered tools")
+        );
+        assert_eq!(listings[1][0]["workspace"], "JavaScript computation only");
+        let inventory = process(&binary, &workspace, &home)
+            .args(["--output", "json", "tools", "list"])
+            .output()
+            .unwrap();
+        assert!(inventory.status.success(), "{inventory:?}");
+        let registered: Vec<Value> = serde_json::from_slice(&inventory.stdout).unwrap();
+        let mut names: Vec<_> = registered
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["echo", "goal.show", "goal.update", "image.view"]);
     }
 }

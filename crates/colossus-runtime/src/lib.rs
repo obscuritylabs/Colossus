@@ -131,6 +131,7 @@ use adapter_composition::*;
 mod test_support;
 
 pub use always_on::AlwaysOnWakeClaim;
+pub use colossus_agent::tool_matches_model_and_goal;
 pub use colossus_contracts::{ModelCapabilities, ModelFeatureSettings, ReasoningEffort};
 pub use colossus_observability::{
     JournalPayloadMode, LogSignalConfig, MetricSignalConfig, ObservabilityConfig, OtlpConfig,

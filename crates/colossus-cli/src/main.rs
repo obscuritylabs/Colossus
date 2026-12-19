@@ -97,6 +97,7 @@ mod run_usage;
 mod service_args;
 mod support_report;
 mod terminal_io;
+mod terminal_tools;
 mod transcript_export;
 mod update_commands;
 mod webhooks;
