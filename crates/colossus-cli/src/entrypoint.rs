@@ -562,6 +562,23 @@ async fn runtime_command(
     {
         return Ok(());
     }
+    // Only the embedded runtime uses this file's allowlist. A running worker
+    // can own a different configuration even when both use the same workspace.
+    if let Some(interface) = cli.tool_interface
+        && !config.agent.allowed_tool_interfaces.contains(&interface)
+    {
+        let source = match config_selection.source {
+            ConfigSource::Explicit => "the file selected by --config",
+            ConfigSource::Workspace => ".colossus/config.yaml in this workspace",
+            ConfigSource::Global => "the global config.yaml",
+        };
+        let name = interface.as_str();
+        return Err(format!(
+            "--tool-interface {} is disabled. Add {name} to agent.allowedToolInterfaces in {source}, or omit --tool-interface to use the configured default.",
+            name.replace('_', "-")
+        )
+        .into());
+    }
     if matches!(&cli.command, Command::AlwaysOn(_)) {
         return Err(
             "Always On requires an active worker. Start `colossus worker` in this workspace, then retry."
@@ -619,6 +636,13 @@ async fn runtime_command(
     );
     let command_result = runtime
         .run_with_background_projection_maintenance(async {
+            if let (Command::Tui { .. }, Some(interface)) = (&cli.command, cli.tool_interface) {
+                check_tui_launch_interface(
+                    &runtime.tool_interface_profile("primary", true),
+                    interface,
+                    interactive_tui,
+                )?;
+            }
             let mut deferred_run_response = None;
             match cli.command {
         Command::Acp => acp::serve(

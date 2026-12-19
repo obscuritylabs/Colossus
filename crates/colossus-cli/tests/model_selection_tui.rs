@@ -289,6 +289,84 @@ fn embedded_and_worker_tui_switch_models_and_reasoning_without_losing_history() 
 }
 
 #[test]
+fn workspace_only_launch_checks_the_runtime_owner_before_opening_a_session() {
+    for enabled in [false, true] {
+        let directory = process_support::tempdir().unwrap();
+        let workspace = directory.path().canonicalize().unwrap();
+        let home = process_support::isolated_user_home(&workspace);
+        let binary = test_binary(&workspace);
+        let mut config = RuntimeConfig::offline_template(workspace.join("state.redb"));
+        config.workflows.repository = workspace.join("workflows");
+        config.workflows.user = config.workflows.repository.clone();
+        fs::create_dir_all(&config.workflows.repository).unwrap();
+        let path = workspace.join("config.json");
+        let defaults = serde_json::to_vec(&config).unwrap();
+        config.agent.allowed_tool_interfaces = colossus_contracts::ToolInterface::ALL.to_vec();
+        let opted_in = serde_json::to_vec(&config).unwrap();
+        fs::write(&path, if enabled { &opted_in } else { &defaults }).unwrap();
+
+        for attached in [false, true] {
+            let _worker = attached.then(|| start_worker(&binary, &workspace, &home));
+            let mut command = process(&binary, &workspace, &home);
+            if attached {
+                // The file changed after startup. Only the running worker's
+                // authenticated catalog describes its active configuration.
+                fs::write(&path, if enabled { &defaults } else { &opted_in }).unwrap();
+                command.arg("--worker-required");
+            }
+            command.args([
+                "--output",
+                "json",
+                "tui",
+                "--tool-interface",
+                "workspace-only",
+            ]);
+            if !enabled {
+                let output = command.output().unwrap();
+                let error = String::from_utf8_lossy(&output.stderr);
+                assert!(!output.status.success(), "{output:?}");
+                assert!(error.contains("agent.allowedToolInterfaces"), "{error}");
+                assert!(error.contains("workspace_only"), "{error}");
+                let sessions = process(&binary, &workspace, &home)
+                    .args(["--output", "json", "sessions", "list"])
+                    .output()
+                    .unwrap();
+                assert!(sessions.status.success(), "{sessions:?}");
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&sessions.stdout).unwrap(),
+                    json!([])
+                );
+                continue;
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"/tool-interface\nWORKSPACE_LAUNCH_OK\n/quit\n")
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                stdout.contains("\"effective\": \"workspace_only\""),
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains("WORKSPACE_LAUNCH_OK"),
+                "{stdout}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
 fn embedded_and_worker_line_runners_report_and_apply_the_requested_interface() {
     for worker_host in [false, true] {
         let directory = process_support::tempdir().unwrap();

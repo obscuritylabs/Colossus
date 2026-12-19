@@ -169,7 +169,13 @@ Native Windows and Ubuntu x86-64 acceptance covered both managed interpreters,
 including module imports, isolated execution, publication and audit verification.
 The sandbox owner tracks default Node test child isolation on Windows. The
 release owner tracks native macOS and ARM64 acceptance before broad distribution.
-Workspace-only remains opt-in.
+Workspace-only remains opt-in. The CLI checks explicit TUI launch choices
+before opening a session. Embedded terminals use the selected configuration.
+Attached terminals, including Managed Local Terminal, use the authenticated
+worker's profile. [Terminal tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/model_selection_tui.rs)
+exercise both hosts with opposite on-disk and running worker settings. This
+changes terminal diagnostics only. Desktop, VS Code, web, and the public
+API and SDK keep their existing role-based discovery and admission checks.
 
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on

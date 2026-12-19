@@ -78,17 +78,23 @@ pub(super) async fn dispatch_to_worker_if_active(
         }
         return Ok(false);
     };
+    let interactive_tui = matches!(command, Command::Tui { .. })
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal();
     let mut client = client.with_tool_interface(tool_interface);
     match client.ping().await {
         Ok(status) => {
             validate_selected_worker(&status, workspace, config.storage.adapter)?;
-            if let Some(interface) = tool_interface
-                && status.get("tool_interface_profiles").is_none()
-            {
-                if interface != colossus_contracts::ToolInterface::Direct {
-                    return Err("Update the worker to use code mode.".into());
+            if let Some(interface) = tool_interface {
+                if status.get("tool_interface_profiles").is_none() {
+                    if interface != colossus_contracts::ToolInterface::Direct {
+                        return Err("Update the worker to use code mode.".into());
+                    }
+                    client = client.with_tool_interface(None);
+                } else if matches!(command, Command::Tui { .. }) {
+                    let (primary, _) = worker_interface_profiles(&status, None)?;
+                    check_tui_launch_interface(&primary, interface, interactive_tui)?;
                 }
-                client = client.with_tool_interface(None);
             }
         }
         Err(error) if worker_probe_allows_embedded_fallback(&error, worker_required) => {
@@ -96,9 +102,6 @@ pub(super) async fn dispatch_to_worker_if_active(
         }
         Err(error) => return Err(error.into()),
     }
-    let interactive_tui = matches!(command, Command::Tui { .. })
-        && io::stdin().is_terminal()
-        && io::stdout().is_terminal();
     if approval_mode.is_some() && !interactive_tui {
         return Err(
             "an active worker owns approval handling outside the interactive TUI; restart it with the desired --approval-mode"

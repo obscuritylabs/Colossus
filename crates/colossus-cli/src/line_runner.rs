@@ -50,12 +50,7 @@ pub(super) fn line_interface_command(
         }
         name => {
             let requested = crate::cli::parse_tool_interface(name)?;
-            if !profile.allowed_interfaces.contains(&requested) {
-                return Err(profile
-                    .unavailable_reason
-                    .clone()
-                    .unwrap_or_else(|| "This interface is unavailable.".into()));
-            }
+            crate::cli::require_interface_choice(profile, requested)?;
             if selections.len() >= 128 && !selections.contains_key(session) {
                 return Err("Tool interface session limit reached.".into());
             }

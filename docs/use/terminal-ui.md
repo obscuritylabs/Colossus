@@ -113,6 +113,27 @@ and key, see [TUI commands and keys](../reference/tui.md).
 See [Context and snapshots](sessions-context.md) to read the budget and manage
 long-session history.
 
+### Enable Workspace-only for Execute
+
+Run `/tool-interface` to see the allowed choices. If `workspace_only` is
+missing, run `colossus config effective` with the same workspace and
+`--config` options to identify the [active file](../reference/cli.md#global-options).
+If you manage that deployment, add `workspace_only` to its
+`agent.allowedToolInterfaces` list. Keep any existing restrictions.
+The default list with Workspace-only enabled looks like this.
+
+```yaml
+agent:
+  allowedToolInterfaces: [direct, hybrid, code_only, workspace_only]
+```
+
+Restart any worker that serves this workspace. Reopen the terminal with
+`colossus tui --tool-interface workspace-only` and check `/tool-interface`
+before sending your first prompt. If the mode is still unavailable, check the
+[model and evaluator requirements](agent-runs.md#choose-the-tool-interface-for-a-run).
+If only an alternate model supports tools, select it with `/model` before
+sending. Piped input requires a compatible default model.
+
 ## Read tool activity
 
 The default `/events compact` view shows one human-readable row per completed
