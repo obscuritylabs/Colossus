@@ -265,7 +265,24 @@ pub(super) async fn line_runner(
                 Err(error) => println!("recoverable: {error}"),
             }
         } else if line == "/tools" {
-            print_json(&runtime.tool_specs())?;
+            let route = match runtime.provider_route("primary") {
+                Ok(route) => route,
+                Err(error) => {
+                    eprintln!("{error}");
+                    continue;
+                }
+            };
+            match crate::terminal_tools::embedded(
+                runtime,
+                &runtime.tool_interface_profile("primary", true),
+                options.tool_interface,
+                route.capabilities,
+            )
+            .await
+            {
+                Ok(tools) => print_json(&tools)?,
+                Err(error) => eprintln!("{error}"),
+            }
         } else if line == "/sessions" {
             print_json(&runtime.list_sessions(20)?)?;
         } else if line == "/work" {

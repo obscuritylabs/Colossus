@@ -335,9 +335,7 @@ impl AgentService {
         let mut definitions = model_definitions(self.tools.as_ref());
         definitions.retain(|definition| {
             crate::code_mode::permits_registered_effect(interface, &definition.name)
-                && (definition.name != "image.view" || route.capabilities.image_inputs)
-                && (scope.goal_id.is_some()
-                    || !matches!(definition.name.as_str(), "goal.show" | "goal.update"))
+                && tool_matches_model_and_goal(&definition.name, route.capabilities, scope.goal_id)
                 && (scope.subagent_id.is_none() || definition.name != "agent.delegate")
                 && plan_target
                     .as_ref()
@@ -356,7 +354,7 @@ impl AgentService {
                 "review the interrupted tool effects before running Plan Mode in this recovered conversation".into(),
             ));
         }
-        if !route.capabilities.tool_calls || tools_paused {
+        if tools_paused {
             definitions.clear();
         }
         let initial_offered_tools = definitions

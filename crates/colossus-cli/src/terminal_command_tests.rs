@@ -5,6 +5,60 @@ use colossus_tui::{
 };
 
 #[test]
+fn terminal_tools_fall_back_only_for_legacy_direct_workers() {
+    use colossus_contracts::ToolInterface;
+    use terminal_tools::legacy_direct;
+
+    assert!(legacy_direct(&json!({}), None));
+    assert!(legacy_direct(&json!({}), Some(ToolInterface::Direct)));
+    assert!(!legacy_direct(&Value::Null, None));
+    assert!(!legacy_direct(
+        &json!({}),
+        Some(ToolInterface::WorkspaceOnly)
+    ));
+    assert!(!legacy_direct(
+        &json!({"tool_interface_profiles": null}),
+        None
+    ));
+    assert!(!legacy_direct(
+        &json!({"tool_interface_profiles_v2": []}),
+        None
+    ));
+}
+
+#[tokio::test]
+async fn terminal_tools_skip_the_registry_for_evaluator_only_interfaces() {
+    use colossus_contracts::{ModelCapabilities, ToolInterface, ToolInterfaceProfile};
+
+    let profile = ToolInterfaceProfile {
+        role: "primary".into(),
+        default_interface: ToolInterface::WorkspaceOnly,
+        allowed_interfaces: ToolInterface::ALL.to_vec(),
+        model_override_interfaces: vec![],
+        unavailable_reason: None,
+    };
+    let model = ModelCapabilities {
+        tool_calls: true,
+        streaming: true,
+        image_inputs: false,
+    };
+    for requested in [None, Some(ToolInterface::CodeOnly)] {
+        let tools = terminal_tools::list(
+            &profile,
+            requested,
+            model,
+            &json!(["tools.workspace.isolated.v1", "tools.workspace.read.v1"]),
+            async || panic!("the registered catalog must not be requested"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(tools.as_array().unwrap().len(), 1);
+        assert_eq!(tools[0]["name"], "code.exec");
+        assert_eq!(tools[0]["workspace"], "Isolated · read");
+    }
+}
+
+#[test]
 fn every_terminal_catalog_entry_preserves_its_command_route_and_arguments() {
     let local_commands = BTreeMap::from([
         (

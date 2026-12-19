@@ -52,10 +52,8 @@ impl AgentService {
         let requested = self.resolve_tool_interface(role, options.tool_interface);
         let mut definitions = model_definitions(self.tools.as_ref());
         definitions.retain(|definition| {
-            route.capabilities.tool_calls
+            tool_matches_model_and_goal(&definition.name, route.capabilities, None)
                 && crate::code_mode::permits_registered_effect(requested, &definition.name)
-                && (definition.name != "image.view" || route.capabilities.image_inputs)
-                && !matches!(definition.name.as_str(), "goal.show" | "goal.update")
         });
         let context = ExecutionContext {
             session_id: Some(session_id.into()),
