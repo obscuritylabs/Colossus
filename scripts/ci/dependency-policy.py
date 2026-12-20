@@ -22,19 +22,19 @@ import uuid
 ADVISORY = "RUSTSEC-2026-0543"
 SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 RSA = "RUSTSEC-2023-0071"
-EXPIRY = "2026-12-19T00:00:00Z"
+EXPIRY = "2027-01-18T00:00:00Z"
 APPROVAL = {
-    "reference": "call_7b8046c722cc4a63ac3c1dd3b7bf8f3b",
-    "decision": "Approve 30-day scoped exception",
+    "reference": "obscuritylabs/Colossus#470 (explicit user approval, 2026-12-20 UTC)",
+    "decision": "Extend the existing scoped chrono support-risk exception",
     "expires_utc": EXPIRY,
 }
 OBLIGATIONS = {
     "follow_up": "chrono-unmaintained-parent-graph-migration",
     "owner": "dependency_owner",
     "scope_owners": ["cloud_auth_owner", "mcp_owner", "desktop_owner"],
-    "scope_due_utc": "2026-11-26T00:00:00Z",
+    "scope_due_utc": "2026-12-26T00:00:00Z",
     "implementation_review_owner": "maintenance_coordinator",
-    "implementation_review_due_utc": "2026-12-12T00:00:00Z",
+    "implementation_review_due_utc": "2027-01-11T00:00:00Z",
     "remove_or_block_before_utc": EXPIRY,
     "reevaluate_on_new_security_information": True,
     "automatic_renewal": False,

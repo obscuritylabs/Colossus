@@ -21,7 +21,7 @@ class DependencyPolicyTests(unittest.TestCase):
     def setUp(self):
         self.policy = json.loads((ROOT / POLICY.POLICY).read_bytes())
         self.advisory = (ROOT / "ci/dependency-policy/reviewed-advisory.md").read_bytes()
-        self.now = dt.datetime(2026, 11, 19, tzinfo=dt.timezone.utc)
+        self.now = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
 
     def validate(self, policy=None, advisory=None, now=None):
         POLICY.validate_policy(policy or self.policy, advisory or self.advisory, now or self.now)
@@ -85,16 +85,24 @@ class DependencyPolicyTests(unittest.TestCase):
             self.assertIn(POLICY.EXPIRY, notice)
             self.assertIn("not a chrono fix", notice)
 
-    def test_expiry_boundary_and_missing_or_changed_approval_fail(self):
-        for moment in [dt.datetime(2026, 12, 19, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)]:
-            with self.subTest(moment=moment), self.assertRaises(POLICY.PolicyError):
+    def test_approved_extension_stops_at_midnight_utc(self):
+        expiry = dt.datetime(2027, 1, 18, tzinfo=dt.timezone.utc)
+        self.validate(now=expiry - dt.timedelta(microseconds=1))
+        for moment in [expiry, expiry + dt.timedelta(days=1)]:
+            with self.subTest(moment=moment), self.assertRaisesRegex(POLICY.PolicyError, "approval expired"):
                 self.validate(now=moment)
-        self.validate(now=dt.datetime(2026, 12, 18, 23, 59, 59, tzinfo=dt.timezone.utc))
-        for value in [None, {}, {**POLICY.APPROVAL, "expires_utc": "2027-01-01T00:00:00Z"}]:
+
+    def test_missing_or_changed_approval_and_automatic_renewal_fail(self):
+        for value in [None, {}, {**POLICY.APPROVAL, "reference": "unapproved"},
+                      {**POLICY.APPROVAL, "expires_utc": "2027-01-19T00:00:00Z"}]:
             changed = copy.deepcopy(self.policy)
             changed["approval"] = value
             with self.subTest(approval=value), self.assertRaises(POLICY.PolicyError):
                 self.validate(policy=changed)
+        changed = copy.deepcopy(self.policy)
+        changed["removal"]["automatic_renewal"] = True
+        with self.assertRaises(POLICY.PolicyError):
+            self.validate(policy=changed)
         for field in ("removal", "rationale"):
             changed = copy.deepcopy(self.policy)
             del changed[field]
