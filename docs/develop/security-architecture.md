@@ -309,6 +309,16 @@ The outer decision governs the selection and caption. The host resolves
 handles within the originating cell and checks the delivery call's image
 budget. The activity feed receives typed metadata for selected images from
 the outer result. Intermediate children expose their execution state.
+
+In ordinary Code-only runs the gateway distinguishes a journaled rejection by
+content screening from a policy denial or a failed release check. Only the
+former can trigger one fixed notice per run. It requires a single call, a
+remaining turn and a cell limited to computation, echo or filesystem reads,
+listings and searches. The original cell closes without publishing its result,
+images or scratch. The notice passes its own release check and the owner
+rechecks placement and cancellation. A denied child, uncertain outcome or
+failed release of the notice stops the run.
+
 Hosted Chat binds its evaluator connection to the execution lease,
 tenant, run and cell. The fenced runtime retains the credentials and performs
 each authorized operation. [Run tool interfaces](../use/agent-runs.md#choose-the-tool-interface-for-a-run)

@@ -459,11 +459,12 @@ impl AgentService {
         } else {
             instructions.to_owned()
         };
+        // A child can report from a verified, oversized exchange with tools
+        // paused. It still has to use its assigned interface and tool ceiling.
         let allow_tool_evidence = plan_target.is_none()
             && context.plan_id.is_none()
             && context.goal_id.is_none()
             && context.workflow_id.is_none()
-            && context.subagent_id.is_none()
             && matches!(
                 initiator.actor_type,
                 ActorType::User | ActorType::Application
@@ -482,6 +483,7 @@ impl AgentService {
         let (interface, continuation) = self.select_replay_interface(
             interface,
             allow_tool_evidence
+                && context.subagent_id.is_none()
                 && !tools_paused
                 && route.capabilities.tool_calls
                 && initiator.actor_type == ActorType::User
@@ -1780,6 +1782,9 @@ impl AgentService {
                                     control.expect("run owns a control"),
                                     crate::code_mode::CodeCellRun {
                                         interface,
+                                        allow_output_notice: allow_tool_evidence
+                                            && calls.len() == 1
+                                            && turn < max_turns,
                                         workspace,
                                         dispatch_call_id: &call.call_id,
                                         budget: &mut call_budget,

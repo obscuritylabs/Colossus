@@ -144,6 +144,23 @@ impl Row<'_> {
 }
 
 impl AgentsView {
+    pub(crate) fn focus_child(&mut self, parent: String, child: String) {
+        self.expanded.insert(parent.clone());
+        self.selected = Some(Cursor {
+            parent,
+            child: Some(child),
+        });
+    }
+
+    pub(crate) fn toggle_parent(&mut self, id: String) {
+        if self.groups.iter().any(|group| group.id == id) {
+            if !self.expanded.remove(&id) {
+                self.expanded.insert(id.clone());
+            }
+            self.select_parent(id);
+        }
+    }
+
     pub(crate) fn clear_groups(&mut self) {
         self.groups.clear();
     }
@@ -219,26 +236,25 @@ impl AgentsView {
             KeyCode::PageUp => self.move_selection(-5),
             KeyCode::PageDown => self.move_selection(5),
             KeyCode::Enter => {
-                return self
-                    .selected
-                    .as_ref()
-                    .map(|cursor| WorkspaceAction::Switch(cursor.parent.clone()));
+                let cursor = self.selected.as_ref()?;
+                return Some(match &cursor.child {
+                    Some(job) => WorkspaceAction::FollowAgent {
+                        parent: cursor.parent.clone(),
+                        job: job.clone(),
+                    },
+                    None => WorkspaceAction::Switch(cursor.parent.clone()),
+                });
             }
-            KeyCode::Right | KeyCode::Left | KeyCode::Char(' ') => {
+            KeyCode::Char(' ') => self.toggle_parent(self.selected.as_ref()?.parent.clone()),
+            KeyCode::Right | KeyCode::Left => {
                 if let Some(cursor) = &mut self.selected {
                     match key.code {
                         KeyCode::Right => {
                             self.expanded.insert(cursor.parent.clone());
                         }
                         KeyCode::Left if cursor.child.is_some() => cursor.child = None,
-                        KeyCode::Left => {
-                            self.expanded.remove(&cursor.parent);
-                        }
                         _ => {
-                            if !self.expanded.remove(&cursor.parent) {
-                                self.expanded.insert(cursor.parent.clone());
-                            }
-                            cursor.child = None;
+                            self.expanded.remove(&cursor.parent);
                         }
                     }
                 }
@@ -296,11 +312,14 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &mut TuiState, area: Rect) {
             row_widget = row_widget.style(browser_selection_style(&palette));
         }
         frame.render_widget(row_widget, hit);
-        if row.job.is_none() {
-            state
-                .workspace_hits
-                .push((hit, WorkspaceAction::Select(row.group.id.clone())));
-        }
+        let action = match row.job {
+            Some(job) => WorkspaceAction::FollowAgent {
+                parent: row.group.id.clone(),
+                job: job.id.clone(),
+            },
+            None => WorkspaceAction::Select(row.group.id.clone()),
+        };
+        state.workspace_hits.push((hit, action));
     }
     render_browser_controls(
         frame,

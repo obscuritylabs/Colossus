@@ -40,6 +40,11 @@ pub(super) enum WorkspaceEvent {
         generation: u64,
         result: Result<manager::PreviewData, String>,
     },
+    AgentPage {
+        generation: u64,
+        status: SubagentStatus,
+        page: Option<SessionMessagePage>,
+    },
     Archived {
         id: String,
         archived: bool,
@@ -417,6 +422,18 @@ impl Workspace {
                 generation,
                 result,
             } => self.receive_preview(&id, generation, result),
+            WorkspaceEvent::AgentPage {
+                generation,
+                status,
+                page,
+            } => {
+                if generation == self.catalog_generation
+                    && self.showing_agents()
+                    && let Some(view) = &mut self.active.workspace_manager.following
+                {
+                    view.receive(status, page, &self.active.preferences);
+                }
+            }
             WorkspaceEvent::Archived {
                 id,
                 archived,
@@ -466,6 +483,7 @@ impl Workspace {
             self.active.selecting_text = false;
             self.active.workspace_center = false;
             self.active.workspace_manager.agents.clear_groups();
+            self.active.workspace_manager.following = None;
             self.active.workspace_hits.clear();
             // Terminal scrollback tracks a global presentation epoch, rather
             // than confusing two sessions whose local page counters are equal.
@@ -530,6 +548,16 @@ impl Workspace {
             return;
         };
         match action {
+            WorkspaceAction::FollowAgent { parent, job } => self.follow_agent(parent, job),
+            WorkspaceAction::AgentRoster => {
+                self.active.workspace_manager.following = None;
+                self.invalidate_catalog();
+            }
+            WorkspaceAction::AgentLatest => {
+                if let Some(view) = &mut self.active.workspace_manager.following {
+                    view.latest();
+                }
+            }
             WorkspaceAction::Switch(id) if self.showing_agents() => self.switch(&id),
             WorkspaceAction::Switch(id) => self.open(Some(id), host),
             WorkspaceAction::New => self.open(None, host),
@@ -559,7 +587,7 @@ impl Workspace {
             }
             WorkspaceAction::Tab(tab) => self.open_manager(tab),
             WorkspaceAction::Select(id) if self.showing_agents() => {
-                self.active.workspace_manager.agents.select_parent(id);
+                self.active.workspace_manager.agents.toggle_parent(id);
             }
             WorkspaceAction::Select(id) => self.active.workspace_manager.select(Some(id)),
             WorkspaceAction::ToggleCompanion(id) => {

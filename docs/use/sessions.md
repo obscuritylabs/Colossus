@@ -60,9 +60,14 @@ recorded activity time, including recent completions. The view can show up to
 
 If a refresh fails, **Jobs stale** marks cached statuses and **Jobs unavailable**
 marks a session whose child status could not be read. The list refreshes while
-the tab is open. Press Enter on a session or child job to open the parent
-conversation and respond to any pending request there. Switching preserves
-each draft and lets each run continue.
+the tab is open. Press Enter on a session to open its conversation.
+
+Click a child in the sidebar or the **Agents** tab, or select it and press Enter.
+The read-only view follows the child's most recent transcript page as Colossus
+records tool activity and replies. Scroll up to pause following and press End to
+catch up. Left returns to the job list. Esc opens the parent conversation with
+its draft intact so you can respond to any pending request. The child keeps
+running while you switch views.
 
 ### Follow another open session
 

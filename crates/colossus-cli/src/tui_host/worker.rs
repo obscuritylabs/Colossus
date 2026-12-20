@@ -2160,6 +2160,21 @@ impl InteractiveHost for WorkerInteractiveHost {
         .map_err(|error| error.to_string())
     }
 
+    async fn subagent_messages(
+        &self,
+        child_session_id: &str,
+    ) -> Result<SessionMessagePage, String> {
+        serde_json::from_value(
+            self.value(WorkerOperation::SessionMessagesPage {
+                session_id: child_session_id.into(),
+                before_sequence: None,
+                limit: SESSION_BROWSER_PAGE_LIMIT,
+            })
+            .await?,
+        )
+        .map_err(|error| error.to_string())
+    }
+
     async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
         self.session_catalog(false).await
     }

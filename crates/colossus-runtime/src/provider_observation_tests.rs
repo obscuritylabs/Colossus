@@ -845,6 +845,63 @@ async fn anthropic_aggregate_observation_budget_recovers_from_committed_results(
 }
 
 #[tokio::test]
+async fn anthropic_subagent_finishes_from_verified_results_when_replay_overflows() {
+    const TOOL_TURNS: usize = 5;
+    for streamed in [false, true] {
+        let kind = ProviderKind::AnthropicMessages;
+        let server = loopback(kind, TOOL_TURNS, true, false, None).await;
+        let fixture = fixture(kind, Some(server.base.clone()), streamed, true);
+        let session = "child-budget";
+        fixture
+            .sessions
+            .create_session(session, None, system_actor("replay-test"))
+            .unwrap();
+        let result = fixture
+            .agent
+            .run_subagent(
+                "primary",
+                "Return a concise result for the parent",
+                "Compare the five files",
+                12,
+                session,
+                "job-1",
+                Some(&["filesystem.read".into()]),
+            )
+            .await;
+        let _ = server.stop.send(());
+        let requests = server.requests.await.unwrap();
+        assert_eq!(result.unwrap().output, "finished");
+        assert_eq!(fixture.tools.calls.load(Ordering::SeqCst), TOOL_TURNS);
+        assert_eq!(requests.len(), TOOL_TURNS + 1);
+        assert!(
+            requests[TOOL_TURNS - 1]
+                .to_string()
+                .contains("EXACT_SIGNATURE_0")
+        );
+        let recovery = &requests[TOOL_TURNS];
+        assert!(recovery["tools"].as_array().is_none_or(Vec::is_empty));
+        let wire = recovery.to_string();
+        assert!(wire.contains("Compare the five files"));
+        assert!(wire.contains("Return a concise result for the parent"));
+        assert!(wire.contains("Colossus saved tool evidence"));
+        assert!(wire.contains("LARGE_OBSERVATION_4"));
+        assert!(!wire.contains("EXACT_SIGNATURE"));
+        assert!(!wire.contains("PRIVATE_THOUGHT"));
+        assert!(!wire.contains("EXACT_REDACTED"));
+        assert!(fixture.continuations.load(session).unwrap().is_none());
+        let messages = fixture.sessions.list_messages(session).unwrap();
+        assert_eq!(messages.len(), 2 + 2 * TOOL_TURNS);
+        assert!(
+            fixture
+                .sessions
+                .pending_tool_turn(session)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
 async fn anthropic_replay_budget_keeps_signed_tool_history_without_counting_metadata_twice() {
     for streamed in [false, true] {
         let server = loopback_with_reply_text(

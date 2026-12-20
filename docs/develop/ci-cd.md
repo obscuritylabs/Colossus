@@ -156,8 +156,9 @@ verification exception and its removal condition are recorded in
 [ADR 0006](adr/0006-cloud-control-plane.md#consequences).
 
 The approved chrono support-risk exception covers only crates.io `chrono 0.4.45`
-and the reviewed unmaintained finding `RUSTSEC-2026-0543`. It expires at
-`2026-12-19T00:00:00Z`, without automatic renewal. The
+and the reviewed unmaintained finding `RUSTSEC-2026-0543`. The explicit extension
+for [PR #470](https://github.com/obscuritylabs/Colossus/pull/470) expires at
+`2027-01-18T00:00:00Z`, without automatic renewal. The
 [policy record](https://github.com/obscuritylabs/Colossus/blob/main/ci/dependency-policy/chrono-2026-0543.json)
 owns the approval, fingerprints, parent graphs and removal obligations. Acceptance
 prints **accepted temporary support risk**: chrono remains unmaintained; this is
@@ -192,9 +193,8 @@ scope by mechanically refreshing hashes.
 
 `dependency_owner` owns `chrono-unmaintained-parent-graph-migration`. Cloud
 authentication, MCP and Desktop owners must supply its scope by
-`2026-11-26T00:00:00Z`; `maintenance_coordinator` owns implementation review by
-`2026-12-12T00:00:00Z`. Remove the exception or block before its December 19 UTC
-expiry, following the canonical record rather than renewing it automatically.
+`2026-12-26T00:00:00Z`. The `maintenance_coordinator` owns implementation review by
+`2027-01-11T00:00:00Z`. Remove the exception or block before the approved expiry.
 
 ## Request pre-merge acceptance
 

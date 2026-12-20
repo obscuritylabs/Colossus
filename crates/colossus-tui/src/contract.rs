@@ -1137,6 +1137,15 @@ pub trait InteractiveHost: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Read the newest bounded page for a listed child without attaching a run
+    /// or opening a writable conversation.
+    async fn subagent_messages(
+        &self,
+        _child_session_id: &str,
+    ) -> Result<SessionMessagePage, String> {
+        Err("Child transcripts are unavailable in this host.".into())
+    }
+
     /// Read bounded task, goal, memory-count and MCP configuration metadata.
     /// This must not resolve credentials, connect to MCP, or load memory payloads.
     async fn sidebar_status(&self, _session_id: &str) -> Result<Option<SidebarSnapshot>, String> {
