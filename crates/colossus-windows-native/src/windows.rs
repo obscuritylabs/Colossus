@@ -75,6 +75,7 @@ pub(super) mod enrolled;
 mod file_retirement;
 mod job_accounting;
 mod mandatory;
+mod relative_read;
 mod workspace;
 pub use workspace::WorkspacePackageAccess;
 mod window_station;
@@ -922,7 +923,12 @@ fn open_exact(
             operation: "open path without following reparse points",
             source,
         })?;
-    let information = file_information(&file)?;
+    check_component_kind(&file, kind)?;
+    Ok(file)
+}
+
+fn check_component_kind(file: &File, kind: BoundKind) -> Result<(), WindowsNativeError> {
+    let information = file_information(file)?;
     if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(WindowsNativeError::ReparsePoint);
     }
@@ -930,7 +936,7 @@ fn open_exact(
     if directory != matches!(kind, BoundKind::Directory) {
         return Err(WindowsNativeError::InvalidInput);
     }
-    Ok(file)
+    Ok(())
 }
 
 struct LocalSecurityDescriptor(*mut core::ffi::c_void);

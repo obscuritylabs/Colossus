@@ -336,6 +336,25 @@ impl PluginCatalogSource {
         self.compile(records, leases)
     }
 
+    /// Read-only status for sidebar polls and explicit server listings.
+    pub(super) fn mcp_server_summaries(&self) -> Result<Vec<McpServerSummary>, RuntimeError> {
+        let catalog = if let Some(active) = active_plugin_catalog() {
+            active
+        } else if self
+            .configuration
+            .mcp_servers
+            .values()
+            .any(|server| server.enabled)
+        {
+            self.capture()?
+        } else {
+            // Only explicitly enabled plugin servers can contribute. Re-resolve
+            // standalone commands without acquiring a plugin lease or scanning skills.
+            self.compile(Vec::new(), Vec::new())?
+        };
+        Ok(catalog.mcp_executor()?.servers())
+    }
+
     pub(super) fn restore(
         &self,
         digests: &BTreeMap<String, String>,

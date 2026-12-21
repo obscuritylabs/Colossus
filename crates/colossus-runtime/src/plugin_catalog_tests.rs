@@ -21,6 +21,46 @@ fn operator_dispatch_future_fits_a_normal_worker_stack() {
     );
 }
 
+#[tokio::test]
+async fn standalone_mcp_status_is_live_outside_a_run_and_independent_of_the_plugin_writer() {
+    let temporary = private_tempdir();
+    let root = temporary.path().canonicalize().unwrap();
+    let home = colossus_home::ColossusHome::ensure_at(root.join("home")).unwrap();
+    let workspace = root.join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let command = workspace.join("optional-server");
+    let mut config = RuntimeConfig::offline_template(workspace.join("state.redb"));
+    config.use_ephemeral_storage();
+    config.sandbox.executables.push(command.clone());
+    config.sandbox.filesystem.push(FilesystemGrant {
+        root: workspace.display().to_string(),
+        mode: "read".into(),
+    });
+    config.mcp.servers.insert(
+        "optional".into(),
+        serde_json::from_value(json!({"command": command, "allowedTools": ["echo"]})).unwrap(),
+    );
+    let options = RuntimeOpenOptions::for_workspace(&workspace)
+        .unwrap()
+        .with_colossus_home(home.root())
+        .unwrap();
+    let runtime =
+        Runtime::open_with_options(&config, Arc::new(DenyApproval), None, options).unwrap();
+    let snapshot = runtime.plugin_catalog.capture().unwrap();
+    let store = runtime.plugin_store.as_ref().unwrap();
+    let _writer = RedbWriterLease::acquire(store.state_path()).unwrap();
+    let available = || {
+        let servers = runtime.mcp_servers().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].name, "optional");
+        servers[0].available
+    };
+    assert!(!available());
+    fs::write(command, b"metadata fixture only").unwrap();
+    assert!(available());
+    scope_plugin_catalog(snapshot, async { assert!(!available()) }).await;
+}
+
 #[test]
 fn installed_plugin_stdio_status_matches_runtime_component_validation() {
     let temporary = private_tempdir();
@@ -68,8 +108,12 @@ fn installed_plugin_stdio_status_matches_runtime_component_validation() {
         standalone_mcp: McpConfig::default(),
         sandbox: SandboxConfig::platform_isolating(),
         workspace: root.join("workspace"),
-        mcp_template: std::sync::OnceLock::new(),
+        mcp_template: runtime.plugin_catalog.mcp_template.clone(),
     };
+    let servers = catalog.mcp_server_summaries().expect("enabled plugin");
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].name, "fixture/mail");
+    assert!(servers[0].available);
     let inventory = catalog.live_inventory().expect("live inventory");
     let entry = inventory
         .iter()
@@ -99,6 +143,12 @@ fn installed_plugin_stdio_status_matches_runtime_component_validation() {
         ..catalog
     };
     let inventory = catalog.live_inventory().expect("invalid inventory");
+    assert!(
+        catalog
+            .mcp_server_summaries()
+            .expect("invalid plugin")
+            .is_empty()
+    );
     let entry = inventory
         .iter()
         .find(|entry| entry.manifest.name == "fixture")

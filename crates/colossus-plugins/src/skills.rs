@@ -20,7 +20,8 @@ pub(crate) fn load_skills(
         ));
         return Ok(Vec::new());
     }
-    let entries = ReadRoot::bind(root)?.entries(Path::new("skills"))?;
+    let reader = ReadRoot::bind(root)?;
+    let entries = reader.entries(Path::new("skills"))?;
     let mut skills = Vec::new();
     for entry in entries {
         let name = entry
@@ -32,7 +33,7 @@ pub(crate) fn load_skills(
         if !entry.directory {
             continue;
         }
-        match load_skill(root, plugin, &name, &root.join(&entry.path)) {
+        match load_skill(&reader, plugin, &name, &entry.path) {
             Ok(Some(skill)) => skills.push(skill),
             Ok(None) => {}
             Err(error) => diagnostics.push(component_diagnostic(
@@ -43,17 +44,19 @@ pub(crate) fn load_skills(
             )),
         }
     }
+    reader.revalidate()?;
     Ok(skills)
 }
 
-pub(crate) fn load_skill(
-    plugin_root: &Path,
+fn load_skill(
+    reader: &ReadRoot,
     plugin: &str,
     directory_name: &str,
-    directory: &Path,
+    relative: &Path,
 ) -> Result<Option<PluginSkillRecord>, StoreError> {
-    let skill_path = directory.join("SKILL.md");
-    match fs::symlink_metadata(&skill_path) {
+    let directory = reader.path().join(relative);
+    let skill_path = relative.join("SKILL.md");
+    match fs::symlink_metadata(reader.path().join(&skill_path)) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             return Err(StoreError::Adapter(
                 "SKILL.md is not a regular contained file".into(),
@@ -64,13 +67,8 @@ pub(crate) fn load_skill(
         Err(error) => return Err(adapter(error)),
     }
     let canonical = fs::canonicalize(directory).map_err(adapter)?;
-    ensure_contained(plugin_root, &canonical)?;
-    let text = String::from_utf8(read_contained(
-        plugin_root,
-        skill_path.strip_prefix(plugin_root).map_err(adapter)?,
-        MAX_SKILL_BYTES,
-    )?)
-    .map_err(adapter)?;
+    ensure_contained(reader.path(), &canonical)?;
+    let text = String::from_utf8(reader.read(&skill_path, MAX_SKILL_BYTES)?).map_err(adapter)?;
     let (frontmatter, instructions) = split_frontmatter(&text)?;
     let manifest: AgentSkillManifest = serde_saphyr::from_str(frontmatter).map_err(adapter)?;
     validate_skill_manifest(&manifest, directory_name)?;
