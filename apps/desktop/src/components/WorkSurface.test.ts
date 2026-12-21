@@ -69,7 +69,6 @@ function renderSurface(
         ? "# Report\n\n## Sources\n\n- [R1] Runtime docs — repo://docs/runtime.md"
         : "",
     updates: [],
-    seenSequences: new Set(),
     lastSequence: 0,
     pendingInteractions: [],
     usage: null,

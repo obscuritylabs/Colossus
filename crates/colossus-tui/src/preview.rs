@@ -7,8 +7,11 @@ use std::{
     thread,
 };
 
-const PREVIEW_CACHE_ENTRIES: usize = 8;
+pub(super) const PREVIEW_CACHE_ENTRIES: usize = 8;
 const PREVIEW_CACHE_BYTES: u64 = 64 * 1_048_576;
+// At most 1 MiB per decoded display copy, including 16-bit source images.
+// Eight assets with four resized variants each fit in the decoded cache.
+const PREVIEW_EDGE: u32 = 512;
 pub(super) const PREVIEW_VARIANTS_PER_ASSET: usize = 4;
 
 pub(super) fn decode_preview(bytes: Vec<u8>) -> Result<DynamicImage, String> {
@@ -25,9 +28,17 @@ pub(super) fn decode_preview(bytes: Vec<u8>) -> Result<DynamicImage, String> {
     limits.max_image_height = Some(16_384);
     limits.max_alloc = Some(PREVIEW_CACHE_BYTES);
     reader.limits(limits);
-    reader
+    let image = reader
         .decode()
-        .map_err(|_| "preview could not be decoded within the 64 MiB cache bound".into())
+        .map_err(|_| "preview could not be decoded within the 64 MiB cache bound".to_owned())?;
+    // This runs on the decoder thread. The artifact and model input retain
+    // their original bytes and dimensions.
+    let image = if image.width().max(image.height()) > PREVIEW_EDGE {
+        image.thumbnail(PREVIEW_EDGE, PREVIEW_EDGE)
+    } else {
+        image
+    };
+    Ok(DynamicImage::ImageRgba8(image.into_rgba8()))
 }
 
 pub(super) struct PreviewCache {
@@ -98,9 +109,7 @@ impl PreviewCache {
     }
 
     pub(super) fn insert(&mut self, digest: String, image: DynamicImage) {
-        let decoded_bytes = u64::from(image.width())
-            .saturating_mul(u64::from(image.height()))
-            .saturating_mul(4);
+        let decoded_bytes = u64::try_from(image.as_bytes().len()).unwrap_or(u64::MAX);
         if decoded_bytes > PREVIEW_CACHE_BYTES {
             return;
         }
@@ -143,12 +152,11 @@ impl PreviewCache {
         let key = (size.width, size.height);
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
-        let Some(asset) = self.assets.get(digest) else {
+        let Some(asset) = self.assets.get_mut(digest) else {
             return;
         };
         if !asset.variants.contains_key(&key) {
             let decoded_bytes = asset.decoded_bytes;
-            let image = asset.image.clone();
             let oldest_variant = if asset.variants.len() >= PREVIEW_VARIANTS_PER_ASSET {
                 asset
                     .variants
@@ -159,11 +167,7 @@ impl PreviewCache {
                 None
             };
             if let Some(oldest_variant) = oldest_variant
-                && self
-                    .assets
-                    .get_mut(digest)
-                    .and_then(|asset| asset.variants.remove(&oldest_variant))
-                    .is_some()
+                && asset.variants.remove(&oldest_variant).is_some()
             {
                 self.memory_bytes = self.memory_bytes.saturating_sub(decoded_bytes);
                 self.layout_revision = self.layout_revision.wrapping_add(1);
@@ -171,6 +175,7 @@ impl PreviewCache {
             if self.memory_bytes.saturating_add(decoded_bytes) > PREVIEW_CACHE_BYTES {
                 return;
             }
+            let image = asset.image.clone();
             let (request_tx, request_rx) = channel::<ResizeRequest>();
             let (response_tx, response_rx) = channel::<ResizeResponse>();
             let _ = thread::Builder::new()
@@ -193,15 +198,9 @@ impl PreviewCache {
                 lines: Vec::new(),
                 last_used: tick,
             };
-            let Some(asset) = self.assets.get_mut(digest) else {
-                return;
-            };
             asset.variants.insert(key, variant);
             self.memory_bytes = self.memory_bytes.saturating_add(decoded_bytes);
         }
-        let Some(asset) = self.assets.get_mut(digest) else {
-            return;
-        };
         asset.last_used = tick;
         let Some(variant) = asset.variants.get_mut(&key) else {
             return;
@@ -283,4 +282,48 @@ fn buffer_lines(buffer: &Buffer) -> Vec<Line<'static>> {
         lines.push(Line::from(spans));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_previews_are_bounded_and_keep_aspect_ratio_and_alpha() {
+        let mut image = DynamicImage::new_rgba16(1200, 600);
+        let mut encoded = Cursor::new(Vec::new());
+        image.write_to(&mut encoded, ImageFormat::Png).unwrap();
+        let preview = decode_preview(encoded.into_inner()).unwrap();
+        assert_eq!((preview.width(), preview.height()), (512, 256));
+        assert_eq!(preview.as_bytes().len(), 512 * 256 * 4);
+        assert_eq!(preview.as_rgba8().unwrap().get_pixel(0, 0)[3], 0);
+        image = DynamicImage::new_rgb8(19, 23);
+        let mut encoded = Cursor::new(Vec::new());
+        image.write_to(&mut encoded, ImageFormat::Png).unwrap();
+        let preview = decode_preview(encoded.into_inner()).unwrap();
+        assert_eq!((preview.width(), preview.height()), (19, 23));
+    }
+
+    #[test]
+    fn largest_display_previews_fit_with_all_variants_without_eviction() {
+        let mut cache = PreviewCache::default();
+        for i in 0..PREVIEW_CACHE_ENTRIES {
+            let key = i.to_string();
+            cache.insert(
+                key.clone(),
+                DynamicImage::new_rgba8(PREVIEW_EDGE, PREVIEW_EDGE),
+            );
+            for width in 1..=PREVIEW_VARIANTS_PER_ASSET {
+                cache.prepare(&key, Size::new(u16::try_from(width).unwrap(), 2));
+            }
+        }
+        assert_eq!(cache.assets.len(), PREVIEW_CACHE_ENTRIES);
+        assert!(
+            cache
+                .assets
+                .values()
+                .all(|asset| asset.variants.len() == PREVIEW_VARIANTS_PER_ASSET)
+        );
+        assert!(cache.memory_bytes <= PREVIEW_CACHE_BYTES);
+    }
 }

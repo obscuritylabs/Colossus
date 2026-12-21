@@ -11,6 +11,31 @@ pub struct ProviderTurnOptions {
     pub agent_options: colossus_contracts::WorkflowAgentOptions,
 }
 
+/// Durable state and canonical history requirements for a single tool exchange.
+#[derive(Default)]
+pub struct ToolTurnAdmission {
+    /// Commit these events atomically with the pending tool marker.
+    pub events: Vec<NewEvent>,
+    /// A signed replay must immediately follow its immutable canonical source.
+    /// Keyless providers can require this even when there are no private events.
+    pub required_message_count: Option<usize>,
+}
+
+impl ToolTurnAdmission {
+    /// Reject a changed source before admitting the provider candidate.
+    pub fn check_prefix(&self, message_count: usize) -> Result<(), StoreError> {
+        if self
+            .required_message_count
+            .is_some_and(|expected| expected != message_count)
+        {
+            return Err(StoreError::Adapter(
+                "canonical session history changed while the provider was preparing a signed tool turn".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Current host-authorized tool catalog before model-facing projection. This is
 /// transient proof for protected replay across compatible presentation changes.
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +138,18 @@ pub trait ModelProvider: Send + Sync {
         }
     }
 
+    /// Bind continuation provenance to input just committed by the inbox.
+    /// The prepared request and any earlier signed exchanges stay unchanged.
+    fn bind_included_input(
+        &self,
+        _plan: &mut colossus_contracts::ProviderContinuationPlan,
+        _included: &[ModelMessage],
+    ) -> Result<(), ModelProviderError> {
+        Err(ModelProviderError::Configuration(
+            "provider continuation cannot bind committed peer input".into(),
+        ))
+    }
+
     /// Promote private state only after the assistant and tool results are durable.
     fn settle_continuation(&self, _context: &ExecutionContext) -> Result<(), ModelProviderError> {
         Ok(())
@@ -123,6 +160,16 @@ pub trait ModelProvider: Send + Sync {
         _context: &ExecutionContext,
     ) -> Result<Vec<NewEvent>, ModelProviderError> {
         Ok(Vec::new())
+    }
+    /// Release all requirements for admission before any external tool effect.
+    fn tool_turn_admission(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<ToolTurnAdmission, ModelProviderError> {
+        Ok(ToolTurnAdmission {
+            events: self.tool_turn_admission_events(context)?,
+            required_message_count: None,
+        })
     }
     /// Private settlement writes to commit with the complete canonical tool transcript.
     fn tool_turn_settlement_events(

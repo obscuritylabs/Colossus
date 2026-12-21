@@ -11,6 +11,7 @@ const MAX_AUTOMATIC_PAGES = 16;
 export class HistoryPager {
   private scope = 0;
   private request: HistoryRequest | null = null;
+  private readonly listeners = new Set<() => void>();
   private cursors = new Set<string>();
   private automaticPages = 0;
   private emptyPages = 0;
@@ -19,9 +20,29 @@ export class HistoryPager {
   private next = "";
   private started = false;
 
+  // Only the sidebar observes in-flight reads. Reset and stale completion
+  // share the same state as admission, including when the sidebar remounts.
+  readonly isBusy = () => this.request !== null;
+
+  readonly subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+
+  private setRequest(request: HistoryRequest | null): void {
+    if (this.request === request) return;
+    this.request = request;
+    for (const notify of this.listeners) notify();
+  }
+
+  get generation(): number {
+    return this.scope;
+  }
+
   reset(): void {
     this.scope += 1;
-    this.request = null;
     this.cursors.clear();
     this.automaticPages = 0;
     this.emptyPages = 0;
@@ -29,6 +50,7 @@ export class HistoryPager {
     this.pauseReason = null;
     this.next = "";
     this.started = false;
+    this.setRequest(null);
   }
 
   /** A deliberate user action permits another finite automatic burst. */
@@ -55,7 +77,7 @@ export class HistoryPager {
     if (replace) this.reset();
     if (automatic) this.automaticPages += 1;
     const request = Object.freeze({ scope: this.scope, cursor, replace });
-    this.request = request;
+    this.setRequest(request);
     return request;
   }
 
@@ -106,7 +128,7 @@ export class HistoryPager {
 
   finish(request: HistoryRequest): boolean {
     if (!this.isCurrent(request)) return false;
-    this.request = null;
+    this.setRequest(null);
     return true;
   }
 }

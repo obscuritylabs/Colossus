@@ -54,7 +54,6 @@ function viewFixture(updates: RunUpdate[]): RunView {
     localPrompt: null,
     output: "",
     updates,
-    seenSequences: new Set(updates.map(({ sequence }) => sequence)),
     lastSequence: updates.at(-1)?.sequence ?? 0,
     pendingInteractions: [],
     usage: null,

@@ -302,7 +302,8 @@ export async function watchDurableRun(
     if (
       recoveryWindow !== null &&
       (watchActivity ||
-        elapsedSince(watchStartedAt, now) >= WATCH_RECOVERY_STABILITY_MS)
+        (eventFailure?.code !== "watch_delivery_timeout" &&
+          elapsedSince(watchStartedAt, now) >= WATCH_RECOVERY_STABILITY_MS))
     ) {
       recoveryWindow = null;
     }

@@ -99,6 +99,15 @@ impl ReadRoot {
     }
 
     pub fn open_file(&self, relative: &Path, maximum: u64) -> Result<File, StoreError> {
+        self.open_with_metadata(relative, maximum)
+            .map(|(file, _)| file)
+    }
+
+    pub fn open_with_metadata(
+        &self,
+        relative: &Path,
+        maximum: u64,
+    ) -> Result<(File, fs::Metadata), StoreError> {
         if relative.as_os_str().is_empty() {
             return Err(adapter("plugin file path is empty"));
         }
@@ -106,10 +115,10 @@ impl ReadRoot {
         #[cfg(unix)]
         let file = self.open(relative, false)?;
         #[cfg(windows)]
-        let binding = colossus_windows_native::BoundPath::open_file(&self.path.join(relative))
+        let file = self
+            .directory
+            .open_relative_file(relative)
             .map_err(adapter)?;
-        #[cfg(windows)]
-        let file = binding.try_clone_file().map_err(adapter)?;
         let metadata = file.metadata().map_err(adapter)?;
         // Verified blob caches may retain another hard link to this same regular
         // object. Archive link entries are rejected independently at extraction.
@@ -118,14 +127,23 @@ impl ReadRoot {
                 "plugin file is linked, special, or exceeds {maximum} bytes"
             )));
         }
-        #[cfg(windows)]
-        binding.revalidate().map_err(adapter)?;
+        // The Windows relative open has already checked the retained root.
+        #[cfg(unix)]
         self.revalidate()?;
-        Ok(file)
+        Ok((file, metadata))
     }
 
     pub fn read(&self, relative: &Path, maximum: u64) -> Result<Vec<u8>, StoreError> {
-        let file = self.open_file(relative, maximum)?;
+        self.read_with_metadata(relative, maximum)
+            .map(|(bytes, _)| bytes)
+    }
+
+    pub fn read_with_metadata(
+        &self,
+        relative: &Path,
+        maximum: u64,
+    ) -> Result<(Vec<u8>, fs::Metadata), StoreError> {
+        let (file, metadata) = self.open_with_metadata(relative, maximum)?;
         let mut bytes = Vec::new();
         file.take(maximum.saturating_add(1))
             .read_to_end(&mut bytes)
@@ -134,7 +152,7 @@ impl ReadRoot {
             return Err(adapter("plugin file exceeded its read limit"));
         }
         self.revalidate()?;
-        Ok(bytes)
+        Ok((bytes, metadata))
     }
 
     pub fn entries(&self, relative: &Path) -> Result<Vec<ReadEntry>, StoreError> {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { listShellSessions } from "./api";
 
 export type ShellStatus =
@@ -41,8 +41,44 @@ export interface ShellPage {
   sessions: ShellSession[];
   next_cursor: string | null;
 }
+const activeStages: readonly ShellStatus[] = [
+  "starting",
+  "running",
+  "stopping",
+];
+
 export function shellIsActive(status: ShellStatus): boolean {
-  return status === "starting" || status === "running" || status === "stopping";
+  return activeStages.includes(status);
+}
+
+// Stop and Read use separate requests. Either can carry the first terminal
+// status, even if the other started later. A read still owns its log cursor.
+export function mergeShellSession(
+  current: ShellSession | null,
+  next: ShellSession,
+): ShellSession {
+  if (!current || current.id !== next.id) return next;
+  const stage = (status: ShellStatus) =>
+    shellIsActive(status) ? activeStages.indexOf(status) : activeStages.length;
+  if (stage(next.status) < stage(current.status)) return current;
+  if (
+    current.status === next.status &&
+    current.output_sequence > next.output_sequence
+  )
+    return current;
+  return next;
+}
+
+// Only retain sessions in the latest discovery window. A status observed
+// during pagination can be newer than any page, including a repeated row.
+export function mergeShellList(previous: ShellSession[], page: ShellSession[]) {
+  const known = new Map(previous.map((session) => [session.id, session]));
+  const rows = new Map<string, ShellSession>();
+  for (const session of page) {
+    const current = rows.get(session.id) ?? known.get(session.id) ?? null;
+    rows.set(session.id, mergeShellSession(current, session));
+  }
+  return [...rows.values()];
 }
 
 export function appendShellLog(
@@ -61,6 +97,29 @@ export function useShellSessions(scope: string | null, fixture: boolean) {
     error: string | null;
   }>({ scope: null, sessions: [], error: null });
   const [revision, refresh] = useState(0);
+  const observeSession = useCallback(
+    (next: ShellSession) => {
+      setState((previous) => {
+        if (previous.scope !== scope) return previous;
+        const index = previous.sessions.findIndex(
+          (item) => item.id === next.id,
+        );
+        const current = previous.sessions[index];
+        // Keep log traffic out of the work surface. Only a status change
+        // affects discovery, ordering or the shared count.
+        if (
+          !current ||
+          current.status === next.status ||
+          mergeShellSession(current, next) === current
+        )
+          return previous;
+        const sessions = previous.sessions.slice();
+        sessions[index] = next;
+        return { ...previous, sessions };
+      });
+    },
+    [scope],
+  );
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -82,7 +141,14 @@ export function useShellSessions(scope: string | null, fixture: boolean) {
           await new Promise((resolve) => setTimeout(resolve, 550));
           if (cancelled) return;
         }
-        setState({ scope, sessions, error: null });
+        setState((previous) => ({
+          scope,
+          sessions: mergeShellList(
+            previous.scope === scope ? previous.sessions : [],
+            sessions,
+          ),
+          error: null,
+        }));
       } catch {
         if (!cancelled)
           setState((previous) => ({
@@ -101,8 +167,16 @@ export function useShellSessions(scope: string | null, fixture: boolean) {
     };
   }, [scope, fixture, revision]);
   const current = state.scope === scope ? state : { sessions: [], error: null };
+  const activeCount = useMemo(
+    () =>
+      current.sessions.filter((session) => shellIsActive(session.status))
+        .length,
+    [current.sessions],
+  );
   return {
     ...current,
+    activeCount,
+    observeSession,
     loading: Boolean(scope && !fixture && state.scope !== scope),
     refresh: () => refresh((value) => value + 1),
   };

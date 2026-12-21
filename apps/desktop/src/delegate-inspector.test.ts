@@ -71,7 +71,6 @@ function viewFixture(): RunView {
         },
       },
     ],
-    seenSequences: new Set([1, 2, 3]),
     lastSequence: 3,
     pendingInteractions: [],
     usage: null,

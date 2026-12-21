@@ -10,7 +10,12 @@ pub enum ToolCatalogError {
 
 /// Immutable active tool catalog.
 pub struct StaticToolRegistry {
-    specs: BTreeMap<String, ToolSpec>,
+    specs: BTreeMap<String, RegisteredTool>,
+}
+
+struct RegisteredTool {
+    spec: ToolSpec,
+    validator: jsonschema::Validator,
 }
 
 impl StaticToolRegistry {
@@ -18,9 +23,12 @@ impl StaticToolRegistry {
     pub fn new(specs: impl IntoIterator<Item = ToolSpec>) -> Result<Self, ToolCatalogError> {
         let mut indexed = BTreeMap::new();
         for spec in specs {
-            validate_spec(&spec)?;
+            let validator = validate_spec(&spec)?;
             let name = spec.name.clone();
-            if indexed.insert(name.clone(), spec).is_some() {
+            if indexed
+                .insert(name.clone(), RegisteredTool { spec, validator })
+                .is_some()
+            {
                 return Err(ToolCatalogError::Invalid(format!(
                     "duplicate tool name {name}"
                 )));
@@ -37,7 +45,7 @@ impl StaticToolRegistry {
                 "configured tool names must be unique".into(),
             ));
         }
-        let known = builtin_specs()
+        let mut known = builtin_specs()
             .into_iter()
             .map(|spec| (spec.name.clone(), spec))
             .collect::<BTreeMap<_, _>>();
@@ -45,8 +53,7 @@ impl StaticToolRegistry {
         for name in requested {
             selected.push(
                 known
-                    .get(&name)
-                    .cloned()
+                    .remove(&name)
                     .ok_or_else(|| ToolCatalogError::Invalid(format!("unknown tool {name}")))?,
             );
         }
@@ -56,11 +63,15 @@ impl StaticToolRegistry {
 
 impl ToolRegistry for StaticToolRegistry {
     fn list_specs(&self) -> Vec<ToolSpec> {
-        self.specs.values().cloned().collect()
+        self.specs.values().map(|tool| tool.spec.clone()).collect()
+    }
+
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        self.specs.get(name).map(|tool| tool.spec.clone())
     }
 
     fn validate(&self, call: &ToolCall) -> Result<ToolSpec, ToolError> {
-        let spec = self
+        let RegisteredTool { spec, validator } = self
             .specs
             .get(&call.name)
             .ok_or_else(|| ToolError::Unknown(call.name.clone()))?;
@@ -70,12 +81,6 @@ impl ToolRegistry for StaticToolRegistry {
                 message: "arguments must be a JSON object".into(),
             });
         }
-        let validator = jsonschema::validator_for(&spec.input_schema).map_err(|error| {
-            ToolError::InvalidArguments {
-                tool: call.name.clone(),
-                message: format!("registered schema is invalid: {error}"),
-            }
-        })?;
         // Schema diagnostics can contain the rejected literal. Browser arguments
         // may contain credential-bearing URLs or mistaken protected-field input;
         // none of those values belong in model observations, journals, or logs.
@@ -127,7 +132,7 @@ pub fn model_definitions(registry: &dyn ToolRegistry) -> Vec<ModelToolDefinition
         .collect()
 }
 
-fn validate_spec(spec: &ToolSpec) -> Result<(), ToolCatalogError> {
+fn validate_spec(spec: &ToolSpec) -> Result<jsonschema::Validator, ToolCatalogError> {
     if spec.name == CODE_EXEC {
         return Err(ToolCatalogError::Invalid(
             "code.exec is reserved by the run harness".into(),
@@ -153,6 +158,5 @@ fn validate_spec(spec: &ToolSpec) -> Result<(), ToolCatalogError> {
         }
     }
     jsonschema::validator_for(&spec.input_schema)
-        .map_err(|error| ToolCatalogError::Invalid(format!("{}: {error}", spec.name)))?;
-    Ok(())
+        .map_err(|error| ToolCatalogError::Invalid(format!("{}: {error}", spec.name)))
 }

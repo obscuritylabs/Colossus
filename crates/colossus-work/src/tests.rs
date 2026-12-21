@@ -4,7 +4,9 @@ use colossus_testkit::{InMemoryEventJournal, assert_work_repository_conformance}
 
 #[test]
 fn event_sourced_work_repository_passes_shared_conformance() {
-    let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::rejecting_global_reads());
+    let journal = Arc::new(InMemoryEventJournal::default());
+    journal.require_bounded_reads();
+    let journal: Arc<dyn EventJournal> = journal;
     assert_work_repository_conformance(|| {
         Box::new(EventSourcedWorkRepository::new(Arc::clone(&journal)))
     });
@@ -55,6 +57,21 @@ fn subagent_recovery_pages_cross_the_list_limit_with_bounded_canonical_reads() {
         repository.update_subagent(job, user_actor()).unwrap();
     }
     journal.require_bounded_reads();
+    let job = repository.get_subagent("job-0000").unwrap().unwrap();
+    assert_eq!(job.status, SubagentStatus::Cancelled);
+    assert_eq!(
+        repository
+            .subagent_instruction_snapshot_id(&job.id)
+            .unwrap(),
+        Some("a".repeat(64))
+    );
+    assert_eq!(
+        repository
+            .list_subagents(Some("session-1"), None, 8)
+            .unwrap()
+            .len(),
+        8
+    );
     let first = repository.subagent_recovery_page(None, 1_000).unwrap();
     assert_eq!(first.len(), 1_000);
     assert_eq!(first[0].0.id, "job-0000");

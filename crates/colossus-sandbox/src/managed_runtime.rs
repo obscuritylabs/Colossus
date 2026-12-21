@@ -60,6 +60,40 @@ pub(super) async fn verify(executable: &Path) -> Result<(), ExecutionError> {
     .map_err(|_| ExecutionError::AuthorityRevoked)
 }
 
+#[cfg(windows)]
+fn reject_reparse(metadata: &fs::Metadata) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt as _;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn package_reader(path: &Path, limit: u64) -> io::Result<impl Read> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    // Check the handle we hash, even if the listing reported a regular file.
+    let metadata = file.metadata()?;
+    reject_reparse(&metadata)?;
+    if !metadata.is_file() || !metadata.permissions().readonly() {
+        return Err(invalid());
+    }
+    // Buffer large executables without reading past the package byte budget.
+    let capacity = metadata.len().clamp(8192, 128 * 1024) as usize;
+    Ok(io::BufReader::with_capacity(capacity, file.take(limit)))
+}
+
+#[cfg(not(windows))]
+fn package_reader(path: &Path, limit: u64) -> io::Result<impl Read> {
+    Ok(fs::File::open(path)?.take(limit))
+}
+
 // Match scripts/install-workspace-runtime.py. Include library bytes and reject
 // additional files, links, devices and overlarge packages before process launch.
 fn fingerprint(root: &Path, executable: &Path) -> io::Result<String> {
@@ -72,15 +106,15 @@ fn fingerprint(root: &Path, executable: &Path) -> io::Result<String> {
             remaining = remaining.checked_sub(1).ok_or_else(invalid)?;
             let entry = entry?;
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)?;
+            // On Windows the directory listing already contains file attributes.
+            // Recheck directories by path and files on the opened handle below.
+            let metadata = if cfg!(windows) && entry.file_type()?.is_file() {
+                entry.metadata()?
+            } else {
+                fs::symlink_metadata(&path)?
+            };
             #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt as _;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                    return Err(invalid());
-                }
-            }
+            reject_reparse(&metadata)?;
             if metadata.is_dir() {
                 directories.push(path);
             } else if metadata.is_file() {
@@ -115,7 +149,7 @@ fn fingerprint(root: &Path, executable: &Path) -> io::Result<String> {
     let mut package = Sha256::new();
     let mut budget = MAX_BYTES;
     for (name, path) in files {
-        let mut file = fs::File::open(path)?.take(budget + 1);
+        let mut file = package_reader(&path, budget + 1)?;
         let mut digest = Sha256::new();
         let bytes = io::copy(&mut file, &mut digest)?;
         budget = budget.checked_sub(bytes).ok_or_else(invalid)?;
@@ -165,6 +199,50 @@ mod tests {
             let mode = if path.ends_with("node") { 0o555 } else { 0o444 };
             fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn package_reads_check_the_open_handle_and_bound_buffered_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = temp.path().join("library");
+        let bytes = vec![42; 128 * 1024 + 17];
+        write_sealed(&library, &bytes);
+        let limit = bytes.len() - 1;
+        let mut contents = Vec::new();
+        package_reader(&library, limit as u64)
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
+        assert_eq!(contents, &bytes[..limit]);
+
+        let listing = fs::read_dir(temp.path()).unwrap().next().unwrap().unwrap();
+        assert!(listing.metadata().unwrap().permissions().readonly());
+        writable(&library);
+        assert!(package_reader(&library, MAX_BYTES).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn managed_runtime_rejects_a_junction_even_to_an_empty_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("package");
+        let program = root.join("node");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(temp.path().join("sibling")).unwrap();
+        write_sealed(&program, b"node");
+        assert!(fingerprint(&root, &program).is_ok());
+        assert!(
+            Command::new("cmd.exe")
+                .current_dir(temp.path())
+                .args(["/d", "/c", "mklink", "/J", "package\\link", "sibling"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(fingerprint(&root, &program).is_err());
+        writable(&program);
     }
 
     #[tokio::test]

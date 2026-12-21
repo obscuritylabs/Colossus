@@ -56,6 +56,40 @@ pub enum SessionTurnHistory {
     PendingToolTurn(PendingSessionToolTurn),
 }
 
+/// Canonical facts needed before registering a run. Admission still checks
+/// the pending marker and full transcript after registration.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SessionPreflight {
+    /// The session has neither a title nor messages.
+    pub needs_initial_title: bool,
+    /// The latest assistant requested tools, so its run may need Plan recovery.
+    pub last_assistant_tool_turn: Option<SessionToolTurn>,
+}
+
+/// Identity of the latest assistant message when it contains tool calls.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SessionToolTurn {
+    /// Run that requested the tools.
+    pub run_id: String,
+    /// One-based position. A single run can request tools more than once.
+    pub sequence: u64,
+}
+
+impl SessionToolTurn {
+    /// Locate the last assistant even when users or tools wrote later messages.
+    pub fn latest(records: &[SessionMessage]) -> Option<Self> {
+        records
+            .iter()
+            .rev()
+            .find(|record| record.message.role == colossus_contracts::ModelMessageRole::Assistant)
+            .filter(|record| !record.message.tool_calls.is_empty())
+            .map(|record| Self {
+                run_id: record.run_id.clone(),
+                sequence: record.sequence,
+            })
+    }
+}
+
 /// Canonical event-sourced session and append-only message repository.
 pub trait SessionRepository: Send + Sync {
     /// Create an empty durable session with a caller-supplied stable id.
@@ -71,6 +105,17 @@ pub trait SessionRepository: Send + Sync {
 
     /// Read the current summary for one exact session.
     fn get_session(&self, id: &str) -> Result<Option<SessionSummary>, StoreError>;
+
+    /// Read setup facts without constructing a preview of the entire conversation.
+    fn session_preflight(&self, id: &str) -> Result<Option<SessionPreflight>, StoreError> {
+        let Some(summary) = self.get_session(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(SessionPreflight {
+            needs_initial_title: summary.message_count == 0 && summary.title.is_none(),
+            last_assistant_tool_turn: SessionToolTurn::latest(&self.list_messages(id)?),
+        }))
+    }
 
     /// List recent unarchived sessions, newest first.
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, StoreError>;
@@ -221,6 +266,50 @@ pub trait SessionRepository: Send + Sync {
             ));
         }
         self.begin_tool_turn(session_id, pending, actor)
+    }
+
+    /// Admit a tool turn against an already validated append-only prefix.
+    /// Return fresh canonical history if the prefix changed or the caller
+    /// included transient messages. Concurrent adapters must bind the check
+    /// and marker to the same stream version.
+    fn begin_tool_turn_after(
+        &self,
+        session_id: &str,
+        pending: PendingSessionToolTurn,
+        actor: Actor,
+        admission: ToolTurnAdmission,
+        _validated_messages: Option<usize>,
+    ) -> Result<Option<Vec<ModelMessage>>, StoreError> {
+        let prefix = self.checked_tool_prefix(session_id, &pending)?;
+        admission.check_prefix(prefix.len())?;
+        self.begin_tool_turn_with_events(session_id, pending, actor, admission.events)?;
+        Ok(Some(prefix))
+    }
+
+    /// Recheck call identifiers before effects if another run may have written
+    /// a tool exchange since the provider request.
+    fn checked_tool_prefix(
+        &self,
+        session_id: &str,
+        pending: &PendingSessionToolTurn,
+    ) -> Result<Vec<ModelMessage>, StoreError> {
+        let messages: Vec<_> = self
+            .list_messages(session_id)?
+            .into_iter()
+            .map(|record| record.message)
+            .collect();
+        colossus_contracts::validate_model_transcript(&messages)
+            .map_err(|error| StoreError::Adapter(error.to_string()))?;
+        if messages
+            .iter()
+            .flat_map(|message| &message.tool_calls)
+            .any(|call| pending.call_ids.contains(&call.call_id))
+        {
+            return Err(StoreError::Adapter(
+                "session already contains a requested tool call id".into(),
+            ));
+        }
+        Ok(messages)
     }
 
     /// Atomically append every call/result message and settle its write-ahead marker.

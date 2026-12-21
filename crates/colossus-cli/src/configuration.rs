@@ -466,6 +466,31 @@ pub(super) async fn parse_json_argument(
     Ok(serde_json::from_str(&document)?)
 }
 
+/// Export matching pins from the binary without opening a runtime, looking
+/// up a Python interpreter, downloading packages or granting process access.
+pub(super) fn export_runtime_installer(directory: &Path) -> Result<(), Box<dyn Error>> {
+    let path = directory.join("install-workspace-runtime.py");
+    let installer_path = path
+        .to_str()
+        .ok_or("installer destination must be valid UTF-8")?;
+    let mut output = tempfile::NamedTempFile::new_in(directory)?;
+    output.write_all(include_bytes!(
+        "../../../scripts/install-workspace-runtime.py"
+    ))?;
+    output.as_file().sync_all()?;
+    output.persist_noclobber(&path).map_err(|error| {
+        if error.error.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "installer already exists. Choose a different directory.",
+            )
+        } else {
+            error.error
+        }
+    })?;
+    print_json(&json!({ "created": true, "installer_path": installer_path }))
+}
+
 pub(super) fn init_config_at(
     target: &ConfigInitTarget,
     development: bool,

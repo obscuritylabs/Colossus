@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Run, SpaceSearchResult, SpaceSummary } from "../types";
+import { HistoryPager } from "../history-pager";
 import { WorkSidebar } from "./WorkSidebar";
 
 const RUN: Run = {
@@ -74,7 +75,7 @@ const BASE_PROPS: ComponentProps<typeof WorkSidebar> = {
   spaceThreadPreviews: new Map(),
   spaceThreadPreviewBusyIds: new Set(),
   spaceThreadPreviewErrors: new Map(),
-  busy: false,
+  history: new HistoryPager(),
   error: "",
   spaceActionFeedback: null,
   hasMore: false,

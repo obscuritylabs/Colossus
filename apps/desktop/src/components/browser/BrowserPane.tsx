@@ -1,8 +1,3 @@
-/** @jsxRuntime classic */
-/** @jsx element */
-/** @jsxFrag Fragment */
-// The classic JSX transform keeps this bounded browser surface compact.
-import { element, Fragment } from "./browser-jsx";
 import { useEffect, useRef, useState } from "react";
 import type { TablerIcon } from "@tabler/icons-react";
 import {

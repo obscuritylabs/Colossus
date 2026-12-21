@@ -169,22 +169,52 @@ and interpreter commands use the same broker across local and Fleet runs.
 Each client displays the trusted approval reason. Desktop limits workspace
 commands to one-use consent because their scope is specific to that request.
 
-The [installed CLI test](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
-accepts a managed runtime grants file to exercise direct staging, Node.js and
-Python, scratch reads and publication without relying on PATH. Agent tests
+The execution host operator can export the [pinned interpreter installer](../reference/configuration/sandbox.md)
+from the CLI with `colossus config export-runtime-installer DIRECTORY`.
+Exporting the script is offline and grants no process access. The
+[installed CLI test](https://github.com/obscuritylabs/Colossus/blob/main/scripts/ci/installed-code-mode.py)
+verifies the exported installer and its overwrite protection. It accepts
+`--archives DIRECTORY` for an offline installation of both interpreters or an
+existing grants file to exercise Node.js and Python, scratch reads and
+publication without relying on PATH. Agent tests
 cover grants and replay, runtime tests cover concurrent edits and nested
 imports, and the web composer and Desktop review tests cover scope display.
 Native Windows and Ubuntu x86-64 acceptance covered both managed interpreters,
 including module imports, isolated execution, publication and audit verification.
-The sandbox owner tracks default Node test child isolation on Windows. The
+Windows acceptance runs a single-process Node test with explicit flags.
+The sandbox owner tracks piped Node child processes on Windows,
+including the default test runner. The
 release owner tracks native macOS and ARM64 acceptance before broad distribution.
+This host setup applies equally to CLI, TUI, Desktop, VS Code and API/SDK
+requests on the configured worker. Fleet operators install on the worker.
+Hosted Chat has no workspace process grants.
+
 Workspace-only remains opt-in. The CLI checks explicit TUI launch choices
 before opening a session. Embedded terminals use the selected configuration.
 Attached terminals, including Managed Local Terminal, use the authenticated
 worker's profile. [Terminal tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/model_selection_tui.rs)
 exercise both hosts with opposite on-disk and running worker settings. This
-changes terminal diagnostics only. Desktop, VS Code, web, and the public
-API and SDK keep their existing role-based discovery and admission checks.
+also applies to replay inspection until the user chooses an interface for the
+session. Desktop checks the selected and role-default interfaces before a
+Plan starts a Goal. Its [Plan workflow tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/plan-workflow.spec.ts)
+cover the Workspace-only restriction and direct execution. VS Code, web,
+the API and SDK retain their role-based discovery and admission checks.
+
+The agent and session repository own canonical history and pre-effect
+validation for every client. The [session read tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-runtime/tests/session_catalog_read_budget.rs)
+cover bounded session checks and history reconstruction. The
+[signed replay tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-runtime/src/anthropic_recovery_tests/peer_input.rs)
+cover peer input, competing writes and tool settlement with and without
+persistent provider state. The TUI owns transcript layout, native scrollback
+and sidebar polling in both hosts. The runtime resolves standalone MCP
+server availability without scanning unrelated skills. [Catalog tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-runtime/src/plugin_catalog_tests.rs)
+cover active snapshots, enabled plugin servers and concurrent plugin updates.
+Desktop owns the event cursor and the bounded cache of open conversations.
+[Desktop startup tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/managed-startup.spec.ts)
+exercise delayed delivery, switching threads, archive and search during
+refresh. [Active shell tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/active-shells.spec.ts)
+check that a late stop reply cannot reopen a finished shell. These changes
+preserve the public transport and SDK interfaces.
 
 The [CLI acceptance suite](https://github.com/obscuritylabs/Colossus/tree/main/crates/colossus-cli/tests/approval_smoke/code_mode)
 checks external effects across restarts and compares the three interfaces on

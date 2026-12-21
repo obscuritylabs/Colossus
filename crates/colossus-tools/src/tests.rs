@@ -7,6 +7,33 @@ use colossus_contracts::{
 use sha2::{Digest as _, Sha256};
 
 #[test]
+fn registry_lookups_and_repeated_validation_share_one_immutable_schema() {
+    let registry =
+        StaticToolRegistry::builtins(&["echo".into(), "filesystem.read".into()]).unwrap();
+    assert!(registry.spec("Echo").is_none());
+    for spec in registry.list_specs() {
+        assert_eq!(registry.spec(&spec.name), Some(spec));
+    }
+    let mut call = ToolCall {
+        call_id: "test".into(),
+        name: "echo".into(),
+        arguments: json!({"text":"hello"}),
+    };
+    let mut returned = registry.validate(&call).unwrap();
+    returned.input_schema = json!({});
+    call.arguments = json!({"text":42});
+    assert!(matches!(
+        registry.validate(&call),
+        Err(ToolError::InvalidArguments { .. })
+    ));
+    call.arguments = json!({"text":"hello"});
+    assert_eq!(
+        registry.validate(&call).unwrap(),
+        registry.spec("echo").unwrap()
+    );
+}
+
+#[test]
 fn schedule_schema_keeps_task_workflow_and_timing_choices_exclusive() {
     let registry = StaticToolRegistry::builtins(&["workflow.schedule.create".into()]).unwrap();
     let task = json!({"schedule_id":"briefing","workflow_id":"","expected_hash":"","inputs":{},"cadence_seconds":0,"calendar":{"timezone":"America/New_York","time":"09:00","weekdays":[1]},"task":{"name":"Briefing","instructions":"Review procurement.","options":{"reasoning_effort":"high"}},"starts_at":"2026-10-05T13:00:00Z","misfire_policy":"fire_once","enabled":true,"idempotency_key":"task"});

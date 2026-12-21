@@ -290,8 +290,18 @@ isolated Code Mode workspace. A container running a worker must itself support
 the native sandbox and expose the installed files read-only at the configured
 paths.
 
-Use the [workspace interpreter installer](https://github.com/obscuritylabs/Colossus/blob/main/scripts/install-workspace-runtime.py)
-from the matching Colossus release source with a trusted Python 3.10 or newer.
+From an empty, operator-controlled directory outside your projects, export
+the installer included in your CLI. This offline command creates
+`install-workspace-runtime.py`. It refuses to replace an existing file and
+does not start a worker, download interpreters or change sandbox permissions.
+
+```text
+colossus config export-runtime-installer .
+```
+
+Use a trusted Python 3.10 or newer to run the exported script. If your CLI
+predates the export command, use `scripts/install-workspace-runtime.py` from
+the matching Colossus release source when available.
 The script pins Node.js 24.24.0 and CPython 3.12.16 from Astral's 20261211
 standalone builds for x64 and Arm64 Windows, glibc Linux and macOS. Choose
 an operator-controlled directory outside all projects and writable sandbox
@@ -320,7 +330,10 @@ installation, run with `both --sources` on the target to list archive URLs and
 checksums, transfer those exact files using their original filenames, then
 add `--archives` followed by the local archive directory. The installer checks
 each archive's SHA-256 before extracting the interpreter, libraries and
-notices. It omits npm and pip and leaves the worker configuration unchanged.
+notices. With `both`, it stages and verifies both packages before publishing
+either one. If a download or archive check fails, correct the source and
+repeat the command. The installer refuses to replace an existing package.
+It omits npm and pip and leaves the worker configuration unchanged.
 
 1. Select `workspace-development` with `native` or `windows_job`. Add the
    exact paths from `grants.json` to the worker's existing
@@ -340,9 +353,11 @@ notices. It omits npm and pip and leaves the worker configuration unchanged.
 3. For Windows Node scripts, put `--preserve-symlinks --preserve-symlinks-main`
    before the script filename to support path resolution under AppContainer.
    Check the flags in the approval. These options change module identity.
-   Default child-process isolation for `node --test` is unsupported in this
-   environment. Use `--test-isolation=none` only when running the tests in
-   one process is appropriate.
+   Avoid Node helpers that pipe a child process's input or output. They can
+   hang in the Windows sandbox, including the default `node --test` runner.
+   Use `--test-isolation=none` only when the tests can share one process.
+   If the worker reports an unknown outcome, check the effects before
+   repeating the command.
 
 The executable path includes a digest covering the installed files.
 The local process adapter checks the digest after approval and before

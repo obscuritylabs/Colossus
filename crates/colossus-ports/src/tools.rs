@@ -125,6 +125,11 @@ pub trait ToolRegistry: Send + Sync {
     /// Stable sorted active specifications.
     fn list_specs(&self) -> Vec<ToolSpec>;
 
+    /// Look up an active specification by exact name. This does not authorize a call.
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        self.list_specs().into_iter().find(|spec| spec.name == name)
+    }
+
     /// Resolve and validate one call before policy evaluation.
     fn validate(&self, call: &ToolCall) -> Result<ToolSpec, ToolError>;
 }

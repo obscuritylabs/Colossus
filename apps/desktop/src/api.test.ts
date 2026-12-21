@@ -61,6 +61,7 @@ import {
   managedMcpOAuthStatus,
   listWorkspaceDirectory,
   listRuns,
+  listSetupPackages,
   listThreads,
   getActivityStatistics,
   listSessionActivity,
@@ -109,6 +110,24 @@ describe("desktop API target routing", () => {
     tauri.invoke.mockReset();
     tauri.invoke.mockResolvedValue(undefined);
     tauri.channels.length = 0;
+  });
+
+  it("shares a setup read until dispatch but never reuses a pending reply", async () => {
+    let release!: () => void;
+    const pending = new Promise<never[]>((resolve) => {
+      release = () => resolve([]);
+    });
+    tauri.invoke.mockReturnValueOnce(pending).mockResolvedValueOnce([]);
+    const first = listSetupPackages();
+    expect(listSetupPackages()).toBe(first);
+    await Promise.resolve();
+
+    const recent = listSetupPackages();
+    expect(recent).not.toBe(first);
+    await expect(recent).resolves.toEqual([]);
+    release();
+    await expect(first).resolves.toEqual([]);
+    expect(tauri.invoke).toHaveBeenCalledTimes(2);
   });
 
   it("keeps Always On writes bound to the reviewed target, epoch and revision", async () => {
@@ -455,15 +474,85 @@ describe("desktop API target routing", () => {
     };
     const handleEvent = vi.fn();
 
-    await watchRun("target-opaque-9", request, handleEvent);
+    const watching = watchRun("target-opaque-9", request, handleEvent);
 
     expect(tauri.channels).toHaveLength(1);
-    expect(tauri.channels[0]?.onmessage).toBe(handleEvent);
+    const complete = { type: "complete", runId: request.runId };
+    tauri.channels[0]?.onmessage?.(complete);
+    await watching;
+    expect(handleEvent).toHaveBeenCalledWith(complete);
     expect(tauri.invoke).toHaveBeenCalledWith("watch_run", {
       targetId: "target-opaque-9",
       request,
       onEvent: tauri.channels[0],
     });
+  });
+
+  it("waits for ordered channel delivery after the watch command resolves", async () => {
+    const handler = vi.fn();
+    const finished = vi.fn();
+    const request = { runId: "large", afterSequence: 0 };
+    const watch = watchRun("target", request, handler).then(finished);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finished).not.toHaveBeenCalled();
+    const update = {
+      type: "update",
+      update: {
+        runId: "large",
+        sequence: 1,
+        update: { type: "output_delta", delta: "x".repeat(9000) },
+      },
+    };
+    const complete = { type: "complete", runId: "large" };
+    tauri.channels[0]?.onmessage?.(update);
+    tauri.channels[0]?.onmessage?.(complete);
+    await watch;
+    tauri.channels[0]?.onmessage?.(update);
+    expect(handler.mock.calls).toEqual([[update], [complete]]);
+    expect(finished).toHaveBeenCalledOnce();
+  });
+
+  it("bounds missing channel completion after successful invocation only", async () => {
+    vi.useFakeTimers();
+    try {
+      const request = { runId: "run", afterSequence: 0 };
+      const handler = vi.fn();
+      let release!: () => void;
+      tauri.invoke.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const watch = watchRun("target", request, handler);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(vi.getTimerCount()).toBe(0);
+      const failed = expect(watch).rejects.toMatchObject({
+        detail: {
+          code: "watch_delivery_timeout",
+          retryable: true,
+          outcomeUnknown: false,
+        },
+      });
+      release();
+      await vi.runAllTimersAsync();
+      await failed;
+      tauri.channels[0]?.onmessage?.({ type: "complete", runId: "run" });
+      expect(handler).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("propagates a rejected watch immediately and releases the failed channel", async () => {
+    tauri.invoke.mockRejectedValueOnce(new Error("private transport detail"));
+    const handler = vi.fn();
+    await expect(
+      watchRun("target", { runId: "failed", afterSequence: 0 }, handler),
+    ).rejects.toMatchObject({ detail: { code: "desktop_request_failed" } });
+    tauri.channels[0]?.onmessage?.({ type: "complete", runId: "failed" });
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("uses null only for the intentional default-target connection path", async () => {

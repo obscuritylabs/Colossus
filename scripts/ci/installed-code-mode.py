@@ -1,13 +1,71 @@
 """Exercise code-mode interfaces using the installed CLI and a local provider."""
+import argparse
 import hashlib
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 from threading import Thread
+
+
+def export_installer(binary, directory):
+    """Check that an installed binary carries the matching offline installer."""
+    empty_path = directory / "empty-path"
+    empty_path.mkdir()
+    home = directory / "unused-home"
+    env = {**os.environ, "PATH": str(empty_path), "COLOSSUS_HOME": str(home)}
+    command = [binary, "--output", "json", "config", "export-runtime-installer", directory]
+    installer = directory / "install-workspace-runtime.py"
+    invalid = subprocess.run([*command, "--tool-interface", "direct"], cwd=directory,
+                             env=env, capture_output=True, timeout=30)
+    if invalid.returncode == 0 or installer.exists():
+        raise RuntimeError("installer export accepted a run-only option")
+    # macOS volumes may reject the name before it can reach the CLI.
+    if sys.platform.startswith("linux"):
+        invalid_dir = directory / os.fsdecode(b"invalid-\xff")
+        invalid_dir.mkdir()
+        invalid = subprocess.run([*command[:-1], invalid_dir], cwd=directory, env=env,
+                                 capture_output=True, timeout=30)
+        if invalid.returncode == 0 or any(invalid_dir.iterdir()):
+            raise RuntimeError("installer export wrote an unreportable path")
+    result = subprocess.run(command, cwd=directory, env=env, check=True, capture_output=True,
+                            encoding="utf-8", timeout=30)
+    if Path(json.loads(result.stdout)["installer_path"]) != installer or home.exists():
+        raise RuntimeError("installer export used runtime state or reported the wrong destination")
+    source = Path(__file__).resolve().parents[1] / installer.name
+    if installer.read_bytes() != source.read_bytes():
+        raise RuntimeError("packaged workspace installer differs from the release source")
+    sources = subprocess.run([sys.executable, "-IB", installer, "both", "--sources"],
+                             cwd=directory, check=True, capture_output=True, encoding="utf-8", timeout=30)
+    lines = sources.stdout.splitlines()
+    if len(lines) != 2 or any(not re.fullmatch(r"[0-9a-f]{64}  https://\S+", line) for line in lines):
+        raise RuntimeError("installer did not report both pinned archives")
+    existing = empty_path / installer.name
+    existing.write_bytes(b"operator-owned file")
+    retry = subprocess.run([*command[:-1], empty_path], cwd=directory, env=env,
+                           capture_output=True, timeout=30)
+    if retry.returncode == 0 or existing.read_bytes() != b"operator-owned file":
+        raise RuntimeError("installer export replaced an existing file")
+    print("workspace installer: matching offline copy, sources and no-overwrite check verified")
+    return installer
+
+
+def install_archives(installer, archives):
+    """Optionally test the exported installer using previously downloaded archives."""
+    command = [sys.executable, "-IB", installer, "both", "--archives", archives,
+               "--root", installer.parent / "runtimes"]
+    if os.name == "nt":
+        command.append("--windows-appcontainer-read")
+    result = subprocess.run(command, cwd=installer.parent, check=True, capture_output=True,
+                            encoding="utf-8", timeout=180)
+    sandbox = json.loads(result.stdout)["sandbox"]
+    if len(sandbox["executables"]) != 2:
+        raise RuntimeError("expected both interpreter grants from the exported installer")
+    return sandbox
 
 
 def runtime_cells(runtime):
@@ -40,10 +98,31 @@ def runtime_cells(runtime):
     options = {"op": "workspace", "target": "isolated"}
     checks = [({**options, "file": {"action": "writeText", "path": path, "content": text}},
                {"exit_code": 0}) for path, text in payloads.items()]
-    checks.extend([
+    checks.append(
         ({**options, "argv": argv, "justification": "Check the installed workspace interpreter."},
          {"exit_code": 0, "stdout": version + os.linesep if name != "node" else version + "\n",
-          "stderr": "", "truncated": False}),
+          "stderr": "", "truncated": False})
+    )
+    if os.name == "nt" and name == "node":
+        # The Windows worker cannot service Node's default piped child stdio.
+        # Exercise the documented opt-in path and verify the test actually ran.
+        test = "src/value.test.cjs"
+        source = (
+            "const fs = require('node:fs');\n"
+            "require('node:test')('value', () => {\n"
+            "  require('node:assert/strict').equal(fs.readFileSync('result.txt', 'utf8'), 'verified-42');\n"
+            "  fs.writeFileSync('tested.txt', 'passed');\n"
+            "});\n"
+        )
+        test_argv = [name, *flags, "--test", "--test-isolation=none",
+                     "--test-reporter=tap", "--test-reporter-destination=report.tap", test]
+        checks.extend([
+            ({**options, "file": {"action": "writeText", "path": test, "content": source}}, {"exit_code": 0}),
+            ({**options, "argv": test_argv, "justification": "Run the isolated helper's single-process test."},
+             {"exit_code": 0, "stdout": "", "stderr": "", "truncated": False}),
+            ({**options, "file": {"action": "readText", "path": "tested.txt"}}, {"text": "passed"}),
+        ])
+    checks.extend([
         ({**options, "file": {"action": "readText", "path": "result.txt"}}, {"text": output}),
         ({**options, "file": {"action": "exportFile", "from": "result.txt", "to": "published-helper"}},
          {"bytes": len(output), "sha256": hashlib.sha256(output.encode()).hexdigest()}),
@@ -242,9 +321,13 @@ def run_profile(binary, directory, mode, target=None, runtime=None, runtime_gran
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: installed-code-mode.py CLI [TRUSTED_RUNTIME_GRANTS.json]")
-    executable = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    runtimes = parser.add_mutually_exclusive_group()
+    runtimes.add_argument("grants", nargs="?", type=Path, help="trusted sandbox grants JSON")
+    runtimes.add_argument("--archives", type=Path, help="test both pinned archives offline")
+    args = parser.parse_args()
+    executable = args.cli.resolve(strict=True)
     # Keep the normal workspace path in the CLI manifest. TemporaryDirectory
     # needs a long-path spelling for cleanup of deeply nested, read-only blobs.
     root = Path.cwd()
@@ -252,6 +335,7 @@ if __name__ == "__main__":
     if os.name == "nt":
         temp_root = "\\\\?\\UNC\\" + temp_root[2:] if temp_root.startswith("\\\\") else "\\\\?\\" + temp_root
     with tempfile.TemporaryDirectory(prefix="cm-", dir=temp_root) as tmp:
+        installer = export_installer(executable, root / Path(tmp).name)
         for profile in ("code-only", "hybrid"):
             run_profile(executable, root / Path(tmp).name / profile, profile)
         for target in ("isolated", "host"):
@@ -259,8 +343,9 @@ if __name__ == "__main__":
         # Keep fixture paths short for Windows installer roots and nested workspace state.
         run_profile(executable, root / Path(tmp).name / "compute", "workspace-only")
         run_profile(executable, root / Path(tmp).name / "work", "workspace-only", "isolated")
-        if len(sys.argv) == 3:
-            config = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8-sig"))["sandbox"]
+        if args.archives or args.grants:
+            config = (install_archives(installer, args.archives.resolve(strict=True))
+                      if args.archives else json.loads(args.grants.read_text(encoding="utf-8-sig"))["sandbox"])
             grants = config["executables"]
             if not 1 <= len(grants) <= 2:
                 raise ValueError("expected one or two installed interpreter paths")

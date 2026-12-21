@@ -237,6 +237,51 @@ async function startRecording(page: import("@playwright/test").Page) {
     .click();
 }
 
+test("opening agent inboxes stops capture when the composer disappears", async ({
+  page,
+}) => {
+  await page.goto("/?fixture=operations-studio");
+  await startRecording(page);
+  await expect(page.getByText("Listening", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Inboxes", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Agent inboxes" }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { dictationFixture: { active: boolean } })
+            .dictationFixture.active,
+      ),
+    )
+    .toBe(false);
+});
+
+test("the first dictated send after archiving from Activity keeps the controls visible", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto("/?fixture=plan-workflow&view=activity");
+  await expect(page.locator(".work-composer-dock")).toHaveCount(0);
+  const title = "Plan the Desktop release workflow";
+  await page
+    .getByRole("button", { name: "Thread actions for " + title })
+    .click();
+  await page.getByRole("menuitem", { name: "Archive " + title }).click();
+  const prompt = page.getByRole("textbox", { name: "Prompt", exact: true });
+  await startRecording(page);
+  await expect(prompt).toHaveValue("Check Linux");
+  await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+  await expect(page.locator(".conversation-timeline")).toContainText(
+    "Showcase response",
+  );
+  await expect(prompt).toHaveValue("Next turn");
+  await expect(
+    page.getByRole("button", { name: "Stop dictation", exact: true }),
+  ).toBeVisible();
+});
+
 test("settings unlock after a composer recording finishes shutting down", async ({
   page,
 }) => {

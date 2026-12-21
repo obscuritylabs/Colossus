@@ -4,6 +4,7 @@ import {
   MAX_PRESENTED_ARTIFACTS,
   MAX_PRESENTED_WORK_ITEMS,
   agentRoleLabel,
+  createRecentWorkSelector,
   presentRunStatus,
   safeDisplayLabel,
   selectRecentWork,
@@ -53,7 +54,6 @@ function viewFixture(updates: RunUpdate[], run = BASE_RUN): RunView {
     localPrompt: null,
     output: "",
     updates,
-    seenSequences: new Set(updates.map(({ sequence }) => sequence)),
     lastSequence: updates.at(-1)?.sequence ?? 0,
     pendingInteractions: [],
     usage: null,
@@ -125,6 +125,31 @@ describe("selectRecentWork", () => {
   const today = new Date(2026, 6, 20, 12, 0, 0).toISOString();
   const yesterday = new Date(2026, 6, 19, 12, 0, 0).toISOString();
   const earlier = new Date(2026, 6, 15, 12, 0, 0).toISOString();
+
+  it("reuses unchanged summaries across pages without caching pins, search or edits", () => {
+    const select = createRecentWorkSelector();
+    const run = runFixture({});
+    const next = runFixture({ ...run, runId: "other", sessionId: "other" });
+    const first = select([run])[0]!.items[0];
+    const pinned = select([run, next], {
+      pinnedSessionIds: new Set([run.sessionId]),
+    }).find((group) => group.key === "pinned");
+    expect(pinned?.items[0]).toBe(first);
+    expect(select([run], { query: "missing title" })).toEqual([]);
+    const changed = {
+      ...run,
+      title: "New title",
+      status: "completed" as const,
+    };
+    expect(select([changed])[0]?.items[0]).toMatchObject({
+      title: "New title",
+      status: "completed",
+    });
+    expect(select([next, run])[0]?.items.map((item) => item.runId)).toEqual([
+      next.runId,
+      run.runId,
+    ]);
+  });
 
   it("groups runs as work without manufacturing session labels", () => {
     const groups = selectRecentWork(

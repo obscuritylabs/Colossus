@@ -501,7 +501,7 @@ impl Runtime {
 
     /// List safe metadata for explicitly configured MCP servers.
     pub fn mcp_servers(&self) -> Result<Vec<McpServerSummary>, RuntimeError> {
-        Ok(self.plugin_catalog.capture()?.mcp_executor()?.servers())
+        self.plugin_catalog.mcp_server_summaries()
     }
 
     /// Return the configured loopback port for an interactive MCP OAuth login.

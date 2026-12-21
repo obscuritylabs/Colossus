@@ -105,8 +105,21 @@ interface StartupFixture {
   sendStarting(): void;
   historyTargets: string[];
   runReads: string[];
+  watchRequests: { runId: string; afterSequence: number }[];
+  delayedRun?: string;
+  finishRead?: () => void;
+  finishWatch?: () => void;
+  searches: string[];
+  finishPage?: () => void;
+  delayNextHistory?: boolean;
+  finishHistory?: () => void;
+  archivedRun?: string;
+  completedAnswer?: string;
+  dictationAborts: number;
+  createRequests: number;
   sessionReads: (string | null)[];
   rebuilding: boolean;
+  disconnected?: boolean;
   threadCount: number;
   statusPolls: number;
 }
@@ -129,6 +142,10 @@ async function openStartup(
       const fixture: StartupFixture = {
         historyTargets: [],
         runReads: [],
+        watchRequests: [],
+        searches: [],
+        dictationAborts: 0,
+        createRequests: 0,
         sessionReads: [],
         rebuilding: false,
         threadCount: 1,
@@ -156,7 +173,19 @@ async function openStartup(
         finishedAt: null,
         lastSequence: 1,
         pendingInteractionCount: 0,
-        terminal: null,
+        terminal: fixture.completedAnswer
+          ? {
+              type: "result",
+              result: {
+                output: fixture.completedAnswer,
+                profile: "default",
+                modelProfile: "default",
+                providerProfile: "default",
+                model: "fixture",
+                elapsedSeconds: 1,
+              },
+            }
+          : null,
         etag: "1",
         archived: false,
       });
@@ -182,7 +211,32 @@ async function openStartup(
             }
             if (command === "desktop_status") {
               fixture.statusPolls++;
+              if (fixture.disconnected)
+                return {
+                  ...current,
+                  connection: { ...current.connection, state: "disconnected" },
+                };
               return current;
+            }
+            if (command === "dictation_status")
+              return {
+                enabled: true,
+                model: "Tiny English",
+                spokenPunctuation: true,
+              };
+            if (command === "start_dictation") return "capture";
+            if (command === "poll_dictation")
+              return [{ type: "state", phase: "recording" }];
+            if (
+              command === "control_dictation" &&
+              (args.request as { action: string }).action === "abort"
+            ) {
+              fixture.dictationAborts++;
+              return [{ type: "state", phase: "stopped" }];
+            }
+            if (command === "create_run") {
+              fixture.createRequests++;
+              if ((args.request as { branch?: unknown }).branch) return head(2);
             }
             if (command === "list_threads") {
               fixture.historyTargets.push(String(args.targetId));
@@ -197,16 +251,31 @@ async function openStartup(
               const { pageToken } = args.request as { pageToken: string };
               const offset = Number(pageToken);
               const end = Math.min(fixture.threadCount, offset + 100);
+              const runs = Array.from({ length: end - offset }, (_, i) =>
+                head(offset + i + 1),
+              ).filter((run) => run.runId !== fixture.archivedRun);
+              if (fixture.delayNextHistory) {
+                fixture.delayNextHistory = false;
+                await new Promise<void>((resolve) => {
+                  fixture.finishHistory = resolve;
+                });
+              }
               return {
-                runs: Array.from({ length: end - offset }, (_, i) =>
-                  head(offset + i + 1),
-                ),
+                runs,
                 nextPageToken: end < fixture.threadCount ? String(end) : "",
               };
+            }
+            if (command === "archive_thread") {
+              fixture.archivedRun = (args.request as { runId: string }).runId;
+              return null;
             }
             if (command === "get_run") {
               const { runId } = args.request as { runId: string };
               fixture.runReads.push(runId);
+              if (fixture.delayedRun === runId)
+                await new Promise<void>((resolve) => {
+                  fixture.finishRead = resolve;
+                });
               return {
                 run: head(Number(runId.slice(4))),
                 pendingInteractions: [],
@@ -220,7 +289,58 @@ async function openStartup(
                 nextPageToken: "",
               };
             }
-            if (command === "watch_run") return new Promise(() => {});
+            if (command === "watch_run") {
+              const { runId, afterSequence } = args.request as {
+                runId: string;
+                afterSequence: number;
+              };
+              fixture.watchRequests.push({ runId, afterSequence });
+              const channel = args.onEvent as {
+                onmessage(event: unknown): void;
+              };
+              // A large message can arrive on the ordered channel after invoke resolves.
+              fixture.finishWatch = () => {
+                channel.onmessage({
+                  type: "update",
+                  update: {
+                    runId,
+                    sequence: 1,
+                    createdAt: "2026-11-18T00:00:00Z",
+                    update: {
+                      type: "output_delta",
+                      delta: "Delayed answer from " + runId,
+                    },
+                  },
+                });
+                channel.onmessage({ type: "complete", runId });
+              };
+              return null;
+            }
+            if (command === "search_space_threads") {
+              const { query, cursor } = args.request as {
+                query: string;
+                cursor: string;
+              };
+              fixture.searches.push(query + cursor);
+              if (cursor)
+                await new Promise<void>((resolve) => {
+                  fixture.finishPage = resolve;
+                });
+              return {
+                results: [
+                  {
+                    ...head(cursor ? 2 : 1),
+                    title: query + (cursor ? " old page" : " match"),
+                    targetId: "local-workspace",
+                    spaceId: "local-workspace",
+                    spaceName: "Saved workspace",
+                    threadArchived: false,
+                    attention: false,
+                  },
+                ],
+                nextCursor: query === "first" && !cursor ? "-next" : "",
+              };
+            }
             if (command === "desktop_release_metadata")
               return { channel: "development" };
             if (command === "plugin:event|listen") return ++callbackId;
@@ -282,6 +402,317 @@ test("the sidebar lists 100 threads in one read and opens only the selected hist
   expect(await page.evaluate(() => window.managedStartup.runReads)).toEqual([
     "run-1",
   ]);
+});
+
+test("a recovered answer suggests a next prompt only while the draft is empty", async ({
+  page,
+}) => {
+  await openStartup(page, "ready");
+  await expect(historyRow(page)).toBeVisible();
+  await page.evaluate(() => {
+    window.managedStartup.completedAnswer = "Next steps:\n- Review the report.";
+  });
+  await historyRow(page).press("Enter");
+  const prompt = page.getByRole("textbox", { name: "Prompt", exact: true });
+  const suggestion = page.getByRole("button", {
+    name: /Next Review the report Tab/,
+  });
+  await expect(suggestion).toBeVisible();
+  await prompt.fill("x");
+  await expect(suggestion).toHaveCount(0);
+  await prompt.fill("");
+  await expect(suggestion).toBeVisible();
+  await prompt.press("Tab");
+  await expect(prompt).toHaveValue("Review the report");
+  await expect(suggestion).toHaveCount(0);
+  expect(await page.evaluate(() => window.managedStartup.createRequests)).toBe(
+    0,
+  );
+});
+
+test("search navigation and archiving the selected thread stop dictation", async ({
+  page,
+}) => {
+  await openStartup(page);
+  await page.evaluate(() => {
+    window.managedStartup.threadCount = 2;
+    window.managedStartup.finish("ready");
+  });
+  const sidebar = page.locator(".work-sidebar");
+  await sidebar
+    .getByRole("button", { name: /^Recovered thread 2 Execute/ })
+    .press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.sessionReads))
+    .toEqual(["thread-2"]);
+  const start = page.getByRole("button", {
+    name: "Start dictation",
+    exact: true,
+  });
+  const listen = async () => {
+    await start.press("Enter");
+    await page.clock.runFor(300);
+    await expect(page.getByText("Listening", { exact: true })).toBeVisible();
+  };
+  const aborts = () =>
+    page.evaluate(() => window.managedStartup.dictationAborts);
+  await listen();
+  await sidebar.getByRole("searchbox", { name: "Search threads" }).fill("find");
+  await page.clock.runFor(250);
+  await sidebar.getByRole("button", { name: /^find match/ }).press("Enter");
+  await expect.poll(aborts).toBe(1);
+  await listen();
+  const archive = async (title: string) => {
+    await sidebar
+      .getByRole("button", { name: "Thread actions for " + title })
+      .press("Enter");
+    await page
+      .getByRole("menuitem", { name: "Archive " + title })
+      .press("Enter");
+  };
+  await archive("Recovered thread 2");
+  await expect(
+    sidebar.getByRole("button", { name: /^Recovered thread 2 Execute/ }),
+  ).toHaveCount(0);
+  expect(await aborts()).toBe(1);
+  await archive("Recovered conversation");
+  await expect.poll(aborts).toBe(2);
+  await expect(start).toBeVisible();
+});
+
+test("a delayed reply survives reopening without replaying a complete run", async ({
+  page,
+}) => {
+  await openStartup(page, "ready");
+  await historyRow(page).press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.watchRequests))
+    .toEqual([{ runId: "run-1", afterSequence: 0 }]);
+  await page.evaluate(() => window.managedStartup.finishWatch!());
+  const answer = page
+    .locator(".conversation-timeline")
+    .getByText("Delayed answer from run-1");
+  await expect(answer).toBeVisible();
+  await historyRow(page).press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.sessionReads))
+    .toEqual(["thread-1", "thread-1"]);
+  await expect(answer).toHaveCount(1);
+  expect(
+    await page.evaluate(() => ({
+      reads: window.managedStartup.runReads,
+      watches: window.managedStartup.watchRequests,
+    })),
+  ).toEqual({
+    reads: ["run-1", "run-1"],
+    watches: [{ runId: "run-1", afterSequence: 0 }],
+  });
+});
+
+test("a missing final delivery pauses only that watch until the operator resumes", async ({
+  page,
+}) => {
+  await openStartup(page, "external");
+  await page.evaluate(() => window.managedStartup.finish("ready"));
+  await page.clock.runFor(250);
+  await historyRow(page).press("Enter");
+  const watches = () =>
+    page.evaluate(() => window.managedStartup.watchRequests);
+  await expect.poll(watches).toHaveLength(1);
+  await page.clock.runFor(10_100);
+  const paused = page.getByText("Live updates paused");
+  await expect(
+    page.getByText(/The run stream ended before all updates arrived/),
+  ).toBeVisible();
+  await page.clock.runFor(15_000);
+  expect(
+    await page.evaluate(() => window.managedStartup.statusPolls),
+  ).toBeGreaterThanOrEqual(4);
+  expect(await watches()).toHaveLength(1);
+  await expect(paused).toBeVisible();
+  await page
+    .getByRole("button", { name: "Resume", exact: true })
+    .press("Enter");
+  await expect.poll(watches).toHaveLength(2);
+  await page.evaluate(() => window.managedStartup.finishWatch!());
+  await expect(paused).toBeHidden();
+  await expect(
+    page
+      .locator(".conversation-timeline")
+      .getByText("Delayed answer from run-1"),
+  ).toBeVisible();
+});
+
+test("an Aside resumes after reconnecting while the thread index rebuilds", async ({
+  page,
+}) => {
+  await openStartup(page, "ready");
+  await historyRow(page).press("Enter");
+  const watches = () =>
+    page.evaluate(() => window.managedStartup.watchRequests);
+  await expect.poll(watches).toHaveLength(1);
+  await page.evaluate(() => window.managedStartup.finishWatch!());
+  await expect(page.locator(".conversation-timeline")).toContainText(
+    "Delayed answer from run-1",
+  );
+  await page
+    .getByRole("button", { name: "Open tools", exact: true })
+    .press("Enter");
+  await page.getByRole("menuitemradio", { name: /^Aside/ }).press("Enter");
+  const prompt = page.getByRole("textbox", {
+    name: "Aside message",
+    exact: true,
+  });
+  await prompt.fill("Check one thing");
+  await prompt.press("Enter");
+  await expect.poll(watches).toHaveLength(2);
+  await page.evaluate(() => {
+    window.managedStartup.disconnected = true;
+  });
+  await page.clock.fastForward(5_000);
+  await expect(
+    page.getByRole("button", { name: "Retry connection" }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    window.managedStartup.disconnected = false;
+    window.managedStartup.rebuilding = true;
+  });
+  await page.clock.fastForward(5_000);
+  const indexing = page.getByText(
+    "Updating the thread index. History will refresh automatically.",
+  );
+  await expect(indexing).toBeVisible();
+  await page.evaluate(() => {
+    window.managedStartup.rebuilding = false;
+  });
+  await page.clock.fastForward(3_000);
+  await expect(indexing).toBeHidden();
+  await expect.poll(watches).toEqual([
+    { runId: "run-1", afterSequence: 0 },
+    { runId: "run-2", afterSequence: 0 },
+    { runId: "run-2", afterSequence: 0 },
+  ]);
+  await page.evaluate(() => window.managedStartup.finishWatch!());
+  await expect(page.getByText("Delayed answer from run-2")).toBeVisible();
+});
+
+test("a slow read of the previous thread cannot start another replay", async ({
+  page,
+}) => {
+  await openStartup(page);
+  await page.evaluate(() => {
+    window.managedStartup.threadCount = 2;
+    window.managedStartup.delayedRun = "run-1";
+    window.managedStartup.finish("ready");
+  });
+  await historyRow(page).press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => Boolean(window.managedStartup.finishRead)))
+    .toBe(true);
+  await page
+    .locator(".work-sidebar")
+    .getByRole("button", { name: /^Recovered thread 2 Execute/ })
+    .press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.sessionReads))
+    .toEqual(["thread-2"]);
+  await page.evaluate(() => {
+    window.managedStartup.finishRead!();
+    window.managedStartup.finishWatch!();
+  });
+  await expect(page.locator(".conversation-timeline")).toContainText(
+    "Delayed answer from run-2",
+  );
+  expect(
+    await page.evaluate(() => window.managedStartup.watchRequests),
+  ).toEqual([{ runId: "run-2", afterSequence: 0 }]);
+  expect(await page.evaluate(() => window.managedStartup.sessionReads)).toEqual(
+    ["thread-2"],
+  );
+});
+
+test("status refreshes and an old search page leave the new search alone", async ({
+  page,
+}) => {
+  await openStartup(page, "ready");
+  const sidebar = page.locator(".work-sidebar");
+  const query = sidebar.getByRole("searchbox", { name: "Search threads" });
+  await expect(historyRow(page)).toBeVisible();
+  await query.fill("first");
+  await page.clock.runFor(250);
+  await expect(sidebar).toContainText("first match");
+  await sidebar.getByRole("button", { name: "More results" }).press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => Boolean(window.managedStartup.finishPage)))
+    .toBe(true);
+  await query.fill("second");
+  await page.clock.runFor(250);
+  await expect(sidebar).toContainText("second match");
+  await page.evaluate(() => window.managedStartup.finishPage!());
+  await page.clock.runFor(5500);
+  await expect(sidebar).not.toContainText("old page");
+  await expect(sidebar).toContainText("second match");
+  expect(
+    await page.evaluate(() => window.managedStartup.statusPolls),
+  ).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.managedStartup.searches)).toEqual([
+    "first",
+    "first-next",
+    "second",
+  ]);
+  await sidebar.getByRole("button", { name: /^second match/ }).press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.watchRequests))
+    .toEqual([{ runId: "run-1", afterSequence: 0 }]);
+  await page.evaluate(() => window.managedStartup.finishWatch!());
+  await expect(page.locator(".conversation-timeline")).toContainText(
+    "Delayed answer from run-1",
+  );
+});
+
+test("a delayed history poll cannot resurrect an archived thread", async ({
+  page,
+}) => {
+  await openStartup(page);
+  await page.evaluate(() => {
+    window.managedStartup.threadCount = 2;
+    window.managedStartup.finish("ready");
+  });
+  const sidebar = page.locator(".work-sidebar");
+  await sidebar
+    .getByRole("button", { name: /^Recovered thread 2 Execute/ })
+    .press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.managedStartup.watchRequests.length))
+    .toBe(1);
+  await page.evaluate(() => {
+    window.managedStartup.finishWatch!();
+    window.managedStartup.delayNextHistory = true;
+  });
+  await page.clock.runFor(3200);
+  await expect
+    .poll(() =>
+      page.evaluate(() => Boolean(window.managedStartup.finishHistory)),
+    )
+    .toBe(true);
+  await sidebar
+    .getByRole("button", { name: "Thread actions for Recovered conversation" })
+    .press("Enter");
+  await page
+    .getByRole("menuitem", { name: "Archive Recovered conversation" })
+    .press("Enter");
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.managedStartup.historyTargets.length),
+    )
+    .toBe(3);
+  await expect(historyRow(page)).toHaveCount(0);
+  await page.evaluate(() => window.managedStartup.finishHistory!());
+  await page.clock.runFor(3200);
+  await expect(historyRow(page)).toHaveCount(0);
+  await expect(page.locator(".conversation-timeline")).toContainText(
+    "Delayed answer from run-2",
+  );
 });
 
 test("an older journal refreshes after index catch-up without reading run history", async ({

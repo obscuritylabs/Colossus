@@ -95,6 +95,7 @@ const HISTORY_INSERT_CHUNK_LINES: usize = 1_024;
 
 mod agents;
 mod app;
+mod assistant_output;
 pub use app::{sandbox_boundary_acknowledgement_choice, sandbox_boundary_prompt};
 mod branding;
 mod browser;
@@ -163,6 +164,7 @@ use theme_picker::*;
 
 #[cfg(test)]
 use app::*;
+use assistant_output::*;
 use render::*;
 use state::*;
 use terminal::*;

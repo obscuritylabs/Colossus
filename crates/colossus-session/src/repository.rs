@@ -1,10 +1,11 @@
 use super::*;
-use colossus_ports::SessionTurnHistory;
+use colossus_ports::{SessionPreflight, SessionTurnHistory, ToolTurnAdmission};
 
 /// Journal-backed canonical session repository.
 pub struct EventSourcedSessionRepository {
     pub(super) journal: Arc<dyn EventJournal>,
     pub(super) catalog: Option<Arc<dyn SessionCatalog>>,
+    pub(super) settled: write_head::SettledPrefixes,
 }
 
 impl EventSourcedSessionRepository {
@@ -13,6 +14,7 @@ impl EventSourcedSessionRepository {
         Self {
             journal,
             catalog: None,
+            settled: write_head::SettledPrefixes::default(),
         }
     }
 
@@ -36,6 +38,107 @@ impl EventSourcedSessionRepository {
         let envelopes = self.journal.append_batch(events)?;
         self.update_catalog();
         Ok(envelopes)
+    }
+
+    fn commit_messages(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        messages: Vec<SessionMessageAppend>,
+        completion: Option<(&PendingSessionToolTurn, Actor)>,
+        additional_events: Vec<NewEvent>,
+    ) -> Result<Vec<SessionMessage>, StoreError> {
+        let head = self.write_head(session_id)?;
+        if head.pending.as_ref() != completion.as_ref().map(|(pending, _)| *pending) {
+            return Err(StoreError::Adapter(if completion.is_some() {
+                "session pending tool turn changed before completion".into()
+            } else {
+                "session has an unsettled provider tool turn".into()
+            }));
+        }
+        let stream_id = Self::stream(session_id);
+        let first_sequence = u64::try_from(head.messages.saturating_add(1))
+            .map_err(|error| StoreError::Adapter(error.to_string()))?;
+        let first_stream_version = head.version;
+        let mut batch = messages
+            .iter()
+            .enumerate()
+            .map(|(index, append)| {
+                let offset =
+                    u64::try_from(index).map_err(|error| StoreError::Adapter(error.to_string()))?;
+                let sequence = first_sequence.saturating_add(offset);
+                Ok(NewEvent {
+                    event_version: 1,
+                    stream_id: stream_id.clone(),
+                    expected_stream_version: first_stream_version.saturating_add(offset),
+                    classification: EventClassification::Domain,
+                    event_type: MESSAGE_EVENT.into(),
+                    actor: append.actor.clone(),
+                    context: ExecutionContext {
+                        correlation_id: run_id.into(),
+                        session_id: Some(session_id.into()),
+                        run_id: Some(run_id.into()),
+                        ..ExecutionContext::default()
+                    },
+                    payload: json!({
+                        "run_id": run_id,
+                        "sequence": sequence,
+                        "message": append.message,
+                    }),
+                })
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        let last_type = if let Some((pending, actor)) = completion {
+            let completion_offset = u64::try_from(messages.len())
+                .map_err(|error| StoreError::Adapter(error.to_string()))?;
+            batch.push(NewEvent {
+                event_version: 1,
+                stream_id,
+                expected_stream_version: first_stream_version.saturating_add(completion_offset),
+                classification: EventClassification::Domain,
+                event_type: TOOL_TURN_COMPLETED_EVENT.into(),
+                actor,
+                context: ExecutionContext {
+                    correlation_id: run_id.into(),
+                    session_id: Some(session_id.into()),
+                    run_id: Some(run_id.into()),
+                    ..ExecutionContext::default()
+                },
+                payload: serde_json::to_value(pending)
+                    .map_err(|error| StoreError::Adapter(error.to_string()))?,
+            });
+            TOOL_TURN_COMPLETED_EVENT
+        } else {
+            MESSAGE_EVENT
+        };
+        // The last session event precedes any auxiliary receipts in the batch.
+        let settled = batch.len() - 1;
+        batch.extend(additional_events);
+        let expected_envelopes = batch.len();
+        let envelopes = self.append_events(batch)?;
+        if envelopes.len() != expected_envelopes || envelopes[settled].event_type != last_type {
+            return Err(StoreError::Adapter(
+                "session batch append returned an unexpected event batch".into(),
+            ));
+        }
+        self.settled
+            .remember(&envelopes[settled], head.messages + messages.len());
+        messages
+            .into_iter()
+            .zip(envelopes)
+            .enumerate()
+            .map(|(index, (append, envelope))| {
+                let offset =
+                    u64::try_from(index).map_err(|error| StoreError::Adapter(error.to_string()))?;
+                Ok(SessionMessage {
+                    session_id: session_id.into(),
+                    run_id: run_id.into(),
+                    sequence: first_sequence.saturating_add(offset),
+                    message: append.message,
+                    created_at: envelope.occurred_at,
+                })
+            })
+            .collect()
     }
 
     fn update_catalog(&self) {
@@ -201,6 +304,53 @@ impl SessionRepository for EventSourcedSessionRepository {
         reconstruct_summary(self.journal.as_ref(), id, &events).map(Some)
     }
 
+    fn session_preflight(&self, id: &str) -> Result<Option<SessionPreflight>, StoreError> {
+        validate_session_id(id)?;
+        let stream = Self::stream(id);
+        let Some(created) = self.journal.read_stream_from(&stream, 0, 1)?.pop() else {
+            return Ok(None);
+        };
+        if created.event_type != SESSION_EVENT {
+            return Err(StoreError::Verification(format!(
+                "session {id} has no creation event"
+            )));
+        }
+        // Plan recovery needs the most recent assistant even after a batch of
+        // tool results or several user messages. Never use a projection for it.
+        let mut result = SessionPreflight {
+            needs_initial_title: session_title(self.journal.as_ref(), &created, &[])?.is_none(),
+            last_assistant_tool_turn: None,
+        };
+        let mut before = None;
+        loop {
+            let events = self.journal.read_stream_backwards(&stream, before, 8)?;
+            let Some(oldest) = events.last() else { break };
+            if before.is_some_and(|cursor| oldest.stream_version >= cursor) {
+                return Err(StoreError::Verification(
+                    "session preflight cursor did not advance".into(),
+                ));
+            }
+            before = Some(oldest.stream_version);
+            for event in &events {
+                if event.event_type == TITLE_EVENT {
+                    result.needs_initial_title = false;
+                } else if event.event_type == MESSAGE_EVENT {
+                    result.needs_initial_title = false;
+                    let record = message_from_event(self.journal.as_ref(), id, event)?;
+                    if record.message.role == ModelMessageRole::Assistant {
+                        result.last_assistant_tool_turn =
+                            colossus_ports::SessionToolTurn::latest(&[record]);
+                        return Ok(Some(result));
+                    }
+                }
+            }
+            if oldest.stream_version == 1 {
+                break;
+            }
+        }
+        Ok(Some(result))
+    }
+
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, StoreError> {
         self.list_catalog(false, limit)
     }
@@ -249,79 +399,7 @@ impl SessionRepository for EventSourcedSessionRepository {
         if messages.is_empty() {
             return Ok(Vec::new());
         }
-        let stream_id = Self::stream(session_id);
-        let events = self.journal.read_stream(&stream_id)?;
-        if events
-            .first()
-            .is_none_or(|event| event.event_type != SESSION_EVENT)
-        {
-            return Err(StoreError::NotFound(format!("session {session_id}")));
-        }
-        if pending_tool_turn_from_events(self.journal.as_ref(), &events)?.is_some() {
-            return Err(StoreError::Adapter(
-                "session has an unsettled provider tool turn".into(),
-            ));
-        }
-        let first_sequence = events
-            .iter()
-            .filter(|event| event.event_type == MESSAGE_EVENT)
-            .count()
-            .saturating_add(1);
-        let first_sequence = u64::try_from(first_sequence)
-            .map_err(|error| StoreError::Adapter(error.to_string()))?;
-        let first_stream_version = events.last().map_or(0, |event| event.stream_version);
-        let mut pending = messages
-            .iter()
-            .enumerate()
-            .map(|(index, append)| {
-                let offset =
-                    u64::try_from(index).map_err(|error| StoreError::Adapter(error.to_string()))?;
-                let sequence = first_sequence.saturating_add(offset);
-                Ok(NewEvent {
-                    event_version: 1,
-                    stream_id: stream_id.clone(),
-                    expected_stream_version: first_stream_version.saturating_add(offset),
-                    classification: EventClassification::Domain,
-                    event_type: MESSAGE_EVENT.into(),
-                    actor: append.actor.clone(),
-                    context: ExecutionContext {
-                        correlation_id: run_id.into(),
-                        session_id: Some(session_id.into()),
-                        run_id: Some(run_id.into()),
-                        ..ExecutionContext::default()
-                    },
-                    payload: json!({
-                        "run_id": run_id,
-                        "sequence": sequence,
-                        "message": append.message,
-                    }),
-                })
-            })
-            .collect::<Result<Vec<_>, StoreError>>()?;
-        let expected_envelopes = messages.len() + additional_events.len();
-        pending.extend(additional_events);
-        let envelopes = self.append_events(pending)?;
-        if envelopes.len() != expected_envelopes {
-            return Err(StoreError::Adapter(
-                "session batch append returned an unexpected event count".into(),
-            ));
-        }
-        messages
-            .into_iter()
-            .zip(envelopes)
-            .enumerate()
-            .map(|(index, (append, envelope))| {
-                let offset =
-                    u64::try_from(index).map_err(|error| StoreError::Adapter(error.to_string()))?;
-                Ok(SessionMessage {
-                    session_id: session_id.into(),
-                    run_id: run_id.into(),
-                    sequence: first_sequence.saturating_add(offset),
-                    message: append.message,
-                    created_at: envelope.occurred_at,
-                })
-            })
-            .collect()
+        self.commit_messages(session_id, run_id, messages, None, additional_events)
     }
 
     fn pending_tool_turn(
@@ -355,25 +433,54 @@ impl SessionRepository for EventSourcedSessionRepository {
         actor: Actor,
         additional_events: Vec<NewEvent>,
     ) -> Result<(), StoreError> {
+        self.begin_tool_turn_after(
+            session_id,
+            pending,
+            actor,
+            ToolTurnAdmission {
+                events: additional_events,
+                required_message_count: None,
+            },
+            None,
+        )
+        .map(|_| ())
+    }
+
+    fn begin_tool_turn_after(
+        &self,
+        session_id: &str,
+        pending: PendingSessionToolTurn,
+        actor: Actor,
+        admission: ToolTurnAdmission,
+        validated_messages: Option<usize>,
+    ) -> Result<Option<Vec<ModelMessage>>, StoreError> {
         validate_session_id(session_id)?;
         validate_pending_tool_turn(&pending)?;
         let stream_id = Self::stream(session_id);
-        let events = self.journal.read_stream(&stream_id)?;
-        if events
-            .first()
-            .is_none_or(|event| event.event_type != SESSION_EVENT)
-        {
-            return Err(StoreError::NotFound(format!("session {session_id}")));
-        }
-        if pending_tool_turn_from_events(self.journal.as_ref(), &events)?.is_some() {
+        let head = self.write_head(session_id)?;
+        if head.pending.is_some() {
             return Err(StoreError::Adapter(
                 "session already has an unsettled provider tool turn".into(),
             ));
         }
+        admission.check_prefix(head.messages)?;
+        if admission
+            .events
+            .iter()
+            .any(|event| event.stream_id == stream_id)
+        {
+            return Err(StoreError::Adapter(
+                "auxiliary tool state cannot advance the session stream".into(),
+            ));
+        }
+        // The optimistic append binds validation to this exact stream version.
+        let refreshed = (validated_messages != Some(head.messages))
+            .then(|| self.checked_tool_prefix(session_id, &pending))
+            .transpose()?;
         let mut batch = vec![NewEvent {
             event_version: 1,
             stream_id,
-            expected_stream_version: events.last().map_or(0, |event| event.stream_version),
+            expected_stream_version: head.version,
             classification: EventClassification::Domain,
             event_type: TOOL_TURN_PENDING_EVENT.into(),
             actor,
@@ -386,9 +493,9 @@ impl SessionRepository for EventSourcedSessionRepository {
             payload: serde_json::to_value(pending)
                 .map_err(|error| StoreError::Adapter(error.to_string()))?,
         }];
-        batch.extend(additional_events);
+        batch.extend(admission.events);
         self.append_events(batch)?;
-        Ok(())
+        Ok(refreshed)
     }
 
     fn complete_tool_turn(
@@ -436,103 +543,13 @@ impl SessionRepository for EventSourcedSessionRepository {
                 "tool-turn messages do not match the pending call ids".into(),
             ));
         }
-        let stream_id = Self::stream(session_id);
-        let events = self.journal.read_stream(&stream_id)?;
-        if events
-            .first()
-            .is_none_or(|event| event.event_type != SESSION_EVENT)
-        {
-            return Err(StoreError::NotFound(format!("session {session_id}")));
-        }
-        if pending_tool_turn_from_events(self.journal.as_ref(), &events)?.as_ref() != Some(pending)
-        {
-            return Err(StoreError::Adapter(
-                "session pending tool turn changed before completion".into(),
-            ));
-        }
-        let first_sequence = u64::try_from(
-            events
-                .iter()
-                .filter(|event| event.event_type == MESSAGE_EVENT)
-                .count()
-                .saturating_add(1),
+        self.commit_messages(
+            session_id,
+            &pending.run_id,
+            messages,
+            Some((pending, actor)),
+            additional_events,
         )
-        .map_err(|error| StoreError::Adapter(error.to_string()))?;
-        let first_stream_version = events.last().map_or(0, |event| event.stream_version);
-        let mut batch = messages
-            .iter()
-            .enumerate()
-            .map(|(index, append)| {
-                let offset =
-                    u64::try_from(index).map_err(|error| StoreError::Adapter(error.to_string()))?;
-                Ok(NewEvent {
-                    event_version: 1,
-                    stream_id: stream_id.clone(),
-                    expected_stream_version: first_stream_version.saturating_add(offset),
-                    classification: EventClassification::Domain,
-                    event_type: MESSAGE_EVENT.into(),
-                    actor: append.actor.clone(),
-                    context: ExecutionContext {
-                        correlation_id: pending.run_id.clone(),
-                        session_id: Some(session_id.into()),
-                        run_id: Some(pending.run_id.clone()),
-                        ..ExecutionContext::default()
-                    },
-                    payload: json!({
-                        "run_id": &pending.run_id,
-                        "sequence": first_sequence.saturating_add(offset),
-                        "message": append.message,
-                    }),
-                })
-            })
-            .collect::<Result<Vec<_>, StoreError>>()?;
-        let completion_offset = u64::try_from(messages.len())
-            .map_err(|error| StoreError::Adapter(error.to_string()))?;
-        batch.push(NewEvent {
-            event_version: 1,
-            stream_id,
-            expected_stream_version: first_stream_version.saturating_add(completion_offset),
-            classification: EventClassification::Domain,
-            event_type: TOOL_TURN_COMPLETED_EVENT.into(),
-            actor,
-            context: ExecutionContext {
-                correlation_id: pending.run_id.clone(),
-                session_id: Some(session_id.into()),
-                run_id: Some(pending.run_id.clone()),
-                ..ExecutionContext::default()
-            },
-            payload: serde_json::to_value(pending)
-                .map_err(|error| StoreError::Adapter(error.to_string()))?,
-        });
-        let expected_envelopes = batch.len().saturating_add(additional_events.len());
-        batch.extend(additional_events);
-        let envelopes = self.append_events(batch)?;
-        let completion = envelopes.get(messages.len()).ok_or_else(|| {
-            StoreError::Adapter("tool-turn append returned no completion marker".into())
-        })?;
-        if completion.event_type != TOOL_TURN_COMPLETED_EVENT
-            || envelopes.len() != expected_envelopes
-        {
-            return Err(StoreError::Adapter(
-                "tool-turn append returned an unexpected event batch".into(),
-            ));
-        }
-        messages
-            .into_iter()
-            .zip(envelopes)
-            .enumerate()
-            .map(|(index, (append, envelope))| {
-                let offset =
-                    u64::try_from(index).map_err(|error| StoreError::Adapter(error.to_string()))?;
-                Ok(SessionMessage {
-                    session_id: session_id.into(),
-                    run_id: pending.run_id.clone(),
-                    sequence: first_sequence.saturating_add(offset),
-                    message: append.message,
-                    created_at: envelope.occurred_at,
-                })
-            })
-            .collect()
     }
 
     fn list_messages(&self, session_id: &str) -> Result<Vec<SessionMessage>, StoreError> {
@@ -557,15 +574,21 @@ impl SessionRepository for EventSourcedSessionRepository {
         {
             return Err(StoreError::NotFound(format!("session {session_id}")));
         }
+        // Preserve verification of historical title updates previously read
+        // during summary reconstruction before every turn.
+        session_title(self.journal.as_ref(), &events[0], &events)?;
         if let Some(pending) = pending_tool_turn_from_events(self.journal.as_ref(), &events)? {
             return Ok(SessionTurnHistory::PendingToolTurn(pending));
         }
-        events
+        let messages = events
             .iter()
             .filter(|event| event.event_type == MESSAGE_EVENT)
             .map(|event| message_from_event(self.journal.as_ref(), session_id, event))
-            .collect::<Result<_, _>>()
-            .map(SessionTurnHistory::Messages)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(tail) = events.last() {
+            self.settled.remember(tail, messages.len());
+        }
+        Ok(SessionTurnHistory::Messages(messages))
     }
 
     fn list_messages_page(

@@ -59,7 +59,6 @@ export function buildImageViewFixture(
   });
   view.lastSequence = sequence;
   view.run.lastSequence = sequence;
-  view.seenSequences = new Set([...view.seenSequences, sequence]);
   return state;
 }
 
@@ -1405,7 +1404,6 @@ The bootstrap path is now **explicit**, recoverable, and covered by focused test
 
 The reviewed patch is ready and waiting for your approval.`,
     updates: updates.slice(-MAX_FEED_ITEMS),
-    seenSequences: new Set(updates.map(({ sequence }) => sequence)),
     lastSequence: selectedRun.lastSequence,
     pendingInteractions: [pendingInteraction],
     usage,
@@ -1892,7 +1890,6 @@ export function buildActivityComparisonFixture(): ChatState {
 
 **Safest high-impact next task:** ask a repository writer to apply the required \`ci:full\` label, then validate the proposal package end-to-end without elevating shell access.`,
     updates,
-    seenSequences: new Set(updates.map(({ sequence }) => sequence)),
     lastSequence: 15,
     pendingInteractions: [],
     usage,
@@ -1996,7 +1993,6 @@ export function buildPlanWorkflowFixture(): ChatState {
 4. Preserve policy prompts, cancellation, audit, and the advanced TUI workflow.
 5. Verify the chat decision card at compact and full widths.`,
     updates,
-    seenSequences: new Set([1, 2]),
     lastSequence: 2,
     pendingInteractions: [],
     usage: {
@@ -2012,7 +2008,19 @@ export function buildPlanWorkflowFixture(): ChatState {
   return {
     activeRunId: runId,
     views: new Map([[runId, view]]),
-    recentRuns: [run],
+    recentRuns: [
+      run,
+      {
+        ...run,
+        runId: "fixture-run-previous",
+        sessionId: "fixture-session-previous",
+        title: "Review prior release",
+        mode: "execute",
+        lastSequence: 0,
+        terminal: null,
+        etag: "fixture-etag-previous",
+      },
+    ],
     nextPageToken: "",
   };
 }

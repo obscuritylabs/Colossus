@@ -1,6 +1,3 @@
-/** @jsxRuntime classic */
-/** @jsx element */
-import { element } from "./browser-jsx";
 import { useEffect, useRef } from "react";
 import { Button } from "@colossus/ui/components/Controls";
 import type { BrowserDiagnostics, BrowserEngine } from "../../browser-api";

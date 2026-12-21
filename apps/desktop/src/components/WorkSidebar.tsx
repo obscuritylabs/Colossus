@@ -18,7 +18,19 @@ import {
   IconTerminal2,
   IconX,
 } from "@tabler/icons-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import {
   WorkspaceNavigation,
   WorkspaceSidebarGroupHeading,
@@ -33,7 +45,7 @@ import {
 import {
   presentRunStatus,
   runModeLabel,
-  selectRecentWork,
+  createRecentWorkSelector,
   shortDateLabel,
   type RecentWorkItem,
 } from "../presenters";
@@ -57,6 +69,7 @@ import type {
   SpaceSummary,
 } from "../types";
 import { isThreadForkDraft } from "../thread-fork";
+import type { HistoryPager } from "../history-pager";
 import { VirtualThreadList } from "./VirtualThreadList";
 import { WorkspaceActivityDialog } from "./ActivityStatistics";
 const ThreadActionsMenu = lazy(() =>
@@ -109,7 +122,7 @@ interface WorkSidebarProps {
   spaceThreadPreviews: ReadonlyMap<string, readonly SpaceSearchResult[]>;
   spaceThreadPreviewBusyIds: ReadonlySet<string>;
   spaceThreadPreviewErrors: ReadonlyMap<string, string>;
-  busy: boolean;
+  history: Pick<HistoryPager, "subscribe" | "isBusy">;
   error: string;
   spaceActionFeedback: SpaceActionFeedback | null;
   hasMore: boolean;
@@ -188,6 +201,122 @@ function searchResultTone(result: SpaceSearchResult): string {
   return presentRunStatus(result.status).tone;
 }
 
+function nearVisibleHistoryEnd(
+  scroller: HTMLElement | null,
+  footer: HTMLElement | null,
+) {
+  if (!scroller || !footer || document.hidden) return false;
+  const bounds = scroller.getBoundingClientRect();
+  if (
+    bounds.right <= 0 ||
+    bounds.left >= window.innerWidth ||
+    bounds.height === 0
+  )
+    return false;
+  const boundary = footer.getBoundingClientRect();
+  return boundary.top <= bounds.bottom + 160 && boundary.bottom >= bounds.top;
+}
+
+type ThreadActions = {
+  onSelect: (run: Run) => void;
+  onRename: (run: Run, title: string) => void;
+  onPin: (run: Run) => void;
+  onArchive: (run: Run) => void;
+  onFork: ((run: Run) => void) | undefined;
+};
+
+const ThreadButtons = memo(function ThreadButtons({
+  run,
+  item,
+  active,
+  pinned,
+  archiving,
+  actionsDisabled,
+  localDisabled,
+  allowFork,
+  enrolledStatus,
+  actions,
+}: {
+  run: Run;
+  item: RecentWorkItem;
+  active: boolean;
+  pinned: boolean;
+  archiving: boolean;
+  actionsDisabled: boolean;
+  localDisabled: boolean;
+  allowFork: boolean;
+  enrolledStatus: string | undefined;
+  actions: RefObject<ThreadActions>;
+}) {
+  const forkDraft = isThreadForkDraft(run);
+  return (
+    <>
+      <button
+        className="work-item shared-workspace-thread-link is-compact"
+        type="button"
+        title={`${item.title}\n${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`}
+        aria-current={active ? "page" : undefined}
+        disabled={actionsDisabled}
+        onClick={() => actions.current.onSelect(run)}
+      >
+        <WorkspaceSidebarThreadContent
+          compact
+          title={item.title}
+          metadata={
+            enrolledStatus ??
+            `${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`
+          }
+          status={
+            <span
+              className={`work-item-state tone-${item.statusTone}`}
+              title={
+                forkDraft ? "Ready for your first message" : item.statusCopy
+              }
+            >
+              {forkDraft ? (
+                <IconGitFork size={14} aria-hidden="true" />
+              ) : (
+                statusIcon(item.statusTone)
+              )}
+              <span className="sr-only">
+                {forkDraft ? "Fork draft" : item.statusLabel}
+              </span>
+            </span>
+          }
+        />
+      </button>
+      <Suspense
+        fallback={
+          <button
+            type="button"
+            className="work-item-action thread-actions-trigger"
+            aria-label={`Thread actions for ${item.title}`}
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-busy="true"
+            disabled
+          >
+            <IconDots size={17} aria-hidden="true" />
+          </button>
+        }
+      >
+        <ThreadActionsMenu
+          run={run}
+          title={item.title}
+          pinned={pinned}
+          disabled={actionsDisabled}
+          localDisabled={localDisabled}
+          archiving={archiving}
+          onRename={() => actions.current.onRename(run, item.title)}
+          onPin={() => actions.current.onPin(run)}
+          onArchive={() => actions.current.onArchive(run)}
+          onFork={!allowFork ? undefined : () => actions.current.onFork?.(run)}
+        />
+      </Suspense>
+    </>
+  );
+});
+
 export function WorkSidebar({
   runs,
   spaces,
@@ -213,7 +342,7 @@ export function WorkSidebar({
   spaceThreadPreviews,
   spaceThreadPreviewBusyIds,
   spaceThreadPreviewErrors,
-  busy,
+  history,
   error,
   spaceActionFeedback,
   hasMore,
@@ -255,6 +384,11 @@ export function WorkSidebar({
   onDrawerOpen,
   onDrawerClose,
 }: WorkSidebarProps) {
+  const busy = useSyncExternalStore(
+    history.subscribe,
+    history.isBusy,
+    history.isBusy,
+  );
   const sidebarRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const workspaceMenuTrigger = useRef<HTMLElement>(null);
@@ -293,33 +427,53 @@ export function WorkSidebar({
   }
   const historyScroll = useRef<HTMLDivElement>(null);
   const historyBoundary = useRef<HTMLDivElement>(null);
-  const [nearHistoryEnd, setNearHistoryEnd] = useState(false);
   const historyTouchY = useRef(0);
-  const historyInputFrame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(historyInputFrame.current), []);
-  function historyInput() {
-    onHistoryScroll?.();
-    cancelAnimationFrame(historyInputFrame.current);
-    historyInputFrame.current = requestAnimationFrame(() => {
-      const boundary = historyBoundary.current?.getBoundingClientRect();
-      const scroll = historyScroll.current?.getBoundingClientRect();
-      if (!boundary || !scroll) return;
-      const near =
-        boundary.top <= scroll.bottom + 160 && boundary.bottom >= scroll.top;
-      setNearHistoryEnd(near);
-      if (
-        near &&
-        hasMore &&
-        !busy &&
-        !error &&
-        !disabled &&
-        connectionState === "connected" &&
-        query.trim() === "" &&
-        threadShelfOpen &&
-        loadRecent
-      )
+  const historyFrame = useRef<number | null>(null);
+  const canLoadHistory =
+    hasMore &&
+    !busy &&
+    !error &&
+    !historyNotice &&
+    !disabled &&
+    connectionState === "connected" &&
+    query.trim() === "" &&
+    threadShelfOpen &&
+    loadRecent;
+  const scheduleHistoryRead = useCallback(() => {
+    if (!canLoadHistory || historyFrame.current !== null) return;
+    historyFrame.current = requestAnimationFrame(() => {
+      historyFrame.current = null;
+      if (nearVisibleHistoryEnd(historyScroll.current, historyBoundary.current))
         onAutoLoadMore?.();
     });
+  }, [canLoadHistory, onAutoLoadMore]);
+
+  useEffect(() => {
+    const boundary = historyBoundary.current;
+    const scroll = historyScroll.current;
+    if (!canLoadHistory || !boundary || !scroll) return;
+    // A single notification can contain both entry and exit during layout.
+    // Use the latest observation and check actual bounds on the next frame.
+    let active = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (active && entries.at(-1)?.isIntersecting) scheduleHistoryRead();
+      },
+      { root: scroll, rootMargin: "160px 0px" },
+    );
+    observer.observe(boundary);
+    return () => {
+      active = false;
+      observer.disconnect();
+      if (historyFrame.current !== null)
+        cancelAnimationFrame(historyFrame.current);
+      historyFrame.current = null;
+    };
+  }, [canLoadHistory, drawerOpen, runs.length, scheduleHistoryRead]);
+
+  function historyInput() {
+    onHistoryScroll?.();
+    scheduleHistoryRead();
   }
   const [expandedSpaceIds, setExpandedSpaceIds] = useState<ReadonlySet<string>>(
     new Set(),
@@ -340,6 +494,7 @@ export function WorkSidebar({
     () => new Map(runs.map((run) => [run.runId, run])),
     [runs],
   );
+  const selectRecentWork = useMemo(createRecentWorkSelector, []);
   const groups = useMemo(() => {
     const recent = selectRecentWork(displayRuns, {
       query: "",
@@ -364,80 +519,15 @@ export function WorkSidebar({
       } as const,
       ...otherGroups,
     ];
-  }, [alwaysOnProfile, displayRuns, pinnedSessionIds, runsById]);
+  }, [
+    alwaysOnProfile,
+    displayRuns,
+    pinnedSessionIds,
+    runsById,
+    selectRecentWork,
+  ]);
   const alwaysOnStatusLabel = alwaysOnProfile?.enabled ? "Enabled" : "Paused";
   const hasRecentGroup = groups.some((group) => group.key === "recent");
-  useEffect(() => {
-    const boundary = historyBoundary.current;
-    const scroll = historyScroll.current;
-    if (
-      !boundary ||
-      !scroll ||
-      query.trim() !== "" ||
-      !threadShelfOpen ||
-      !loadRecent
-    ) {
-      setNearHistoryEnd(false);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setNearHistoryEnd(entry?.isIntersecting === true);
-      },
-      { root: scroll, rootMargin: "160px 0px" },
-    );
-    observer.observe(boundary);
-    return () => observer.disconnect();
-  }, [query, threadShelfOpen, loadRecent, drawerOpen]);
-  useEffect(() => {
-    if (
-      !nearHistoryEnd ||
-      !hasMore ||
-      busy ||
-      error ||
-      historyNotice ||
-      disabled ||
-      connectionState !== "connected" ||
-      query.trim() !== "" ||
-      !threadShelfOpen ||
-      !loadRecent
-    )
-      return;
-    const bounds = historyScroll.current?.getBoundingClientRect();
-    if (
-      !bounds ||
-      bounds.right <= 0 ||
-      bounds.left >= window.innerWidth ||
-      bounds.height === 0
-    )
-      return;
-    // Yield between pages; never run a hidden eager history sweep.
-    const timer = window.setTimeout(() => {
-      const boundary = historyBoundary.current?.getBoundingClientRect();
-      const scroll = historyScroll.current?.getBoundingClientRect();
-      if (
-        boundary &&
-        scroll &&
-        boundary.top <= scroll.bottom + 160 &&
-        boundary.bottom >= scroll.top
-      )
-        onAutoLoadMore?.();
-    }, 40);
-    return () => window.clearTimeout(timer);
-  }, [
-    nearHistoryEnd,
-    hasMore,
-    busy,
-    error,
-    historyNotice,
-    disabled,
-    connectionState,
-    query,
-    threadShelfOpen,
-    loadRecent,
-    drawerOpen,
-    onAutoLoadMore,
-  ]);
   const activeSpaces = spaces.filter((space) => !space.archived);
   const archivedSpaces = spaces.filter((space) => space.archived);
   const selectedSpace = spaces.find(
@@ -451,6 +541,20 @@ export function WorkSidebar({
   const otherSpaces = activeSpaces.filter(
     (space) => space.spaceId !== displayedSpace?.spaceId,
   );
+  // Keep expensive menus stable while other rows stream or the list scrolls.
+  // Only event handlers read the callbacks from the latest committed render.
+  const callbacks: ThreadActions = {
+    onSelect,
+    onRename: beginThreadRename,
+    onPin: onToggleThreadPinned,
+    onArchive: onArchiveThread,
+    onFork: onForkThread,
+  };
+  const threadActions = useRef(callbacks);
+  useLayoutEffect(() => {
+    threadActions.current = callbacks;
+  });
+
   const actionsDisabled = disabled || spaceStartup !== null;
   const searching = query.trim() !== "";
   // These are stable information-architecture destinations, even when the
@@ -1292,7 +1396,6 @@ export function WorkSidebar({
                               const pinned = pinnedSessionIds.has(
                                 run.sessionId,
                               );
-                              const forkDraft = isThreadForkDraft(run);
                               const archiving =
                                 threadLifecycleBusySessionId === run.sessionId;
                               const renaming =
@@ -1368,93 +1471,22 @@ export function WorkSidebar({
                                       </button>
                                     </form>
                                   ) : (
-                                    <>
-                                      <button
-                                        className="work-item shared-workspace-thread-link is-compact"
-                                        type="button"
-                                        title={`${item.title}\n${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`}
-                                        aria-current={
-                                          activeSessionId === run.sessionId
-                                            ? "page"
-                                            : undefined
-                                        }
-                                        disabled={actionsDisabled}
-                                        onClick={() => onSelect(run)}
-                                      >
-                                        <WorkspaceSidebarThreadContent
-                                          compact
-                                          title={item.title}
-                                          metadata={
-                                            group.key === "always-on"
-                                              ? alwaysOnStatusLabel
-                                              : `${forkDraft ? "Draft" : item.modeLabel} · ${item.updatedLabel}`
-                                          }
-                                          status={
-                                            <span
-                                              className={`work-item-state tone-${item.statusTone}`}
-                                              title={
-                                                forkDraft
-                                                  ? "Ready for your first message"
-                                                  : item.statusCopy
-                                              }
-                                            >
-                                              {forkDraft ? (
-                                                <IconGitFork
-                                                  size={14}
-                                                  aria-hidden="true"
-                                                />
-                                              ) : (
-                                                statusIcon(item.statusTone)
-                                              )}
-                                              <span className="sr-only">
-                                                {forkDraft
-                                                  ? "Fork draft"
-                                                  : item.statusLabel}
-                                              </span>
-                                            </span>
-                                          }
-                                        />
-                                      </button>
-                                      <Suspense
-                                        fallback={
-                                          <button
-                                            type="button"
-                                            className="work-item-action thread-actions-trigger"
-                                            aria-label={`Thread actions for ${item.title}`}
-                                            aria-haspopup="menu"
-                                            aria-expanded="false"
-                                            aria-busy="true"
-                                            disabled
-                                          >
-                                            <IconDots
-                                              size={17}
-                                              aria-hidden="true"
-                                            />
-                                          </button>
-                                        }
-                                      >
-                                        <ThreadActionsMenu
-                                          run={run}
-                                          title={item.title}
-                                          pinned={pinned}
-                                          disabled={actionsDisabled}
-                                          localDisabled={spaceStartup !== null}
-                                          archiving={archiving}
-                                          onRename={() =>
-                                            beginThreadRename(run, item.title)
-                                          }
-                                          onPin={() =>
-                                            onToggleThreadPinned(run)
-                                          }
-                                          onArchive={() => onArchiveThread(run)}
-                                          onFork={
-                                            onForkThread === undefined
-                                              ? undefined
-                                              : () => onForkThread(run)
-                                          }
-                                        />
-                                      </Suspense>
-                                    </>
+                                    <ThreadButtons
+                                      run={run}
+                                      item={item}
+                                      active={activeSessionId === run.sessionId}
+                                      pinned={pinned}
+                                      archiving={archiving}
+                                      actionsDisabled={actionsDisabled}
+                                      localDisabled={spaceStartup !== null}
+                                      allowFork={onForkThread !== undefined}
+                                      enrolledStatus={
+                                        group.key === "always-on"
+                                          ? alwaysOnStatusLabel
+                                          : undefined
+                                      }
+                                      actions={threadActions}
+                                    />
                                   )}
                                 </div>
                               );
