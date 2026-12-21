@@ -13,9 +13,11 @@ export function selectStatusBarPins(
   runs: readonly Run[],
   resolveTitle: (sessionId: string, fallback: string) => string,
 ): StatusBarPin[] {
+  if (sessionIds.length === 0) return [];
+  const pinned = new Set(sessionIds);
   const latestBySession = new Map<string, Run>();
   for (const run of runs) {
-    if (run.archived) {
+    if (run.archived || !pinned.has(run.sessionId)) {
       continue;
     }
     const previous = latestBySession.get(run.sessionId);
@@ -97,21 +99,25 @@ export async function backgroundNotificationContent(
   };
 }
 
-export interface BackgroundRunState {
-  status: Run["status"];
-  pendingInteractionCount: number;
-}
-
 export function backgroundRunNotifications(
-  previous: ReadonlyMap<string, BackgroundRunState>,
+  previous: readonly Run[],
   runs: readonly Run[],
 ): { kind: BackgroundNotificationKind; runId: string }[] {
   const notifications: {
     kind: BackgroundNotificationKind;
     runId: string;
   }[] = [];
-  for (const run of runs) {
-    const before = previous.get(run.runId);
+  if (previous.length === 0 || previous === runs) return notifications;
+  // Streaming replaces just one row. Only a reorder or a list refresh
+  // needs an index of the old rows.
+  let byId: Map<string, Run> | undefined;
+  for (const [index, run] of runs.entries()) {
+    let before = previous[index];
+    if (run === before) continue;
+    if (before?.runId !== run.runId) {
+      byId ??= new Map(previous.map((row) => [row.runId, row]));
+      before = byId.get(run.runId);
+    }
     if (before === undefined || run.archived) {
       continue;
     }
@@ -132,18 +138,4 @@ export function backgroundRunNotifications(
     }
   }
   return notifications;
-}
-
-export function backgroundRunSnapshot(
-  runs: readonly Run[],
-): ReadonlyMap<string, BackgroundRunState> {
-  return new Map(
-    runs.map((run) => [
-      run.runId,
-      {
-        status: run.status,
-        pendingInteractionCount: run.pendingInteractionCount,
-      },
-    ]),
-  );
 }

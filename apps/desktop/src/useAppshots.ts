@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { optionalNativeListeners } from "./native-listeners";
 import {
   attachAppshot,
   discardAppshot,
@@ -30,7 +31,7 @@ export function useAppshots(
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let closed = false;
-    const subscriptions = [
+    const unsubscribe = optionalNativeListeners(
       listen<string>("appshot-started", (event) => {
         if (closed) return;
         if (started.current && started.current !== attaching.current?.capture)
@@ -43,6 +44,7 @@ export function useAppshots(
         setError("");
       }),
       listen<string>("appshot-ready", (event) => {
+        if (closed) return;
         const request = started.current;
         if (
           request?.id !== event.payload ||
@@ -93,18 +95,14 @@ export function useAppshots(
           }
         },
       ),
-    ];
+    );
     return () => {
       closed = true;
       if (started.current)
         void discardAppshot(started.current.id).catch(() => {});
       started.current = null;
       attaching.current = null;
-      for (const subscription of subscriptions)
-        void subscription.then(
-          (unlisten) => unlisten(),
-          () => {},
-        );
+      unsubscribe();
     };
   }, []);
   useEffect(() => {

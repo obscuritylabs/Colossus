@@ -285,21 +285,15 @@ function collapseSessionRuns(
   runs: readonly Run[],
   virtualized: boolean,
 ): Run[] {
-  const sessions = new Map<
-    string,
-    { opening: Run; latest: Run; firstIndex: number }
-  >();
-  for (const [index, run] of (virtualized
+  // Replacing a Map entry retains the session's first insertion position.
+  const sessions = new Map<string, { opening: Run; latest: Run }>();
+  const summaries = virtualized
     ? runs
-    : runs.slice(0, MAX_PRESENTED_WORK_ITEMS)
-  ).entries()) {
+    : runs.slice(0, MAX_PRESENTED_WORK_ITEMS);
+  for (const run of summaries) {
     const current = sessions.get(run.sessionId);
     if (current === undefined) {
-      sessions.set(run.sessionId, {
-        opening: run,
-        latest: run,
-        firstIndex: index,
-      });
+      sessions.set(run.sessionId, { opening: run, latest: run });
       continue;
     }
     const revision = run.threadTitleRevision ?? -1;
@@ -315,18 +309,28 @@ function collapseSessionRuns(
       compareTimestamps(run.updatedAt, current.latest.updatedAt, "epoch") > 0
         ? run
         : current.latest;
-    sessions.set(run.sessionId, {
-      opening,
-      latest,
-      firstIndex: current.firstIndex,
-    });
+    sessions.set(run.sessionId, { opening, latest });
   }
-  return [...sessions.values()]
-    .sort((left, right) => left.firstIndex - right.firstIndex)
-    .map(({ opening, latest }) => ({
-      ...latest,
-      title: opening.title,
-    }));
+  return [...sessions.values()].map(({ opening, latest }) =>
+    opening.title === latest.title
+      ? latest
+      : { ...latest, title: opening.title },
+  );
+}
+
+/** Reuse display data while this sidebar holds the same immutable run summary.
+ * Group membership, search and pins are evaluated on every selection. */
+export function createRecentWorkSelector() {
+  const cache = new WeakMap<Run, RecentWorkItem>();
+  function present(run: Run): RecentWorkItem {
+    const previous = cache.get(run);
+    if (previous) return previous;
+    const item = toRecentWorkItem(run);
+    cache.set(run, item);
+    return item;
+  }
+  return (runs: readonly Run[], options: RecentWorkOptions = {}) =>
+    groupRecentWork(runs, options, present);
 }
 
 /**
@@ -337,6 +341,14 @@ function collapseSessionRuns(
 export function selectRecentWork(
   runs: readonly Run[],
   options: RecentWorkOptions = {},
+): RecentWorkGroup[] {
+  return groupRecentWork(runs, options, toRecentWorkItem);
+}
+
+function groupRecentWork(
+  runs: readonly Run[],
+  options: RecentWorkOptions,
+  present: (run: Run) => RecentWorkItem,
 ): RecentWorkGroup[] {
   const limit = boundedLimit(
     options.limit,
@@ -350,31 +362,27 @@ export function selectRecentWork(
   ).toLocaleLowerCase();
   const seen = new Set<string>();
   const groups = new Map<WorkGroupKey, RecentWorkItem[]>();
-  const sorted = collapseSessionRuns(runs, options.virtualized === true)
-    .map((run, index) => ({ run, index }))
-    .sort(
-      (left, right) =>
-        compareTimestamps(right.run.updatedAt, left.run.updatedAt, "epoch") ||
-        left.index - right.index,
-    );
+  const sorted = collapseSessionRuns(runs, options.virtualized === true).sort(
+    (left, right) =>
+      compareTimestamps(right.updatedAt, left.updatedAt, "epoch"),
+  );
 
   let count = 0;
-  for (const { run } of sorted) {
-    if (count >= limit || seen.has(run.runId)) {
-      continue;
-    }
+  for (const run of sorted) {
+    if (count >= limit) break;
+    if (seen.has(run.runId)) continue;
     seen.add(run.runId);
-    const item = toRecentWorkItem(run);
-    const searchable = [
-      item.title,
-      item.modeLabel,
-      item.statusLabel,
-      item.statusCopy,
-    ]
-      .join(" ")
-      .toLocaleLowerCase();
-    if (query !== "" && !searchable.includes(query)) {
-      continue;
+    const item = present(run);
+    if (query !== "") {
+      const searchable = [
+        item.title,
+        item.modeLabel,
+        item.statusLabel,
+        item.statusCopy,
+      ]
+        .join(" ")
+        .toLocaleLowerCase();
+      if (!searchable.includes(query)) continue;
     }
 
     const key = workGroupFor(

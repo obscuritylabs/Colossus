@@ -46,7 +46,6 @@ function runView(runId: string, title: string, minute: number): RunView {
     localPrompt: null,
     output: "",
     updates: [],
-    seenSequences: new Set(),
     lastSequence: 0,
     pendingInteractions: [],
     usage: null,

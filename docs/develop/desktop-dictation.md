@@ -177,7 +177,7 @@ the next draft, including speech recognized while the previous message is submit
 A failed submission keeps the previous draft and appends subsequent speech for review.
 Native replies are serialized, and thread/workspace navigation cancels recording and
 ignores late updates from the old session. Opening another Desktop surface also stops
-capture, as does switching to Topology or Activity where the composer is hidden.
+capture, as does switching to Topology, Activity, or Inboxes where the composer is hidden.
 Speech never submits a turn without an explicit Send or Redirect action.
 
 Check pause/edit/resume, successive sends, failed submission, permission denial and

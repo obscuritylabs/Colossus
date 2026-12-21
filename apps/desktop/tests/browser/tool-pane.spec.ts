@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// Some terminal cases mount a second React root. The app underneath it must
+// also stay healthy, even when the test deliberately hides its controls.
+test.afterEach(async ({ page }) => {
+  await expect(page.locator("#root .fatal-error-surface")).toHaveCount(0);
+});
+
 test("tool switching preserves browser tabs and the conversation draft", async ({
   page,
 }) => {
@@ -115,6 +121,7 @@ test("terminal scope changes cannot replay the previous workspace's plan", async
     const previousBridge = host.__TAURI_INTERNALS__;
     host.__TAURI_INTERNALS__ = {
       invoke: async (command: string, args: Mount) => {
+        if (command === "list_setup_packages") return [];
         if (command !== "mount_terminal_pane") return undefined;
         calls.push(args);
         mounted?.();
@@ -211,6 +218,7 @@ async function mountTerminalIntentHarness(
         window as unknown as { __TAURI_INTERNALS__: unknown }
       ).__TAURI_INTERNALS__ = {
         invoke: async (command: string, args: unknown) => {
+          if (command === "list_setup_packages") return [];
           if (command === "browser_context")
             return {
               available: false,
@@ -462,6 +470,31 @@ test("Aside composer stays inside the pane while long content scrolls and the wi
       aside.getByRole("button", { name: "Send Aside message" }),
     ).toBeInViewport();
   }
+});
+
+test("switching threads closes the old Aside and opens a fresh draft", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto("/?fixture=operations-studio");
+  const openAside = async () => {
+    await page.getByRole("button", { name: "Open tools", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: /^Aside/ }).click();
+  };
+  const message = page.getByRole("textbox", {
+    name: "Aside message",
+    exact: true,
+  });
+  await openAside();
+  await message.fill("Keep this within its parent");
+  await page
+    .locator(".work-sidebar")
+    .getByText("Audit ipc boundary", { exact: true })
+    .click();
+  await expect(message).not.toBeVisible();
+  await openAside();
+  await expect(message).toBeEditable();
+  await expect(message).toHaveValue("");
 });
 
 test("Tools and pane menus switch from Aside to Thread details and fit the viewport", async ({

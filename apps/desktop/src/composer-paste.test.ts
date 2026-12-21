@@ -3,10 +3,42 @@ import { describe, expect, it } from "vitest";
 import {
   LARGE_PASTE_CHAR_THRESHOLD,
   composerDraft,
+  createComposerDraftStore,
   editComposerDraft,
   expandComposerDraft,
   pasteIntoComposerDraft,
 } from "./composer-paste";
+
+describe("Desktop composer draft", () => {
+  it("shares edits synchronously while keeping host eligibility stable between ordinary keys", () => {
+    const store = createComposerDraftStore();
+    const snapshots: string[] = [];
+    const unsubscribe = store.subscribe(() =>
+      snapshots.push(store.read().display),
+    );
+    expect(store.kind()).toBe("empty");
+    store.write(composerDraft(" "));
+    expect(store.kind()).toBe("text");
+    store.write(editComposerDraft(store.read(), " hello"));
+    expect(store.kind()).toBe("text");
+    store.write(composerDraft("  @skill"));
+    expect(store.kind()).toBe("mention");
+    store.write(store.read());
+    unsubscribe();
+    store.write(composerDraft());
+    expect(store.kind()).toBe("empty");
+    expect(snapshots).toEqual([" ", " hello", "  @skill"]);
+  });
+
+  it("expands the latest condensed paste for a send before the next render", () => {
+    const store = createComposerDraftStore();
+    const text = "界".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1);
+    store.write(pasteIntoComposerDraft(store.read(), text, 0, 0).draft);
+    store.write(editComposerDraft(store.read(), store.read().display + "!"));
+    expect(expandComposerDraft(store.read())).toBe(text + "!");
+    expect(createComposerDraftStore().read()).toEqual(composerDraft());
+  });
+});
 
 describe("Desktop composer pastes", () => {
   it("keeps smaller pastes visible and condenses text over the TUI threshold", () => {

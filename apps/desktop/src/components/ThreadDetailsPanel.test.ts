@@ -67,7 +67,6 @@ const view: RunView = {
       },
     },
   ],
-  seenSequences: new Set([1]),
   lastSequence: 1,
   pendingInteractions: [],
   usage: null,

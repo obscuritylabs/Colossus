@@ -29,6 +29,89 @@ test("revising a plan retires the prior draft's actions", async ({ page }) => {
   await expect(cards.last()).toContainText("Revision 4");
 });
 
+test("a blocked Goal warning belongs to the selected conversation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/?fixture=plan-workflow&codeMode=override");
+  await page
+    .getByRole("button", { name: "Close tool pane", exact: true })
+    .click();
+  await page.getByRole("combobox", { name: "Tool interface" }).click();
+  await page
+    .getByRole("option", { name: "Workspace only", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Run as Goal" }).click();
+  const warning = page.getByText(
+    /Workspace-only is available for Execute runs/,
+  );
+  await expect(warning).toBeVisible();
+  await page
+    .getByRole("button", { name: /^Review prior release Execute/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Review prior release" }),
+  ).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});
+
+for (const choice of ["override", "workspace-default"] as const) {
+  test(`a Workspace only Plan can run once but cannot start a Goal (${choice})`, async ({
+    page,
+  }) => {
+    await page.goto(`/?fixture=plan-workflow&codeMode=${choice}`);
+    await page
+      .getByRole("button", { name: "Close tool pane", exact: true })
+      .click();
+    await page.setViewportSize({
+      width: choice === "override" ? 880 : 480,
+      height: 800,
+    });
+    if (choice === "workspace-default") {
+      await page.evaluate(() => {
+        document.documentElement.dataset.textSize = "large";
+      });
+    }
+    const selector = page.getByRole("combobox", { name: "Tool interface" });
+    if (choice === "override") {
+      await selector.click();
+      await page
+        .getByRole("option", { name: "Workspace only", exact: true })
+        .click();
+    }
+    const description =
+      choice === "override"
+        ? "Workspace only"
+        : "Agent default · Workspace only";
+    await expect(selector).toHaveAccessibleDescription(description);
+    const cards = page.locator(".plan-result-card");
+    await cards.getByRole("button", { name: "Run as Goal" }).press("Enter");
+    const warning = page.getByText(
+      "Workspace-only is available for Execute runs without a Goal strategy.",
+    );
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.getByText("Retrying will use the same request key."),
+    ).toHaveCount(0);
+    await expect(selector).toHaveAccessibleDescription(description);
+    await expect(cards).toHaveCount(1);
+    if (choice === "override") {
+      await selector.click();
+      await page
+        .getByRole("option", { name: "Direct tools", exact: true })
+        .click();
+      await expect(warning).toHaveCount(0);
+      await selector.click();
+      await page
+        .getByRole("option", { name: "Workspace only", exact: true })
+        .click();
+    }
+    await cards.getByRole("button", { name: "Run once" }).click();
+    await expect(cards).toHaveCount(2);
+    await expect(warning).toHaveCount(0);
+  });
+}
+
 for (const strategy of ["Run once", "Run as Goal"] as const) {
   for (const status of ["queued", "waiting"] as const) {
     test(`${strategy} disables continuation immediately when accepted as ${status}`, async ({

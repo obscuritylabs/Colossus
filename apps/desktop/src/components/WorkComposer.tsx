@@ -29,7 +29,13 @@ import {
   type ToolInterface,
 } from "@colossus/ui/lib/tool-interface";
 import "@colossus/ui/styles/research-controls.css";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from "react";
 
 import { desktopSlashCommandSuggestions } from "../slash-commands";
@@ -60,7 +66,12 @@ import {
   ComposerSendButton,
   isComposerSendKey,
 } from "@colossus/ui";
-import type { ComposerEditIntent } from "../composer-paste";
+import {
+  expandComposerDraft,
+  type ComposerDraftStore,
+  type ComposerEditIntent,
+} from "../composer-paste";
+import { utf8ByteLength } from "../state";
 import type { DictationController, DictationSnapshot } from "../dictation";
 import { DictationControl } from "./DictationControl";
 import { DictationRecordingBar } from "./DictationRecordingBar";
@@ -140,6 +151,35 @@ interface WorkComposerProps {
   onRetryQueuedMessage: (messageId: string) => void;
   onRedirect: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}
+
+export function DraftComposer({
+  drafts,
+  ...props
+}: Omit<
+  WorkComposerProps,
+  "prompt" | "promptBytes" | "promptOverLimit" | "condensedPasteCount"
+> & {
+  drafts: ComposerDraftStore;
+}) {
+  const draft = useSyncExternalStore(
+    drafts.subscribe,
+    drafts.read,
+    drafts.read,
+  );
+  const bytes = useMemo(
+    () => utf8ByteLength(expandComposerDraft(draft)),
+    [draft],
+  );
+  return (
+    <WorkComposer
+      {...props}
+      prompt={draft.display}
+      promptBytes={bytes}
+      promptOverLimit={bytes > props.promptByteLimit}
+      condensedPasteCount={draft.pastes.length}
+    />
+  );
 }
 
 export function WorkComposer({

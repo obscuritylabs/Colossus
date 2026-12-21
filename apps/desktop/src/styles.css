@@ -10470,4 +10470,7 @@ textarea {
 .work-composer .shared-composer-body > .prompt-limit-error,
 .work-composer .shared-composer-body > .composer-error {
   margin-inline: var(--space-3, 12px);
+  margin-block-end: var(--space-2, 8px);
+  color: var(--red-text);
+  overflow-wrap: anywhere;
 }

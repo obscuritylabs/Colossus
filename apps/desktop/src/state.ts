@@ -21,7 +21,6 @@ export const MAX_CONVERSATION_RUNS = MAX_CACHED_RUN_VIEWS;
 // The browser retains only thin metadata for discovered history. Detailed views
 // and message bodies have independent bounded caches below.
 export const MAX_CACHED_IDEMPOTENCY_ATTEMPTS = 256;
-const MAX_TRACKED_SEQUENCES = 512;
 const MAX_PENDING_OUTPUT_NOTES = Math.floor(
   MAX_OUTPUT_CHARACTERS / MAX_FEED_TEXT_CHARACTERS,
 );
@@ -53,8 +52,10 @@ export interface RunView {
   /** Output deltas at or before this cursor are already represented in the response. */
   outputSnapshotSequence?: number;
   updates: RunUpdate[];
-  seenSequences: ReadonlySet<number>;
+  /** Ordered feed cursor. A detail snapshot does not include the feed. */
   lastSequence: number;
+  /** A full detail snapshot (unlike a summary) includes the live prompts. */
+  interactionSnapshotSequence?: number;
   pendingInteractions: Interaction[];
   usage: TokenUsage | null;
   streamState: StreamState;
@@ -72,6 +73,7 @@ export type ChatAction =
   | { type: "reset" }
   | { type: "select_run"; runId: string | null }
   | { type: "upsert_run"; run: Run }
+  | { type: "upsert_history"; runs: Run[] }
   | { type: "record_local_prompt"; runId: string; prompt: string }
   | {
       type: "record_plan_continuation";
@@ -96,6 +98,30 @@ export const initialChatState: ChatState = {
   recentRuns: [],
   nextPageToken: "",
 };
+
+/** A run summary describes the server head. Only ingested events advance the local feed. */
+export function runReplayCursor(
+  run: Run,
+  view: RunView | undefined,
+): number | null {
+  if (
+    view === undefined ||
+    view.run.sessionId !== run.sessionId ||
+    view.run.runId !== run.runId
+  ) {
+    return 0;
+  }
+  if (
+    view.streamState === "complete" &&
+    isTerminalStatus(run.status) &&
+    view.run.status === run.status &&
+    view.lastSequence === view.run.lastSequence &&
+    view.lastSequence >= run.lastSequence
+  ) {
+    return null;
+  }
+  return view.lastSequence;
+}
 
 export function selectConversationViews(
   state: ChatState,
@@ -222,18 +248,23 @@ function boundedOutput(output: string): string {
   );
 }
 
+function hasNoPendingInteractions(run: Run): boolean {
+  return isTerminalStatus(run.status) || run.pendingInteractionCount === 0;
+}
+
 function newView(run: Run, pendingInteractions: Interaction[] = []): RunView {
-  const retainedInteractions = isTerminalStatus(run.status)
-    ? []
-    : pendingInteractions;
   return {
     run: compactRun(run),
     localPrompt: null,
     ...snapshotOutput(run),
     updates: [],
-    seenSequences: new Set(),
     lastSequence: 0,
-    pendingInteractions: retainedInteractions,
+    pendingInteractions: hasNoPendingInteractions(run)
+      ? []
+      : pendingInteractions,
+    interactionSnapshotSequence: hasNoPendingInteractions(run)
+      ? run.lastSequence
+      : 0,
     usage: null,
     streamState: "idle",
     streamError: null,
@@ -618,25 +649,14 @@ function finishOutputNote({
 }
 
 function applyUpdate(view: RunView, update: RunUpdate): RunView {
-  if (view.seenSequences.has(update.sequence)) {
-    return view;
-  }
-
-  const minimumTrackedSequence = Math.max(
-    0,
-    update.sequence - MAX_TRACKED_SEQUENCES,
-  );
-  const seenSequences = new Set(
-    [...view.seenSequences].filter(
-      (sequence) => sequence >= minimumTrackedSequence,
-    ),
-  );
-  seenSequences.add(update.sequence);
-  let run = {
-    ...view.run,
-    lastSequence: Math.max(view.run.lastSequence, update.sequence),
-    updatedAt: update.createdAt,
-  };
+  const replay = update.sequence <= view.run.lastSequence;
+  let run = replay
+    ? view.run
+    : {
+        ...view.run,
+        lastSequence: update.sequence,
+        updatedAt: update.createdAt,
+      };
   let output = view.output;
   let pendingOutput = view.pendingOutput;
   let outputSnapshotSequence = view.outputSnapshotSequence ?? 0;
@@ -692,6 +712,11 @@ function applyUpdate(view: RunView, update: RunUpdate): RunView {
       break;
     }
     case "interaction":
+      if (
+        update.sequence <= (view.interactionSnapshotSequence ?? 0) ||
+        (replay && hasNoPendingInteractions(view.run))
+      )
+        break;
       pendingInteractions = upsertInteraction(
         pendingInteractions,
         update.update.interaction,
@@ -762,7 +787,16 @@ function applyUpdate(view: RunView, update: RunUpdate): RunView {
       break;
   }
 
-  if (isTerminalStatus(run.status)) {
+  // Rebuild history, commentary and missing response text without rolling a
+  // newer snapshot backwards while the ordered feed catches up.
+  if (replay) {
+    run =
+      view.run.terminal === null &&
+      run.terminal !== null &&
+      run.status === view.run.status
+        ? { ...view.run, terminal: run.terminal }
+        : view.run;
+  } else if (isTerminalStatus(run.status)) {
     pendingInteractions = [];
     run = { ...run, pendingInteractionCount: 0 };
   }
@@ -774,8 +808,7 @@ function applyUpdate(view: RunView, update: RunUpdate): RunView {
     outputSnapshotSequence,
     pendingOutput,
     updates: feedUpdate === null ? updates : insertOrdered(updates, feedUpdate),
-    seenSequences,
-    lastSequence: Math.max(view.lastSequence, update.sequence),
+    lastSequence: update.sequence,
     pendingInteractions,
     usage,
     streamError: null,
@@ -857,7 +890,16 @@ function refreshRecentRuns(existing: Run[], incoming: Run[]): Run[] {
 }
 
 function updateRecentRun(recentRuns: Run[], run: Run): Run[] {
-  return mergeRuns(recentRuns, [run]);
+  const index = recentRuns.findIndex((item) => item.runId === run.runId);
+  const current = recentRuns[index];
+  if (current === undefined || current.createdAt !== run.createdAt) {
+    return mergeRuns(recentRuns, [run]);
+  }
+  if (current.lastSequence > run.lastSequence) return recentRuns;
+  // Creation time is the sole sort key. Streaming updates leave it unchanged.
+  const next = recentRuns.slice();
+  next[index] = compactHistoryRun(run, current);
+  return next;
 }
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -870,29 +912,53 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         activeRunId: action.runId,
         views: trimViewCache(state.views, action.runId),
       };
-    case "upsert_run": {
-      const current = state.views.get(action.run.runId);
-      if (current !== undefined && isStaleSnapshot(current, action.run)) {
-        return state;
-      }
+    case "upsert_run":
+    case "upsert_history": {
+      const incoming =
+        action.type === "upsert_run"
+          ? [action.run]
+          : [...action.runs].reverse();
+      if (!incoming.length) return state;
       const views = new Map(state.views);
-      views.set(
-        action.run.runId,
-        current === undefined
-          ? newView(action.run)
-          : {
-              ...current,
-              run: compactRun(action.run, current.run),
-              ...snapshotOutput(action.run, current),
-              pendingInteractions: isTerminalStatus(action.run.status)
-                ? []
-                : current.pendingInteractions,
-            },
-      );
+      const changed: Run[] = [];
+      // Promote the whole conversation before eviction. Replay uses the
+      // existing cursors and cannot recover a view evicted halfway through.
+      for (const run of incoming) {
+        const current = views.get(run.runId);
+        if (current !== undefined && isStaleSnapshot(current, run)) {
+          if (action.type === "upsert_run") return state;
+          views.delete(run.runId);
+          views.set(run.runId, current);
+          continue;
+        }
+        changed.push(run);
+        views.delete(run.runId);
+        views.set(
+          run.runId,
+          current === undefined
+            ? newView(run)
+            : {
+                ...current,
+                run: compactRun(run, current.run),
+                ...snapshotOutput(run, current),
+                ...(hasNoPendingInteractions(run)
+                  ? {
+                      pendingInteractions: [],
+                      interactionSnapshotSequence: run.lastSequence,
+                    }
+                  : {}),
+              },
+        );
+      }
       return {
         ...state,
-        views: trimViewCache(views, state.activeRunId, action.run.runId),
-        recentRuns: updateRecentRun(state.recentRuns, action.run),
+        views: trimViewCache(views, state.activeRunId, incoming.at(-1)?.runId),
+        recentRuns:
+          action.type === "upsert_run"
+            ? updateRecentRun(state.recentRuns, action.run)
+            : changed.length
+              ? mergeRuns(state.recentRuns, changed)
+              : state.recentRuns,
       };
     }
     case "record_local_prompt":
@@ -916,7 +982,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       };
     case "hydrate_run": {
       const { run, pendingInteractions } = action.details;
-      const retainedInteractions = isTerminalStatus(run.status)
+      const retainedInteractions = hasNoPendingInteractions(run)
         ? []
         : pendingInteractions;
       const current = state.views.get(run.runId);
@@ -929,6 +995,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         current === undefined
           ? {
               ...newView(run, retainedInteractions),
+              interactionSnapshotSequence: run.lastSequence,
               localPrompt: action.details.initialPrompt ?? null,
             }
           : {
@@ -936,6 +1003,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
               run: compactRun(run, current.run),
               ...snapshotOutput(run, current),
               pendingInteractions: retainedInteractions,
+              interactionSnapshotSequence: run.lastSequence,
               localPrompt:
                 current.localPrompt ?? action.details.initialPrompt ?? null,
             },
@@ -950,7 +1018,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const current = state.views.get(action.update.runId);
       if (
         current === undefined ||
-        current.seenSequences.has(action.update.sequence) ||
         action.update.sequence <= current.lastSequence
       ) {
         return state;
@@ -962,7 +1029,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           updateViewMap(state.views, action.update.runId, () => nextView),
           state.activeRunId,
         ),
-        recentRuns: updateRecentRun(state.recentRuns, nextView.run),
+        recentRuns:
+          nextView.run === current.run
+            ? state.recentRuns
+            : updateRecentRun(state.recentRuns, nextView.run),
       };
     }
     case "watch_started":

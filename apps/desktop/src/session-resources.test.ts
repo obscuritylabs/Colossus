@@ -66,7 +66,6 @@ function view(runId: string, output: string, planRevision?: number): RunView {
         },
       },
     ],
-    seenSequences: new Set([1]),
     lastSequence: 1,
     pendingInteractions: [],
     usage: null,

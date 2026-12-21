@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   MAX_CACHED_IDEMPOTENCY_ATTEMPTS,
@@ -15,6 +15,7 @@ import {
   isConnectionError,
   isPromptWithinByteLimit,
   operationFingerprint,
+  runReplayCursor,
   selectConversationViews,
   stableIdempotentAttempt,
   utf8ByteLength,
@@ -41,6 +42,31 @@ const baseRun: Run = {
   etag: "run-etag",
   archived: false,
 };
+
+describe("reopening a durable run", () => {
+  it("replays missing feed events even for a terminal snapshot", () => {
+    const run = runFixture("closed", "completed", 4);
+    const state = chatReducer(initialChatState, {
+      type: "hydrate_run",
+      details: { run, pendingInteractions: [] },
+    });
+    const view = state.views.get(run.runId)!;
+    expect(runReplayCursor(run, undefined)).toBe(0);
+    expect(runReplayCursor(run, view)).toBe(0);
+    expect(runReplayCursor(run, { ...view, lastSequence: 2 })).toBe(2);
+    const complete = {
+      ...view,
+      streamState: "complete" as const,
+      lastSequence: 4,
+    };
+    expect(runReplayCursor(run, complete)).toBeNull();
+    expect(runReplayCursor({ ...run, lastSequence: 5 }, complete)).toBe(4);
+    expect(runReplayCursor({ ...run, sessionId: "different" }, complete)).toBe(
+      0,
+    );
+    expect(runReplayCursor(run, { ...complete, streamState: "error" })).toBe(4);
+  });
+});
 
 function withRun() {
   return chatReducer(initialChatState, { type: "upsert_run", run: baseRun });
@@ -177,9 +203,13 @@ describe("chatReducer", () => {
             : { type, run },
         );
         expect(state.views.get(run.runId)?.output).toBe(result.output);
+        const history = state.recentRuns;
         for (const event of replay) {
           state = chatReducer(state, { type: "ingest_update", update: event });
           expect(state.views.get(run.runId)?.output).toBe(result.output);
+          expect(state.views.get(run.runId)?.run.status).toBe("completed");
+          expect(state.views.get(run.runId)?.run.updatedAt).toBe(run.updatedAt);
+          expect(state.recentRuns).toBe(history);
         }
         const view = state.views.get(run.runId);
         expect(view?.lastSequence).toBe(6);
@@ -361,6 +391,140 @@ describe("chatReducer", () => {
       state = chatReducer(state, { type: "ingest_update", update: event });
     }
     expect(state.views.get(baseRun.runId)?.output).toBe("Done.");
+  });
+
+  it("replays the feed without reviving resolved interactions or replacing a newer prompt", () => {
+    const current = { ...pendingInteraction, interactionId: "new" };
+    for (const status of ["completed", "waiting"] as const) {
+      const prompts = status === "waiting" ? [current] : [];
+      const run = {
+        ...baseRun,
+        status,
+        pendingInteractionCount: prompts.length,
+        lastSequence: 12,
+      };
+      let state = chatReducer(initialChatState, {
+        type: "hydrate_run",
+        details: { run, pendingInteractions: prompts },
+      });
+      for (const event of [
+        update(1, { type: "state", status: "running" }),
+        update(2, { type: "interaction", interaction: pendingInteraction }),
+      ]) {
+        state = chatReducer(state, { type: "ingest_update", update: event });
+        const view = state.views.get(run.runId)!;
+        expect(view.run.status).toBe(status);
+        expect(view.pendingInteractions).toEqual(prompts);
+        expect(view.run.pendingInteractionCount).toBe(prompts.length);
+      }
+      expect(
+        state.views.get(run.runId)?.updates.map((item) => item.sequence),
+      ).toEqual([1, 2]);
+    }
+  });
+
+  it("clears prompts at a zero-count summary and ignores their late replay", () => {
+    const run = {
+      ...baseRun,
+      lastSequence: 1,
+      pendingInteractionCount: 1,
+      status: "waiting" as const,
+    };
+    let state = chatReducer(initialChatState, {
+      type: "hydrate_run",
+      details: { run, pendingInteractions: [pendingInteraction] },
+    });
+    state = chatReducer(state, {
+      type: "upsert_run",
+      run: { ...baseRun, lastSequence: 3 },
+    });
+    expect(state.views.get(run.runId)?.pendingInteractions).toEqual([]);
+    state = chatReducer(state, {
+      type: "upsert_run",
+      run: { ...run, lastSequence: 5 },
+    });
+    for (const sequence of [1, 2, 3]) {
+      state = chatReducer(state, {
+        type: "ingest_update",
+        update: update(sequence, {
+          type: "interaction",
+          interaction: pendingInteraction,
+        }),
+      });
+      expect(state.views.get(run.runId)?.pendingInteractions).toEqual([]);
+    }
+    const current = { ...pendingInteraction, interactionId: "current" };
+    state = chatReducer(state, {
+      type: "ingest_update",
+      update: update(4, { type: "interaction", interaction: current }),
+    });
+    expect(state.views.get(run.runId)?.pendingInteractions).toEqual([current]);
+  });
+
+  it("can recover a prompt body from the feed when only its summary was loaded", () => {
+    let state = chatReducer(initialChatState, {
+      type: "upsert_run",
+      run: {
+        ...baseRun,
+        status: "waiting",
+        lastSequence: 8,
+        pendingInteractionCount: 1,
+      },
+    });
+    state = chatReducer(state, {
+      type: "ingest_update",
+      update: update(2, {
+        type: "interaction",
+        interaction: pendingInteraction,
+      }),
+    });
+    expect(state.views.get(baseRun.runId)?.pendingInteractions).toEqual([
+      pendingInteraction,
+    ]);
+    state = chatReducer(state, {
+      type: "ingest_update",
+      update: update(9, {
+        type: "interaction",
+        interaction: { ...pendingInteraction, status: "answered" },
+      }),
+    });
+    expect(state.views.get(baseRun.runId)?.pendingInteractions).toEqual([]);
+    expect(state.views.get(baseRun.runId)?.run.pendingInteractionCount).toBe(0);
+  });
+
+  it("preserves sorted history and its untouched entries when a delta advances one run", () => {
+    const others = Array.from({ length: 200 }, (_, index) =>
+      runFixture("other-" + index, "completed", index + 2),
+    );
+    let state = chatReducer(withRun(), {
+      type: "append_recent",
+      runs: others,
+      nextPageToken: "next",
+    });
+    const before = state.recentRuns;
+    const parse = vi.spyOn(Date, "parse");
+    try {
+      state = chatReducer(state, {
+        type: "ingest_update",
+        update: update(4, { type: "output_delta", delta: "current" }),
+      });
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+    expect(state.recentRuns.map((run) => run.runId)).toEqual(
+      before.map((run) => run.runId),
+    );
+    for (const [index, run] of before.entries()) {
+      if (run.runId === baseRun.runId)
+        expect(state.recentRuns[index]?.lastSequence).toBe(4);
+      else expect(state.recentRuns[index]).toBe(run);
+    }
+    const stale = chatReducer(state, {
+      type: "ingest_update",
+      update: update(3, { type: "output_delta", delta: "stale" }),
+    });
+    expect(stale).toBe(state);
   });
 
   it("rebuilds streamed output when a terminal summary omits its text", () => {
@@ -705,6 +869,44 @@ describe("chatReducer", () => {
       "a-tie",
       "z-earlier",
     ]);
+  });
+
+  it("retains earlier answers and their cursors when a history page fills the view cache", () => {
+    const earlier = { ...runFixture("earlier"), terminal: null };
+    const selected = { ...runFixture("newest"), sessionId: earlier.sessionId };
+    const oldest = { ...runFixture("oldest"), sessionId: earlier.sessionId };
+    let state = chatReducer(initialChatState, {
+      type: "upsert_run",
+      run: earlier,
+    });
+    state = chatReducer(state, {
+      type: "ingest_update",
+      update: {
+        ...update(1, { type: "output_delta", delta: "Kept answer" }),
+        runId: earlier.runId,
+      },
+    });
+    state = chatReducer(state, {
+      type: "watch_complete",
+      runId: earlier.runId,
+    });
+    for (let i = 2; i < MAX_CACHED_RUN_VIEWS; ++i) {
+      state = chatReducer(state, {
+        type: "upsert_run",
+        run: runFixture("other-" + i),
+      });
+    }
+    state = chatReducer(state, { type: "upsert_run", run: selected });
+    state = chatReducer(state, { type: "select_run", runId: selected.runId });
+    state = chatReducer(state, {
+      type: "upsert_history",
+      runs: [selected, earlier, oldest],
+    });
+    const view = state.views.get(earlier.runId);
+    expect(view?.output).toBe("Kept answer");
+    expect(runReplayCursor(earlier, view)).toBeNull();
+    expect(state.views.has(oldest.runId)).toBe(true);
+    expect(state.views.size).toBe(MAX_CACHED_RUN_VIEWS);
   });
 
   it("bounds caches while preserving the active and nonterminal run views", () => {

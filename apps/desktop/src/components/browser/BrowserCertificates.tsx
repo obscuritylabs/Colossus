@@ -1,7 +1,3 @@
-/** @jsxRuntime classic */
-/** @jsx element */
-// The classic JSX transform keeps this bounded browser surface compact.
-import { element } from "./browser-jsx";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@colossus/ui/components/Controls";
 import type {

@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { SetupPackage } from "./setupPackages";
 import type {
   TranscriptExportOptions,
   TranscriptExportResult,
@@ -286,14 +287,19 @@ export function getWorkspaceGitCommit(
   });
 }
 
-export function listSetupPackages(): Promise<
-  import("./setupPackages").SetupPackage[]
-> {
-  return call("list_setup_packages");
+// Setup controls often mount or refresh together. Share only the scheduled
+// read so later changes get a fresh request even while a reply is pending.
+let scheduledPackages: Promise<SetupPackage[]> | undefined;
+export function listSetupPackages(): Promise<SetupPackage[]> {
+  scheduledPackages ??= Promise.resolve().then(() => {
+    scheduledPackages = undefined;
+    return call<SetupPackage[]>("list_setup_packages");
+  });
+  return scheduledPackages;
 }
 export function inspectSetupPackage(
   packageId: string | null,
-): Promise<import("./setupPackages").SetupPackage | null> {
+): Promise<SetupPackage | null> {
   return call("inspect_setup_package", { packageId });
 }
 export function cancelSetupPackageReview(sha256: string): Promise<void> {
@@ -1169,14 +1175,46 @@ export function listAsides(
   });
 }
 
+// Large channel messages may still be in transit when the native command
+// returns. Bound only that final delivery window, never a live run.
+const WATCH_DELIVERY_TIMEOUT_MS = 10_000;
+
 export async function watchRun(
   targetId: string,
   request: WatchRunRequest,
   handleEvent: (event: WatchEvent) => void,
 ): Promise<void> {
   const onEvent = new Channel<WatchEvent>();
-  onEvent.onmessage = handleEvent;
-  await call<void>("watch_run", { targetId, request, onEvent });
+  const delivered = new Promise<void>((resolve) => {
+    onEvent.onmessage = (event) => {
+      handleEvent(event);
+      if (event.type === "complete" || event.type === "error") resolve();
+    };
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await call<void>("watch_run", { targetId, request, onEvent });
+    await Promise.race([
+      delivered,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new CommandFailure({
+                ...FALLBACK_ERROR,
+                code: "watch_delivery_timeout",
+                message:
+                  "The run stream ended before all updates arrived. Resume to fetch the remaining updates.",
+              }),
+            ),
+          WATCH_DELIVERY_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    onEvent.onmessage = () => {};
+  }
 }
 
 export function cancelRun(
