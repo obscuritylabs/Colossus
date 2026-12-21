@@ -175,6 +175,7 @@ See [model capability modes](configuration/providers-models.md#capabilities).
 | `update [--version vX.Y.Z]` | Replace only a validated direct installation through the embedded reviewed bootstrap; refuse unknown ownership and downgrades |
 | `audit show` | `--from 1`, `--limit 100` |
 | `audit export` | `--from 1`, `--limit 1000` |
+| `config export-runtime-installer DIRECTORY` | Write the matching [Node.js and Python installer](configuration/sandbox.md#optional-nodejs-and-python-for-isolated-workspaces) into an existing trusted directory without running it or replacing an existing file. Relative paths use the selected workspace. |
 | `config init` | Sparse global home config with `storage.location: home_workspace`; `--local` selects the repository replacement; omitted access defaults `allow_all`; omitted sandbox defaults acknowledged full access; explicit `--sandbox-profile` selects platform isolation |
 | `process run` | Exact executable; `--cwd .`; `--env KEY=VALUE` repeats; arguments after `--` are literal |
 | `workflow run` | `--inputs {}`; foreground unless `--queued` |
@@ -355,6 +356,7 @@ contract. Important roots are:
 | `telemetry metrics` | Aggregated run/tool/provider/context counters and duration totals |
 | `tools list` | Active schemas plus source/risk metadata, canonical workspace, sandbox profile, action decision, and bounds |
 | `config init` | `created: true` and the created `config_path` |
+| `config export-runtime-installer DIRECTORY` | `created: true` and the new `installer_path` |
 | `config effective` | Active/hidden tools and actions plus explicit/derived grants, resolved shell, protected paths, wildcard meaning, and unmet prerequisites |
 | `worker --enroll-application` | Non-secret application ID, new credential ID, stable instance ID and certificate SHA-256 trust anchor, exact scopes/role/tool ceilings, destination keyring identifiers, replacement flag, and nullable revoked prior credential ID |
 | `worker --revoke-credential` | Non-secret credential ID and durable revocation result |

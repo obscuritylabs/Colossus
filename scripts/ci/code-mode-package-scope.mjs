@@ -8,12 +8,13 @@ const packagePaths = [
   /^\.github\/workflows\/(?:premerge|release)\.yml$/u,
   /^crates\/colossus-(?:code-mode|darwin-process|windows-process|windows-native)\//u,
   /^crates\/colossus-(?:cli|sidecar)\/(?:Cargo\.toml|build\.rs|src\/(?:main|entrypoint|managed)\.rs)$/u,
+  /^crates\/colossus-cli\/src\/(?:cli|commands|configuration)\.rs$/u,
   /^crates\/.*\/code_(?:mode|workspace)[./_]/u,
-  /^crates\/colossus-sandbox\/src\/(?:common|filesystem(?:\/(?:project_transfer|publication))?|helper|process)\.rs$/u,
+  /^crates\/colossus-sandbox\/src\/(?:common|filesystem(?:\/(?:project_transfer|publication))?|helper|managed_runtime|process)\.rs$/u,
   /^crates\/colossus-policy\/src\/kernel\.rs$/u,
   /^crates\/colossus-runtime\/src\/(?:composition|process_sessions|workspace_lease|gateway_tool_dispatch\/workspace)\.rs$/u,
   /^crates\/colossus-home\/src\/(?:confined|identity)\.rs$/u,
-  /^scripts\/stage-ripgrep\.mjs$/u,
+  /^scripts\/(?:stage-ripgrep\.mjs|install-workspace-runtime\.py|tests\/test_workspace_runtime\.py)$/u,
   /^scripts\/ci\/(?:code-mode-package-scope\.mjs|installed-code-mode\.py|release-unix\.sh|release-windows\.ps1|windows-release-fixture\.ps1)$/u,
 ];
 

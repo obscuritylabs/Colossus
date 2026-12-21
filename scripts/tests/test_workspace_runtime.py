@@ -2,8 +2,10 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -30,7 +32,51 @@ class WorkspaceRuntimeInstallerTests(unittest.TestCase):
             source.writestr(f"{prefix}/node_modules/npm/bin/npm-cli.js", b"omitted")
 
     def install(self):
-        return installer.install("node", self.target, self.base / "installed", self.base, False)
+        grants = installer.install(["node"], self.target, self.base / "installed", self.base, False)
+        program = Path(grants["executables"][0])
+        return program, program.parent
+
+    def install_both(self, pins):
+        output = io.StringIO()
+        argv = [str(SCRIPT), "both", "--root", str(self.base / "installed"), "--archives", str(self.base)]
+        with (patch.dict(installer.PINS, {self.target: pins}),
+              patch.object(installer.platform, "system", return_value="Windows"),
+              patch.object(installer.platform, "machine", return_value="AMD64"),
+              patch.object(sys, "argv", argv), patch.object(sys, "stdout", output)):
+            installer.main()
+        return json.loads(output.getvalue())["sandbox"]
+
+    def paired_pins(self):
+        url, _, _, _ = installer.distribution("python", self.target)
+        python = self.base / url.rsplit("/", 1)[1]
+        with zipfile.ZipFile(python, "w") as source:
+            source.writestr("python/python.exe", b"python")
+            source.writestr("python/LICENSE.txt", b"notices")
+            source.writestr("python/Lib/pathlib.py", b"module")
+        return installer.digest(self.archive).hex(), installer.digest(python).hex()
+
+    def test_preexisting_second_package_leaves_first_unpublished(self):
+        pins = self.paired_pins()
+        root = self.base / "installed"
+        with patch.dict(installer.PINS, {self.target: pins}):
+            grants = installer.install(["python"], self.target, root, self.base, False)
+        program = Path(grants["executables"][0])
+        with self.assertRaisesRegex(FileExistsError, "refusing to replace"):
+            self.install_both(pins)
+        self.assertFalse(list(root.rglob("node.exe")))
+        self.assertEqual(program.read_bytes(), b"python")
+
+    def test_both_can_retry_after_second_archive_fails_verification(self):
+        pins = self.paired_pins()
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            self.install_both((pins[0], "bad"))
+        self.assertEqual(list(self.base.rglob("colossus-runtime-v1-*")), [])
+        grants = self.install_both(pins)
+        self.assertEqual([Path(path).name for path in grants["executables"]], ["node.exe", "python.exe"])
+        for path in grants["executables"]:
+            package = Path(path).parent
+            self.assertEqual(package.name, "colossus-runtime-v1-" + installer.fingerprint(package))
+        self.assertEqual(grants["filesystem"], [])
 
     def test_bad_archive_fails_before_publication(self):
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):

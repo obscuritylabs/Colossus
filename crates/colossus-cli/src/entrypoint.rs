@@ -118,6 +118,25 @@ async fn runtime_command(
         Err(error) => error.exit(),
     };
     set_output_mode(cli.output);
+    if let Command::Config(ConfigCommand {
+        command: ConfigAction::ExportRuntimeInstaller { directory },
+    }) = &cli.command
+    {
+        if cli.worker_required
+            || cli.desktop_worker_auth
+            || cli.approval_mode.is_some()
+            || cli.tool_interface.is_some()
+            || cli.alt_screen
+            || cli.no_alt_screen
+            || cli.config.is_some()
+        {
+            return Err(
+                "installer export is offline and does not use configuration or runtime flags"
+                    .into(),
+            );
+        }
+        return export_runtime_installer(&cli.workspace.join(directory));
+    }
     if let Command::Support(command) = &cli.command {
         return crate::support_report::run(command)
             .await
