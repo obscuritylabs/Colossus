@@ -5,7 +5,7 @@ use colossus_contracts::{
 use colossus_ports::{ProviderContinuationRequest, ProviderReplayToolScope};
 use colossus_provider::{ProviderFeature, ProviderFeatureRejection};
 
-fn fingerprint(value: &impl Serialize) -> Result<String, ModelProviderError> {
+fn fingerprint(value: &(impl Serialize + ?Sized)) -> Result<String, ModelProviderError> {
     serde_json::to_vec(value)
         .map(|bytes| hex::encode(Sha256::digest(bytes)))
         .map_err(|_| ModelProviderError::Configuration("unable to bind provider state".into()))
@@ -133,7 +133,7 @@ impl GatewayModelProvider {
                     && state.plan.binding == binding
                     && state.plan.snapshot_epoch == snapshot_epoch
                     && state.view.covered_count <= canonical.len()
-                    && fingerprint(&canonical[..state.view.covered_count].to_vec())
+                    && fingerprint(&canonical[..state.view.covered_count])
                         .is_ok_and(|hash| hash == state.settled_hash)
             })
             .map(|state| state.view);
@@ -148,6 +148,36 @@ impl GatewayModelProvider {
             snapshot_epoch,
             selected,
         }))
+    }
+
+    pub(super) fn bind_committed_peer_messages(
+        &self,
+        plan: &mut ProviderContinuationPlan,
+        included: &[ModelMessage],
+    ) -> Result<(), ModelProviderError> {
+        // The request was prepared before the atomic inbox commit. Bind only
+        // that exact suffix, excluding transient local repair messages.
+        let canonical = self
+            .sessions
+            .list_messages(&plan.session_id)
+            .map_err(|error| ModelProviderError::Failed(error.to_string()))?
+            .into_iter()
+            .map(|record| record.message)
+            .collect::<Vec<_>>();
+        if included.is_empty()
+            || included
+                .iter()
+                .any(|message| message.agent_message_origin.is_none())
+            || canonical.get(plan.source_count..) != Some(included)
+            || fingerprint(&canonical[..plan.source_count])? != plan.source_hash
+        {
+            return Err(ModelProviderError::Configuration(
+                "canonical peer input changed during provider preparation".into(),
+            ));
+        }
+        plan.source_hash = fingerprint(&canonical)?;
+        plan.source_count = canonical.len();
+        Ok(())
     }
 
     pub(super) fn remember_candidate(
@@ -372,9 +402,8 @@ impl GatewayModelProvider {
             || state.view.covered_count > canonical.len()
             || state.plan.source_count >= canonical.len()
             || canonical.get(state.plan.source_count) != Some(&state.assistant)
-            || fingerprint(&canonical[..state.plan.source_count].to_vec())?
-                != state.plan.source_hash
-            || fingerprint(&canonical[..state.view.covered_count].to_vec())? != state.settled_hash
+            || fingerprint(&canonical[..state.plan.source_count])? != state.plan.source_hash
+            || fingerprint(&canonical[..state.view.covered_count])? != state.settled_hash
             || state.plan.snapshot_epoch != epoch
             || validate_model_transcript(&canonical).is_err()
         {
@@ -724,18 +753,23 @@ impl GatewayModelProvider {
             })
     }
 
-    pub(super) fn admission_events(
+    pub(super) fn admission(
         &self,
         context: &ExecutionContext,
-    ) -> Result<Vec<NewEvent>, ModelProviderError> {
+    ) -> Result<colossus_ports::ToolTurnAdmission, ModelProviderError> {
         let Some(state) = self.pending_candidate(context)? else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
-        self.continuations
+        let events = self
+            .continuations
             .admission_events(&state.plan.session_id, &state.view.id, context)
             .map_err(|_| {
                 ModelProviderError::Failed("unable to prepare protected provider admission".into())
-            })
+            })?;
+        Ok(colossus_ports::ToolTurnAdmission {
+            events,
+            required_message_count: state.view.replay.then_some(state.plan.source_count),
+        })
     }
 
     pub(super) fn settlement_events(
@@ -767,8 +801,7 @@ impl GatewayModelProvider {
         if state.view.covered_count > canonical.len()
             || state.plan.source_count >= canonical.len()
             || canonical.get(state.plan.source_count) != Some(&state.assistant)
-            || fingerprint(&canonical[..state.plan.source_count].to_vec())?
-                != state.plan.source_hash
+            || fingerprint(&canonical[..state.plan.source_count])? != state.plan.source_hash
             || self
                 .snapshots
                 .activation_epoch(&state.plan.session_id)
@@ -780,7 +813,7 @@ impl GatewayModelProvider {
                 "provider candidate does not match the complete canonical tool turn".into(),
             ));
         }
-        state.settled_hash = fingerprint(&canonical[..state.view.covered_count].to_vec())?;
+        state.settled_hash = fingerprint(&canonical[..state.view.covered_count])?;
         Ok(())
     }
 

@@ -340,6 +340,131 @@ fn pending_tool_turn_blocks_replay_until_messages_settle_atomically() {
         reopened.list_messages("guarded").expect("messages").len(),
         2
     );
+    for _ in 0..10 {
+        reopened
+            .append_message(
+                "guarded",
+                "later",
+                message(ModelMessageRole::User, "follow up"),
+                actor(),
+            )
+            .unwrap();
+    }
+    reopened.set_title("guarded", "Renamed", actor()).unwrap();
+    let preflight = reopened.session_preflight("guarded").unwrap().unwrap();
+    assert!(!preflight.needs_initial_title);
+    assert_eq!(
+        preflight.last_assistant_tool_turn,
+        Some(colossus_ports::SessionToolTurn {
+            run_id: "run-guarded".into(),
+            sequence: 1,
+        })
+    );
+    reopened
+        .append_message(
+            "guarded",
+            "later",
+            message(ModelMessageRole::Assistant, "done"),
+            actor(),
+        )
+        .unwrap();
+    assert_eq!(
+        reopened
+            .session_preflight("guarded")
+            .unwrap()
+            .unwrap()
+            .last_assistant_tool_turn,
+        None
+    );
+}
+
+#[test]
+fn session_preflight_preserves_untitled_drafts_and_explicit_titles() {
+    let repository = EventSourcedSessionRepository::new(Arc::new(InMemoryEventJournal::default()));
+    assert_eq!(repository.session_preflight("draft").unwrap(), None);
+    repository.create_session("draft", None, actor()).unwrap();
+    assert!(
+        repository
+            .session_preflight("draft")
+            .unwrap()
+            .unwrap()
+            .needs_initial_title
+    );
+    repository
+        .set_title("draft", "Existing title", actor())
+        .unwrap();
+    assert!(
+        !repository
+            .session_preflight("draft")
+            .unwrap()
+            .unwrap()
+            .needs_initial_title
+    );
+    repository
+        .create_session("preset", Some("Preset"), actor())
+        .unwrap();
+    assert!(
+        !repository
+            .session_preflight("preset")
+            .unwrap()
+            .unwrap()
+            .needs_initial_title
+    );
+}
+
+#[test]
+fn settled_prefix_checks_other_writers_and_never_skips_an_unresolved_marker() {
+    let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
+    let first = EventSourcedSessionRepository::new(journal.clone());
+    let second = EventSourcedSessionRepository::new(journal.clone());
+    let append = |repo: &EventSourcedSessionRepository| {
+        repo.append_message(
+            "session",
+            "run",
+            message(ModelMessageRole::User, "input"),
+            actor(),
+        )
+    };
+    first.create_session("session", None, actor()).unwrap();
+    assert_eq!(append(&first).unwrap().sequence, 1);
+    second.set_title("session", "Title", actor()).unwrap();
+    assert_eq!(append(&second).unwrap().sequence, 2);
+    assert_eq!(append(&first).unwrap().sequence, 3);
+    for expected in 4..=15 {
+        assert_eq!(append(&second).unwrap().sequence, expected);
+    }
+    assert_eq!(append(&first).unwrap().sequence, 16);
+    let pending = PendingSessionToolTurn {
+        run_id: "tool".into(),
+        turn: 1,
+        call_ids: vec!["id".into()],
+    };
+    let guarded = second
+        .begin_tool_turn_after(
+            "session",
+            pending.clone(),
+            actor(),
+            Default::default(),
+            Some(16),
+        )
+        .unwrap();
+    assert_eq!(guarded, None);
+    assert!(append(&first).is_err());
+    assert!(
+        first
+            .begin_tool_turn("session", pending.clone(), actor())
+            .is_err()
+    );
+    // Push the pending marker outside a short tail read. A cache miss must
+    // validate the entire stream, even when the latest records are titles.
+    for i in 0..9 {
+        second
+            .set_title("session", &format!("Title {i}"), actor())
+            .unwrap();
+    }
+    assert!(append(&first).is_err());
+    assert_eq!(first.pending_tool_turn("session").unwrap(), Some(pending));
+    assert_eq!(first.list_messages("session").unwrap().len(), 16);
 }
 
 #[test]

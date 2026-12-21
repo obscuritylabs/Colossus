@@ -86,27 +86,49 @@ impl EventSourcedWorkRepository {
         stream_id: &str,
         expected_created_event: &str,
     ) -> Result<Option<(T, u64)>, StoreError> {
-        let events = self.journal.read_stream(stream_id)?;
-        let Some(first) = events.first() else {
+        // Every work event contains the complete record. Keep the immutable
+        // creation check, and use the same tail version for reads and writes.
+        // Most jobs have only a creation event or one subsequent update.
+        let tail = self.journal.read_stream_backwards(stream_id, None, 2)?;
+        let Some(last) = tail.first() else {
             return Ok(None);
         };
-        if first.event_type != expected_created_event {
+        if last.stream_id != stream_id
+            || last.stream_version == 0
+            || (last.stream_version > 1
+                && !tail.get(1).is_some_and(|previous| {
+                    previous.stream_id == stream_id
+                        && previous.stream_version == last.stream_version - 1
+                }))
+        {
+            return Err(StoreError::Verification(format!(
+                "invalid work stream tail {stream_id}"
+            )));
+        }
+        let created;
+        let first = if last.stream_version <= 2 {
+            tail.last()
+        } else {
+            created = self.journal.read_stream_from(stream_id, 0, 1)?;
+            created.first()
+        };
+        if !first.is_some_and(|event| {
+            event.stream_id == stream_id
+                && event.stream_version == 1
+                && event.event_type == expected_created_event
+        }) {
             return Err(StoreError::Verification(format!(
                 "work stream {stream_id} has no valid creation event"
             )));
         }
-        let last = events
-            .last()
-            .ok_or_else(|| StoreError::Verification("work stream disappeared".into()))?;
-        let stream_version = u64::try_from(events.len()).map_err(adapter)?;
-        let payload = self.journal.decrypt_payload(last)?;
+        let mut payload = self.journal.decrypt_payload(last)?;
         serde_json::from_value(
             payload
-                .get("record")
-                .cloned()
+                .get_mut("record")
+                .map(Value::take)
                 .ok_or_else(|| StoreError::Verification("work record is absent".into()))?,
         )
-        .map(|record| Some((record, stream_version)))
+        .map(|record| Some((record, last.stream_version)))
         .map_err(|error| StoreError::Verification(error.to_string()))
     }
 }
@@ -127,16 +149,15 @@ impl WorkRepository for EventSourcedWorkRepository {
 
     fn update_task(&self, task: TaskRecord, actor: Actor) -> Result<TaskRecord, StoreError> {
         validate_task(&task)?;
-        let current = self
-            .get_task(&task.id)?
+        let stream = Self::task_stream(&task.id);
+        let (current, expected) = self
+            .record_with_version::<TaskRecord>(&stream, TASK_CREATED)?
             .ok_or_else(|| StoreError::NotFound(format!("task {}", task.id)))?;
         if current.session_id != task.session_id || current.created_at != task.created_at {
             return Err(StoreError::Adapter(
                 "task session and creation timestamp are immutable".into(),
             ));
         }
-        let stream = Self::task_stream(&task.id);
-        let expected = u64::try_from(self.journal.read_stream(&stream)?.len()).map_err(adapter)?;
         self.journal.append(Self::event(
             stream,
             expected,
@@ -205,8 +226,9 @@ impl WorkRepository for EventSourcedWorkRepository {
         actor: Actor,
     ) -> Result<KeyDecision, StoreError> {
         validate_decision(&decision)?;
-        let current = self
-            .get_decision(&decision.id)?
+        let stream = Self::decision_stream(&decision.id);
+        let (current, expected) = self
+            .record_with_version::<KeyDecision>(&stream, DECISION_CREATED)?
             .ok_or_else(|| StoreError::NotFound(format!("decision {}", decision.id)))?;
         if current.status != DecisionStatus::Active
             || decision.status != DecisionStatus::Active
@@ -219,8 +241,6 @@ impl WorkRepository for EventSourcedWorkRepository {
                 "only active decision content may be updated; provenance is immutable".into(),
             ));
         }
-        let stream = Self::decision_stream(&decision.id);
-        let expected = u64::try_from(self.journal.read_stream(&stream)?.len()).map_err(adapter)?;
         self.journal.append(Self::event(
             stream,
             expected,
@@ -262,8 +282,9 @@ impl WorkRepository for EventSourcedWorkRepository {
     }
 
     fn archive_decision(&self, id: &str, actor: Actor) -> Result<KeyDecision, StoreError> {
-        let mut decision = self
-            .get_decision(id)?
+        let stream = Self::decision_stream(id);
+        let (mut decision, expected) = self
+            .record_with_version::<KeyDecision>(&stream, DECISION_CREATED)?
             .ok_or_else(|| StoreError::NotFound(format!("decision {id}")))?;
         if decision.status != DecisionStatus::Active {
             return Err(StoreError::Adapter(
@@ -272,8 +293,6 @@ impl WorkRepository for EventSourcedWorkRepository {
         }
         decision.status = DecisionStatus::Archived;
         decision.updated_at = now()?;
-        let stream = Self::decision_stream(id);
-        let expected = u64::try_from(self.journal.read_stream(&stream)?.len()).map_err(adapter)?;
         self.journal.append(Self::event(
             stream,
             expected,
@@ -291,8 +310,9 @@ impl WorkRepository for EventSourcedWorkRepository {
         replacement: KeyDecision,
         actor: Actor,
     ) -> Result<(KeyDecision, KeyDecision), StoreError> {
-        let mut old = self
-            .get_decision(id)?
+        let old_stream = Self::decision_stream(id);
+        let (mut old, expected) = self
+            .record_with_version::<KeyDecision>(&old_stream, DECISION_CREATED)?
             .ok_or_else(|| StoreError::NotFound(format!("decision {id}")))?;
         validate_decision(&replacement)?;
         if old.status != DecisionStatus::Active
@@ -309,9 +329,6 @@ impl WorkRepository for EventSourcedWorkRepository {
         }
         old.status = DecisionStatus::Superseded;
         old.updated_at = now()?;
-        let old_stream = Self::decision_stream(id);
-        let expected =
-            u64::try_from(self.journal.read_stream(&old_stream)?.len()).map_err(adapter)?;
         self.journal.append_batch(vec![
             Self::event(
                 old_stream,
@@ -743,11 +760,14 @@ impl WorkRepository for EventSourcedWorkRepository {
 
     fn subagent_instruction_snapshot_id(&self, id: &str) -> Result<Option<String>, StoreError> {
         let stream_id = Self::subagent_stream(id);
-        let events = self.journal.read_stream(&stream_id)?;
+        let events = self.journal.read_stream_from(&stream_id, 0, 1)?;
         let Some(created) = events.first() else {
             return Ok(None);
         };
-        if created.event_type != SUBAGENT_CREATED {
+        if created.stream_id != stream_id
+            || created.stream_version != 1
+            || created.event_type != SUBAGENT_CREATED
+        {
             return Err(StoreError::Verification(format!(
                 "work stream {stream_id} has no valid creation event"
             )));

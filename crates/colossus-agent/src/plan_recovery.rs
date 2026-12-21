@@ -12,24 +12,16 @@ impl AgentService {
     pub(super) fn recover_unfinished_plan(
         &self,
         session_id: &str,
+        previous_run: &str,
         requested: &AgentRunMode,
     ) -> Result<Option<RecoveredPlan>, AgentError> {
-        let records = self.sessions.list_messages(session_id)?;
-        let Some(assistant) = records
-            .iter()
-            .rev()
-            .find(|record| record.message.role == ModelMessageRole::Assistant)
-            .filter(|record| !record.message.tool_calls.is_empty())
-        else {
-            return Ok(None);
-        };
-        let stream_id = format!("run:{}", assistant.run_id);
+        let stream_id = format!("run:{previous_run}");
         let Some(start) = self.journal.read_stream_from(&stream_id, 0, 1)?.pop() else {
             return Ok(None);
         };
         if start.event_type != "run.started.v1"
             || start.context.session_id.as_deref() != Some(session_id)
-            || start.context.run_id.as_deref() != Some(assistant.run_id.as_str())
+            || start.context.run_id.as_deref() != Some(previous_run)
         {
             return Err(recovery_error());
         }
@@ -42,16 +34,28 @@ impl AgentService {
         let AgentRunMode::Plan(target) = source_mode else {
             return Ok(None);
         };
+        let colossus_ports::SessionTurnHistory::Messages(records) =
+            self.sessions.turn_history(session_id)?
+        else {
+            return Err(recovery_error());
+        };
+        if records
+            .iter()
+            .rev()
+            .find(|record| record.message.role == ModelMessageRole::Assistant)
+            .is_none_or(|record| {
+                record.run_id != previous_run || record.message.tool_calls.is_empty()
+            })
+        {
+            return Err(recovery_error());
+        }
         validate_model_transcript(
             &records
-                .iter()
-                .map(|record| record.message.clone())
+                .into_iter()
+                .map(|record| record.message)
                 .collect::<Vec<_>>(),
         )
         .map_err(|_| recovery_error())?;
-        if self.sessions.pending_tool_turn(session_id)?.is_some() {
-            return Err(recovery_error());
-        }
 
         let mut written = started
             .get("recovered_plan")
@@ -71,7 +75,7 @@ impl AgentService {
             for event in page {
                 after = event.stream_version;
                 if event.context.session_id.as_deref() != Some(session_id)
-                    || event.context.run_id.as_deref() != Some(assistant.run_id.as_str())
+                    || event.context.run_id.as_deref() != Some(previous_run)
                 {
                     return Err(recovery_error());
                 }

@@ -288,7 +288,7 @@ impl Runtime {
 
     /// Refresh bounded actionable work for one exact durable session.
     pub fn work_state(&self, session_id: &str) -> Result<WorkStateSnapshot, RuntimeError> {
-        self.get_session(session_id)?
+        self.session_lifecycle(session_id)?
             .ok_or_else(|| StoreError::NotFound(format!("session {session_id}")))?;
         let tasks = self.work.list_tasks(Some(session_id), None, 1_000)?;
         let open_task_count = tasks

@@ -11,6 +11,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+mod peer_input;
+
 struct LiveFence;
 
 impl RuntimeExecutionFence for LiveFence {
