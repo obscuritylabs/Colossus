@@ -478,6 +478,7 @@ pub struct TuiState {
     pub transcript: Vec<TranscriptEntry>,
     pub(super) transcript_sources: Vec<Option<TranscriptRenderSource>>,
     pub(super) transcript_layout: Option<TranscriptViewportLayout>,
+    pub(super) assistant_output: AssistantOutput,
     pub(super) tool_hits: Vec<crate::tool_details::ToolHit>,
     pub(super) tool_click: Option<(crate::tool_details::ToolHit, Position)>,
     /// Whether an older canonical page remains available.
@@ -505,6 +506,7 @@ pub struct TuiState {
     pub(super) provider_response_diagnostics: bool,
     pub(super) pending_images: Vec<ModelImageReference>,
     pub(super) preview_cache: PreviewCache,
+    transcript_images: Option<Vec<ModelImageReference>>,
     pub(super) preview_loading: BTreeSet<String>,
     pub(super) preview_failures: BTreeMap<String, String>,
     pub(super) preview_transcript_size: Size,
@@ -512,6 +514,7 @@ pub struct TuiState {
     pub(super) agents: crate::agents::AgentTree,
     pub(super) sidebar: crate::sidebar::SidebarState,
     pub(super) sidebar_hidden: bool,
+    pub(super) sidebar_fits: bool,
     pub(super) workspace_sessions: Vec<crate::workspace_view::WorkspaceSessionRow>,
     pub(super) background_decisions: usize,
     pub(super) workspace_center: bool,
@@ -609,6 +612,7 @@ impl TuiState {
             transcript,
             transcript_sources,
             transcript_layout: None,
+            assistant_output: AssistantOutput::default(),
             tool_hits: Vec::new(),
             tool_click: None,
             has_more: snapshot.transcript.has_more,
@@ -629,6 +633,7 @@ impl TuiState {
             provider_response_diagnostics: false,
             pending_images: Vec::new(),
             preview_cache: PreviewCache::default(),
+            transcript_images: None,
             preview_loading: BTreeSet::new(),
             preview_failures: BTreeMap::new(),
             preview_transcript_size: Size::new(0, 0),
@@ -636,6 +641,7 @@ impl TuiState {
             agents: crate::agents::AgentTree::default(),
             sidebar: crate::sidebar::SidebarState::default(),
             sidebar_hidden: false,
+            sidebar_fits: true,
             workspace_sessions: Vec::new(),
             background_decisions: 0,
             workspace_center: false,
@@ -681,23 +687,40 @@ impl TuiState {
         }
     }
 
-    pub(super) fn preview_references(&self) -> Vec<ModelImageReference> {
-        let mut references = Vec::new();
+    /// Keep only the most recent distinct images that can fit in the cache.
+    /// Appending text and streaming assistant deltas cannot change this list.
+    pub(super) fn recent_transcript_images(&mut self) -> &[ModelImageReference] {
+        self.transcript_images.get_or_insert_with(|| {
+            let mut digests = BTreeSet::new();
+            self.transcript
+                .iter()
+                .rev()
+                .flat_map(|entry| entry.document.blocks.iter().rev())
+                .filter_map(|block| match block {
+                    PresentationBlock::Image(image) if digests.insert(&image.sha256) => {
+                        Some(image.clone())
+                    }
+                    _ => None,
+                })
+                .take(crate::preview::PREVIEW_CACHE_ENTRIES)
+                .collect()
+        })
+    }
+
+    pub(super) fn preview_references(&mut self) -> Vec<ModelImageReference> {
         let mut digests = BTreeSet::new();
-        for image in self.pending_images.iter().take(3) {
+        let mut references = self
+            .pending_images
+            .iter()
+            .take(3)
+            .filter(|image| digests.insert(image.sha256.clone()))
+            .cloned()
+            .collect::<Vec<_>>();
+        for image in self.recent_transcript_images() {
             if digests.insert(image.sha256.clone()) {
                 references.push(image.clone());
-            }
-        }
-        for entry in self.transcript.iter().rev() {
-            for block in entry.document.blocks.iter().rev() {
-                if let PresentationBlock::Image(image) = block
-                    && digests.insert(image.sha256.clone())
-                {
-                    references.push(image.clone());
-                    if references.len() == 8 {
-                        return references;
-                    }
+                if references.len() == crate::preview::PREVIEW_CACHE_ENTRIES {
+                    break;
                 }
             }
         }
@@ -879,6 +902,7 @@ impl TuiState {
         if let Some(index) = self.security_posture_entry.as_mut() {
             *index = index.saturating_add(older.len());
         }
+        self.assistant_output.prepend(older.len());
         older.append(self.transcript_mut());
         older_sources.append(&mut self.transcript_sources);
         self.transcript = older;
@@ -910,11 +934,11 @@ impl TuiState {
         }
     }
 
-    /// Whether the current scroll position has reached the oldest rendered transcript line.
-    pub(super) fn at_transcript_top(&self) -> bool {
-        let line_count = transcript_lines(self, self.transcript_width).len();
-        let maximum_offset = line_count.saturating_sub(self.transcript_height);
-        self.scroll_from_bottom >= maximum_offset
+    pub(super) fn sidebar_visible(&self) -> bool {
+        !self.sidebar_hidden
+            && self.sidebar_fits
+            && self.companion_area.is_none()
+            && !self.workspace_center
     }
 
     /// Return to live output and clear the new-item badge.
@@ -929,10 +953,12 @@ impl TuiState {
 
     pub(super) fn transcript_mut(&mut self) -> &mut Vec<TranscriptEntry> {
         self.transcript_layout = None;
+        self.transcript_images = None;
         &mut self.transcript
     }
 
     pub(super) fn replace_transcript_page(&mut self, page: SessionMessagePage) {
+        self.assistant_output = AssistantOutput::default();
         let (transcript, sources) = transcript_from_messages(page.messages, &self.preferences);
         *self.transcript_mut() = transcript;
         self.transcript_sources = sources;
@@ -954,19 +980,48 @@ impl TuiState {
         entry: TranscriptEntry,
         source: Option<TranscriptRenderSource>,
     ) {
-        let old_line_count = if self.scroll_from_bottom > 0 {
-            transcript_lines(self, self.transcript_width).len()
-        } else {
-            0
-        };
         if self.scroll_from_bottom > 0 {
             self.new_items = self.new_items.saturating_add(1);
         }
-        self.transcript_mut().push(entry);
-        self.transcript_sources.push(source);
-        if self.scroll_from_bottom > 0 {
-            self.preserve_scroll_after_line_change(old_line_count);
+        if entry
+            .document
+            .blocks
+            .iter()
+            .any(|block| matches!(block, PresentationBlock::Image(_)))
+        {
+            self.transcript_images = None;
         }
+        self.update_transcript_tail(self.transcript.len(), |state| {
+            state.transcript.push(entry);
+            state.transcript_sources.push(source);
+        });
+    }
+
+    /// Appends and streaming edits cannot reflow earlier entries. Measure
+    /// only the changed suffix, including its separator and any later metadata.
+    pub(super) fn update_transcript_tail(&mut self, start: usize, edit: impl FnOnce(&mut Self)) {
+        self.transcript_layout = None;
+        if self.scroll_from_bottom == 0 {
+            edit(self);
+            return;
+        }
+        let leading = self.transcript[..start]
+            .iter()
+            .rev()
+            .any(|entry| !entry.document.is_empty());
+        let count = |state: &Self| {
+            crate::render::transcript_lines_range(
+                state,
+                state.transcript_width,
+                start,
+                state.transcript.len(),
+                leading,
+            )
+            .len()
+        };
+        let old = count(self);
+        edit(self);
+        self.adjust_scroll(old, count(self));
     }
 
     /// Expand or collapse current-session events without leaving the transcript.
@@ -1052,6 +1107,7 @@ impl TuiState {
             0
         };
         self.transcript_layout = None;
+        self.transcript_images = None;
         debug_assert_eq!(self.transcript.len(), self.transcript_sources.len());
         for (entry, source) in self.transcript.iter_mut().zip(&self.transcript_sources) {
             if let Some(source) = source {
@@ -1066,6 +1122,10 @@ impl TuiState {
 
     pub(super) fn preserve_scroll_after_line_change(&mut self, old_line_count: usize) {
         let new_line_count = transcript_lines(self, self.transcript_width).len();
+        self.adjust_scroll(old_line_count, new_line_count);
+    }
+
+    fn adjust_scroll(&mut self, old_line_count: usize, new_line_count: usize) {
         if new_line_count >= old_line_count {
             self.scroll_from_bottom = self
                 .scroll_from_bottom

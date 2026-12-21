@@ -417,6 +417,82 @@ async fn roster_recovers_from_unavailable_reads_and_rejects_prior_focus_and_conf
 }
 
 #[tokio::test]
+async fn narrow_terminals_wait_for_a_visible_sidebar_before_polling() {
+    let (mut workspace, mut events) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    draw_at(&mut workspace, 80, 24);
+    workspace.refresh_catalog(host());
+    workspace.refresh_agents(host());
+    assert!(workspace.catalog_read.is_none());
+    tokio::task::yield_now().await;
+    assert!(events.try_recv().is_err());
+
+    draw_at(&mut workspace, 120, 32);
+    workspace.refresh_agents(host());
+    let mut received = BTreeSet::new();
+    for _ in 0..2 {
+        let event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if let WorkspaceEvent::Session { id, event } = event {
+            assert_eq!(id, "alpha");
+            received.insert(match *event {
+                HostEvent::Sidebar { .. } => "sidebar",
+                HostEvent::Subagents { .. } => "agents",
+                _ => panic!("unexpected session event after widening"),
+            });
+        }
+    }
+    assert_eq!(received, BTreeSet::from(["agents", "sidebar"]));
+    workspace.refresh_catalog(host());
+    assert!(workspace.catalog_read.is_some());
+}
+
+#[tokio::test]
+async fn hidden_sidebar_stops_reads_until_the_roster_or_sidebar_is_visible() {
+    let (mut workspace, mut events) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    workspace.active.sidebar_hidden = true;
+    workspace.refresh_catalog(host());
+    workspace.refresh_agents(host());
+    assert!(workspace.catalog_read.is_none());
+    assert!(events.try_recv().is_err());
+
+    center_agents(&mut workspace);
+    workspace.refresh_agents(host());
+    let event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(event, WorkspaceEvent::Session { event, .. } if matches!(*event, HostEvent::Subagents { .. }))
+    );
+    workspace.active.workspace_center = false;
+    workspace.refresh_agents(host());
+    workspace.active.sidebar_hidden = false;
+    workspace.refresh_agents(host());
+    let event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(event, WorkspaceEvent::Session { event, .. } if matches!(*event, HostEvent::Sidebar { .. }))
+    );
+    workspace.refresh_catalog(host());
+    assert!(workspace.catalog_read.is_some());
+    let generation = workspace.catalog_generation;
+    workspace.active.sidebar_hidden = true;
+    workspace.refresh_catalog(host());
+    assert!(workspace.catalog_read.is_none());
+    assert_ne!(workspace.catalog_generation, generation);
+}
+
+#[tokio::test]
 async fn agent_reads_target_only_retained_saved_backgrounds_while_the_roster_is_open() {
     let (mut workspace, mut events) = Workspace::new(
         ScreenMode::Alternate,

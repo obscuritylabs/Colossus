@@ -127,3 +127,73 @@ fn cached_viewport_updates_tool_positions_when_image_preview_changes() {
     draw(&mut terminal, &mut state, 80);
     assert_eq!(state.tool_hits[0].area.y, before);
 }
+
+#[test]
+fn viewport_matches_full_render_across_hidden_rows_groups_and_scroll_offsets() {
+    use colossus_contracts::TranscriptDensity;
+    let mut state = TuiState::from_snapshot(crate::tests::snapshot());
+    for index in 0..36 {
+        append_tool_result(&mut state);
+        append_tool_result(&mut state);
+        state.append_entry(TranscriptEntry {
+            sequence: None,
+            kind: TranscriptKind::Assistant,
+            document: PresentationDocument::from_block(PresentationBlock::Markdown(format!(
+                "**Row {index}**: wrapped 界面 and one more word."
+            ))),
+            temporary: false,
+        });
+    }
+    for _ in 0..18 {
+        state.append_entry(TranscriptEntry {
+            sequence: None,
+            kind: TranscriptKind::Command,
+            document: PresentationDocument::default(),
+            temporary: false,
+        });
+    }
+    for density in [TranscriptDensity::Compact, TranscriptDensity::Comfortable] {
+        state.preferences.transcript_density = density;
+        for (start, welcome_rows) in [(0, 0), (0, 7), (14, 0), (state.transcript.len() - 19, 3)] {
+            let (lines, _, tools) = transcript_lines_range_with_images(
+                &state,
+                32,
+                start,
+                state.transcript.len(),
+                welcome_rows > 0,
+                Some(state.preview_transcript_size),
+            );
+            for scroll_from_bottom in [0, 2, 15, 53, usize::MAX] {
+                let height = 12;
+                let viewport = TranscriptViewport {
+                    width: 32,
+                    height,
+                    start,
+                    end: state.transcript.len(),
+                    scroll_from_bottom,
+                    welcome_rows,
+                    preview_size: state.preview_transcript_size,
+                    preview_revision: 0,
+                };
+                let layout = TranscriptViewportLayout::new(&state, viewport);
+                let top = (lines.len() + welcome_rows)
+                    .saturating_sub(height)
+                    .saturating_sub(scroll_from_bottom);
+                let visible = top.saturating_sub(welcome_rows)
+                    ..(top + height).saturating_sub(welcome_rows).min(lines.len());
+                assert_eq!(layout.rows, lines[visible]);
+                assert_eq!(layout.top.min(welcome_rows), top.min(welcome_rows));
+                let expected: Vec<_> = tools
+                    .iter()
+                    .filter_map(|&(line, index)| {
+                        let row = line + welcome_rows;
+                        (top..top + height)
+                            .contains(&row)
+                            .then(|| (row - top, index))
+                    })
+                    .collect();
+                assert_eq!(layout.tool_placements, expected);
+            }
+        }
+    }
+}

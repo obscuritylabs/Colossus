@@ -627,6 +627,12 @@ impl Workspace {
 
     pub(super) fn refresh_catalog(&mut self, host: Arc<dyn InteractiveHost>) {
         self.refresh_preview(Arc::clone(&host));
+        if !self.active.sidebar_visible() && !self.active.workspace_center {
+            if self.last_catalog.is_some() || self.catalog_read.is_some() {
+                self.invalidate_catalog();
+            }
+            return;
+        }
         if self.showing_agents()
             || self
                 .catalog_read
@@ -673,7 +679,7 @@ impl Workspace {
         let show_agents = self.showing_agents();
         for (id, channel) in &mut self.channels {
             let focused = id == &self.active.session_id;
-            let state = if focused {
+            let state = if focused && (show_agents || self.active.sidebar_visible()) {
                 Some(&self.active)
             } else {
                 self.background.get(id).filter(|state| {

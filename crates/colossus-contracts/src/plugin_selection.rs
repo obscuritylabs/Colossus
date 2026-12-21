@@ -23,23 +23,34 @@ pub fn valid_plugin_skill_id(id: &str) -> bool {
     segment(plugin, true) && segment(skill, false)
 }
 
+fn leading_mention(input: &str) -> Option<&str> {
+    input
+        .split_whitespace()
+        .next()?
+        .strip_prefix('@')
+        .filter(|id| id.contains('/'))
+}
+
+/// Whether parsing a prompt can require consulting the live plugin inventory.
+#[must_use]
+pub fn has_leading_plugin_mention(input: &str) -> bool {
+    leading_mention(input).is_some()
+}
+
 /// Remove only recognized leading `@plugin/skill` tokens. Unknown mentions and ordinary
 /// text remain verbatim. The runtime must revalidate every resulting selection at execution.
 #[must_use]
 pub fn parse_leading_plugin_mentions(input: &str, available: &[String]) -> (String, Vec<String>) {
     let mut explicit = Vec::new();
     let mut prompt = input.trim_start();
-    while let Some(token) = prompt.split_whitespace().next() {
-        let Some(id) = token.strip_prefix('@') else {
-            break;
-        };
-        if !id.contains('/') || !available.iter().any(|candidate| candidate == id) {
+    while let Some(id) = leading_mention(prompt) {
+        if !available.iter().any(|candidate| candidate == id) {
             break;
         }
         if !explicit.iter().any(|candidate| candidate == id) {
             explicit.push(id.to_owned());
         }
-        prompt = prompt[token.len()..].trim_start();
+        prompt = prompt[1 + id.len()..].trim_start();
     }
     if explicit.is_empty() {
         (input.into(), explicit)
@@ -63,6 +74,23 @@ pub fn merge_plugin_selections(message: &[String], conversation: &[String]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_lookup_is_limited_to_leading_qualified_tokens() {
+        for prompt in [
+            "",
+            "  ",
+            "inspect @tool/name",
+            "@person help",
+            "file/to/open",
+            "@person @tool/name",
+        ] {
+            assert!(!has_leading_plugin_mention(prompt), "{prompt}");
+        }
+        for prompt in ["  @tool/name", "\n\t@unknown/name hello", "@a/b @c/d"] {
+            assert!(has_leading_plugin_mention(prompt), "{prompt}");
+        }
+    }
+
     #[test]
     fn only_known_leading_qualified_mentions_are_consumed() {
         let available = vec!["colossus/plugin-authoring".into(), "colossus/coding".into()];

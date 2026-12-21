@@ -26,6 +26,17 @@ pub(super) struct ModelSelection {
 }
 
 impl ModelSelection {
+    /// Match worker invocation precedence without persisting the launch override.
+    pub(super) fn replay_options(
+        &self,
+        launch: Option<colossus_contracts::ToolInterface>,
+    ) -> WorkflowAgentOptions {
+        WorkflowAgentOptions {
+            tool_interface: self.options.tool_interface.or(launch),
+            ..self.options.clone()
+        }
+    }
+
     pub(super) fn apply_interface_model(
         &self,
         profile: &mut colossus_contracts::ToolInterfaceProfile,
@@ -532,6 +543,27 @@ pub(super) async fn select_model_options(
 mod tests {
     use super::*;
     use colossus_contracts::{ModelCapabilities, ModelLimits};
+
+    #[test]
+    fn replay_inspection_uses_launch_interface_until_overridden_in_session() {
+        use colossus_contracts::ToolInterface::{Direct, WorkspaceOnly};
+        let mut selection = ModelSelection::default();
+        assert_eq!(
+            selection.replay_options(None),
+            WorkflowAgentOptions::default()
+        );
+        assert_eq!(
+            selection.replay_options(Some(WorkspaceOnly)).tool_interface,
+            Some(WorkspaceOnly)
+        );
+        assert_eq!(selection.options.tool_interface, None);
+        selection.options.tool_interface = Some(Direct);
+        selection.options.model_profile = Some("model".into());
+        assert_eq!(
+            selection.replay_options(Some(WorkspaceOnly)),
+            selection.options
+        );
+    }
 
     #[test]
     fn tool_interface_is_an_independent_validated_session_preference() {

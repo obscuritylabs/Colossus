@@ -889,6 +889,37 @@ fn pending_images_survive_start_failure_and_clear_after_accepted_completion() {
 }
 
 #[test]
+fn preview_selection_tracks_only_recent_distinct_images_across_transcript_changes() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    assert!(state.preview_references().is_empty());
+    for index in (0..10).chain([9]) {
+        state.append_entry(TranscriptEntry {
+            sequence: None,
+            kind: TranscriptKind::User,
+            document: PresentationDocument::from_block(PresentationBlock::Image(image_reference(
+                index,
+            ))),
+            temporary: false,
+        });
+    }
+    let expected = (2..10).rev().map(image_reference).collect::<Vec<_>>();
+    assert_eq!(state.preview_references(), expected);
+    update_streaming_assistant(&mut state, "a");
+    update_streaming_assistant(&mut state, "b");
+    assert_eq!(state.preview_references(), expected);
+    state.pending_images = vec![image_reference(1), image_reference(9)];
+    let references = state.preview_references();
+    assert_eq!(references.len(), 8);
+    assert_eq!(
+        &references[..3],
+        &[image_reference(1), image_reference(9), image_reference(8)]
+    );
+    state.pending_images.clear();
+    state.replace_transcript_page(snapshot().transcript);
+    assert!(state.preview_references().is_empty());
+}
+
+#[test]
 fn resumed_multipart_images_render_accessible_metadata_and_pending_overflow() {
     let mut source = snapshot();
     source.transcript.messages = vec![SessionMessage {
@@ -3942,6 +3973,11 @@ fn mouse_wheel_scrolls_transcript_by_lines_and_returns_to_live_output() {
         }
     }
     assert!(requested_older);
+    state.loading_older = Some(state.transcript_epoch);
+    assert!(!handle_mouse(&mut state, mouse(MouseEventKind::ScrollUp)));
+    state.loading_older = None;
+    state.has_more = false;
+    assert!(!handle_mouse(&mut state, mouse(MouseEventKind::ScrollUp)));
 
     let offset = state.scroll_from_bottom;
     state.overlay = Some(Overlay::HistorySearch(HistorySearchState::new(

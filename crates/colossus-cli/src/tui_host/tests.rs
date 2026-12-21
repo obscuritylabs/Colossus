@@ -1,6 +1,32 @@
 use super::*;
 use colossus_contracts::SessionMessage;
 
+#[tokio::test]
+async fn ordinary_prompts_do_not_depend_on_plugin_discovery() {
+    for text in ["  plain prompt  ", "follow @plugin/skill", "@user hello"] {
+        let resolved = resolve_turn_prompt(text, async { panic!("unexpected inventory read") })
+            .await
+            .unwrap();
+        assert_eq!(resolved, (text.into(), Vec::new()));
+    }
+    assert!(
+        resolve_turn_prompt(" ", async { panic!("unexpected inventory read") })
+            .await
+            .is_err()
+    );
+    assert!(
+        resolve_turn_prompt("@plugin/skill inspect", async { Err("unavailable".into()) })
+            .await
+            .is_err()
+    );
+    let resolved = resolve_turn_prompt(" @plugin/skill inspect", async {
+        Ok(vec!["plugin/skill".into()])
+    })
+    .await
+    .unwrap();
+    assert_eq!(resolved, ("inspect".into(), vec!["plugin/skill".into()]));
+}
+
 #[path = "command_approval_tests.rs"]
 mod command_approval_tests;
 #[path = "concurrency_tests.rs"]

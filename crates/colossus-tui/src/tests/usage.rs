@@ -45,6 +45,157 @@ fn usage_event(run_id: &str, usage: ProviderUsage) -> RunEventEnvelope {
     }
 }
 
+fn output_event(run_id: &str, event: ProviderEvent) -> RunEventEnvelope {
+    RunEventEnvelope {
+        event: RunEvent::Provider { event },
+        ..phase(run_id)
+    }
+}
+
+fn operation_completed(run_id: &str) -> HostEvent {
+    HostEvent::OperationFinished(Box::new(Ok(OperationResult::Run(HostRunResult {
+        outcome: AgentRunOutcome::Completed {
+            result: AgentRunResult {
+                run_id: run_id.into(),
+                session_id: Some("019f-test".into()),
+                role: "primary".into(),
+                profile: "test".into(),
+                model_profile: "test".into(),
+                provider_profile: "test".into(),
+                model: "test".into(),
+                plan: None,
+                output: "**done**".into(),
+                event_count: 4,
+                elapsed_seconds: 0.1,
+            },
+        },
+        footer: FooterState::default(),
+        plan_selection: PlanSelectionUpdate::Unchanged,
+    }))))
+}
+
+#[test]
+fn final_output_and_completion_share_one_row_despite_interleaved_usage() {
+    use colossus_contracts::StreamDisplayMode;
+    for mode in [
+        StreamDisplayMode::On,
+        StreamDisplayMode::Raw,
+        StreamDisplayMode::Off,
+    ] {
+        let mut state = TuiState::from_snapshot(empty_snapshot());
+        state.preferences.events_mode = EventDisplayMode::Verbose;
+        state.preferences.stream_mode = mode;
+        for run_id in ["one", "two"] {
+            handle_run_event(&mut state, phase(run_id));
+            for text in ["**do", "ne**"] {
+                handle_run_event(
+                    &mut state,
+                    output_event(run_id, ProviderEvent::ModelDelta { text: text.into() }),
+                );
+                handle_run_event(&mut state, usage_event(run_id, counters()));
+            }
+            handle_run_event(
+                &mut state,
+                output_event(
+                    run_id,
+                    ProviderEvent::FinalOutput {
+                        text: "**done**".into(),
+                    },
+                ),
+            );
+            handle_run_event(&mut state, usage_event(run_id, counters()));
+            handle_host_event(&mut state, operation_completed(run_id));
+        }
+        let answers: Vec<_> = state
+            .transcript
+            .iter()
+            .filter(|entry| entry.kind == TranscriptKind::Assistant)
+            .collect();
+        assert_eq!(answers.len(), 2, "{mode:?}");
+        for answer in answers {
+            let expected = if mode == StreamDisplayMode::Raw {
+                PresentationBlock::Text("**done**".into())
+            } else {
+                PresentationBlock::Markdown("**done**".into())
+            };
+            assert_eq!(answer.document.blocks, [expected]);
+        }
+        assert_eq!(
+            committable_transcript_end(&state.transcript, 0),
+            state.transcript.len()
+        );
+    }
+}
+
+#[test]
+fn interruption_releases_partial_rows_after_metadata_and_history_prepend() {
+    for cancelled in [false, true] {
+        let mut state = TuiState::from_snapshot(empty_snapshot());
+        state.preferences.events_mode = EventDisplayMode::Verbose;
+        handle_run_event(
+            &mut state,
+            output_event(
+                "run",
+                ProviderEvent::ModelDelta {
+                    text: "partial".into(),
+                },
+            ),
+        );
+        handle_run_event(&mut state, usage_event("run", counters()));
+        state.prepend_page(snapshot().transcript);
+        assert_eq!(committable_transcript_end(&state.transcript, 0), 1);
+        if cancelled {
+            handle_run_event(
+                &mut state,
+                RunEventEnvelope {
+                    event: RunEvent::Phase {
+                        phase: RunPhase::Cancelled,
+                        turn: Some(1),
+                        action: None,
+                        elapsed_seconds: 0.1,
+                    },
+                    ..phase("run")
+                },
+            );
+        } else {
+            handle_host_event(
+                &mut state,
+                HostEvent::OperationFinished(Box::new(Err("failed".into()))),
+            );
+        }
+        assert_eq!(
+            committable_transcript_end(&state.transcript, 0),
+            state.transcript.len()
+        );
+        assert_eq!(
+            state.transcript[1].document.blocks,
+            [PresentationBlock::Markdown("partial".into())]
+        );
+    }
+}
+
+#[test]
+fn streaming_and_metadata_preserve_the_scrolled_transcript_anchor() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    state.preferences.events_mode = EventDisplayMode::Verbose;
+    state.transcript_width = 30;
+    state.scroll_from_bottom = 1;
+    let anchor = |state: &TuiState| {
+        transcript_lines(state, state.transcript_width).len() - state.scroll_from_bottom
+    };
+    let before = anchor(&state);
+    for text in ["first ", "part of the answer ".repeat(5).as_str()] {
+        handle_run_event(
+            &mut state,
+            output_event("one", ProviderEvent::ModelDelta { text: text.into() }),
+        );
+        handle_run_event(&mut state, usage_event("one", counters()));
+        assert_eq!(anchor(&state), before);
+    }
+    handle_host_event(&mut state, operation_completed("one"));
+    assert_eq!(anchor(&state), before);
+}
+
 fn usage_cards(state: &TuiState) -> usize {
     state
         .transcript

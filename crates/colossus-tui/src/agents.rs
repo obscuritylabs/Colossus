@@ -247,6 +247,7 @@ impl AgentRefresh {
             task.abort();
         }
         self.last_read = None;
+        self.last_status_read = None;
     }
 
     pub(super) fn schedule(
@@ -259,7 +260,6 @@ impl AgentRefresh {
         if self.session_epoch != Some(state.transcript_epoch) {
             self.pause();
             self.session_epoch = Some(state.transcript_epoch);
-            self.last_status_read = None;
         }
         let interval = if focused && state.agents.nodes.values().any(|node| node.active()) {
             Duration::from_secs(1)
@@ -273,6 +273,7 @@ impl AgentRefresh {
         }
         self.last_read = Some(Instant::now());
         let status_due = focused
+            && state.sidebar_visible()
             && self
                 .last_status_read
                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(5));
