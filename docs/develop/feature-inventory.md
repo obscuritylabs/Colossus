@@ -195,7 +195,15 @@ Attached terminals, including Managed Local Terminal, use the authenticated
 worker's profile. [Terminal tests](https://github.com/obscuritylabs/Colossus/blob/main/crates/colossus-cli/tests/model_selection_tui.rs)
 exercise both hosts with opposite on-disk and running worker settings. This
 also applies to replay inspection until the user chooses an interface for the
-session. Desktop checks the selected and role-default interfaces before a
+session.
+
+The interactive and piped [`/tools` preview](../use/terminal-ui.md#check-what-the-model-can-call)
+uses the conversation's Execute interface and shares the agent's model and
+Goal filters. Tests compare all four previews with captured provider requests
+and check Workspace-only and models without tool support in a real terminal.
+`colossus tools list` retains the full active registry.
+
+Desktop checks the selected and role-default interfaces before a
 Plan starts a Goal. Its [Plan workflow tests](https://github.com/obscuritylabs/Colossus/blob/main/apps/desktop/tests/browser/plan-workflow.spec.ts)
 cover the Workspace-only restriction and direct execution. VS Code, web,
 the API and SDK retain their role-based discovery and admission checks.

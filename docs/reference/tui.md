@@ -189,7 +189,8 @@ Use `/help` for arguments and commands available in your installed version.
 | Conversation export | `/session export PATH [--format FORMAT]`, `/export PATH [--format FORMAT]` export the current saved session to a new file. Quote paths containing spaces. |
 | Permissions | `/permissions` opens a chooser; `/permissions deny\|ask\|risk-auto\|full-access` sets a mode directly |
 | Model selection | `/model` opens configured profiles, saved cards, and provider catalogs. `/models` is an alias. Ctrl-E opens the model card editor. `/model PROFILE` selects a configured profile with its saved terminal settings. `/effort high` sets the conversation’s reasoning override. |
-| Tools and work | `/tools`, `/work`, `/tasks`, `/decisions`, `/plans`, `/goals`, `/goal`, `/goal resume GOAL_ID`, `/agents`, `/agents drain` |
+| Tool interface | `/tool-interface [direct\|hybrid\|code-only\|workspace-only\|default]` shows or changes the conversation's selection. `/tools` [previews the model-facing tools](../use/terminal-ui.md#check-what-the-model-can-call) for Execute. |
+| Work | `/work`, `/tasks`, `/decisions`, `/plans`, `/goals`, `/goal`, `/goal resume GOAL_ID`, `/agents`, `/agents drain` |
 | Planning | `/plan`, `/plan on`, `/plan off`, `/plan status`, `/plan new`, `/plan list`, `/plan use PLAN_ID`, `/plan show [PLAN_ID]`, `/plan approve`, `/plan discard`, `/plan execute [direct\|goal [ITERATIONS]]` |
 | Context | `/context status`, `/context list`, `/context compact`, `/context restore` |
 | Memory and research | `/memories`, `/memory search`, `/research`, `/research list` |

@@ -439,17 +439,31 @@ impl EmbeddedInteractiveHost {
         {
             return Ok(result);
         }
-        if name == "tool-interface" {
+        if matches!(name, "tool-interface" | "tools") {
             let mut profile = self.runtime.tool_interface_profile("primary", true);
-            self.model_selections
-                .get(session_id)?
-                .apply_interface_model(&mut profile, &self.runtime.model_profiles());
+            let mut selection = self.model_selections.get(session_id)?;
+            if name == "tools" {
+                let route = self.selected_model_route(session_id, &mut selection)?;
+                selection.apply_interface_model(&mut profile, std::slice::from_ref(&route));
+                let tools = crate::terminal_tools::embedded(
+                    &self.runtime,
+                    &profile,
+                    selection.options.tool_interface,
+                    route.capabilities,
+                )
+                .await?;
+                return Ok(HostCommandResult::document(document_from_json(
+                    &tools,
+                    Some("Tools"),
+                )));
+            }
+            selection.apply_interface_model(&mut profile, &self.runtime.model_profiles());
             return self.model_selections.tool_interface_command(
                 session_id,
                 arguments,
                 &profile,
                 self.runtime.resolve_tool_interface("research_worker", None),
-                &serde_json::json!(self.runtime.workspace_capabilities(|_| true)),
+                &json!(self.runtime.workspace_capabilities(|_| true)),
             );
         }
         if name == "model" || name == "effort" {
@@ -537,7 +551,6 @@ impl EmbeddedInteractiveHost {
                 &json!({"workspace": std::env::current_dir().map_err(|error| error.to_string())?}),
                 Some("Workspace"),
             ),
-            "tools" => self.result(&self.runtime.tool_specs(), Some("Tools")),
             "sessions" => self.result(
                 &self
                     .runtime

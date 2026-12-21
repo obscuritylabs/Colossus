@@ -283,7 +283,10 @@ pub(super) async fn worker_line_runner(
                 Err(error) => println!("recoverable: {error}"),
             }
         } else if line == "/tools" {
-            print_json(&client.call(WorkerOperation::ToolsList).await?)?;
+            match crate::terminal_tools::worker_line(client).await {
+                Ok(tools) => print_json(&tools)?,
+                Err(error) => eprintln!("{error}"),
+            }
         } else if line == "/sessions" {
             print_json(
                 &client

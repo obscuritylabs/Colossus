@@ -91,7 +91,7 @@ Enter a slash command in the composer. These are useful starting points:
 | `/tool-interface` | Show the effective profile and allowed choices for this conversation. Select a configured mode with `/tool-interface direct`, `/tool-interface hybrid`, `/tool-interface code-only`, or `/tool-interface workspace-only`. Use `/tool-interface default` to restore the configured default. |
 | `/effort` | Choose the next turn's reasoning effort |
 | `/context status` | Current context budget and snapshot |
-| `/tools` | Tools available to the agent |
+| `/tools` | Preview the tools the selected interface exposes to the model for Execute |
 | `/work` | Current work records |
 | `/permissions` | Choose approval handling |
 | `/theme` | Theme previews and selection |
@@ -134,6 +134,20 @@ before sending your first prompt. If the mode is still unavailable, check the
 [model and evaluator requirements](agent-runs.md#choose-the-tool-interface-for-a-run).
 If only an alternate model supports tools, select it with `/model` before
 sending. Piped input requires a compatible default model.
+
+### Check what the model can call
+
+Run `/tools` in the conversation. Workspace-only shows one entry, `code.exec`.
+It runs JavaScript and exposes only the workspace operations the runtime
+allows. A compute-only workspace has no file or process access. Registered
+tools, including MCP and plugin tools, are unavailable even from JavaScript.
+
+Code-only also shows `code.exec`, but JavaScript can call permitted registered
+tools. Direct lists registered tools for the selected model, and Hybrid adds
+the evaluator alongside them. The preview excludes Goal-only tools. The run's
+permissions and recovery state can narrow these choices.
+Use `colossus tools list` outside the conversation to inspect the full active
+registry.
 
 ## Read tool activity
 

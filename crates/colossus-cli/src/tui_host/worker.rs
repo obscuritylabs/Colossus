@@ -1058,11 +1058,39 @@ impl WorkerInteractiveHost {
         {
             return Ok(result);
         }
-        if name == "tool-interface" {
+        if matches!(name, "tool-interface" | "tools") {
             let ping = self.value(WorkerOperation::Ping).await?;
-            let (mut profile, research_default) =
-                crate::worker_interface_profiles(&ping, self.client.default_tool_interface())?;
-            let selection = self.model_selections.get(session_id)?;
+            let mut selection = self.model_selections.get(session_id)?;
+            let launch = self.client.default_tool_interface();
+            if name == "tools"
+                && crate::terminal_tools::legacy_direct(
+                    &ping,
+                    selection.options.tool_interface.or(launch),
+                )
+            {
+                return self
+                    .document(WorkerOperation::ToolsList, Some("Tools"))
+                    .await;
+            }
+            let (mut profile, research_default) = crate::worker_interface_profiles(&ping, launch)?;
+            if name == "tools" {
+                let route = self
+                    .selected_model_route(session_id, &mut selection)
+                    .await?;
+                selection.apply_interface_model(&mut profile, std::slice::from_ref(&route));
+                let tools = crate::terminal_tools::list(
+                    &profile,
+                    selection.options.tool_interface,
+                    route.capabilities,
+                    &ping["workspace_capabilities"],
+                    async || self.value(WorkerOperation::ToolsList).await,
+                )
+                .await?;
+                return Ok(HostCommandResult::document(document_from_json(
+                    &tools,
+                    Some("Tools"),
+                )));
+            }
             if selection.terminal.is_some() || selection.options.model_profile.is_some() {
                 selection.apply_interface_model(&mut profile, &self.configured_models().await?);
             }
@@ -1145,10 +1173,6 @@ impl WorkerInteractiveHost {
                     Some("Provider diagnostics"),
                 )
                 .await
-            }
-            "tools" => {
-                self.document(WorkerOperation::ToolsList, Some("Tools"))
-                    .await
             }
             "sessions" => {
                 self.document(WorkerOperation::SessionList { limit: 20 }, Some("Sessions"))

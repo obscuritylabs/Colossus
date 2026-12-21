@@ -1,5 +1,17 @@
 use super::*;
 
+/// Check the model and Goal constraints shared by Execute, replay and terminal
+/// previews. Run-specific grants, interface selection and pauses still apply.
+pub fn tool_matches_model_and_goal(
+    name: &str,
+    model: colossus_contracts::ModelCapabilities,
+    goal_id: Option<&str>,
+) -> bool {
+    model.tool_calls
+        && (name != "image.view" || model.image_inputs)
+        && (goal_id.is_some() || !matches!(name, "goal.show" | "goal.update"))
+}
+
 /// Reusable application service implementing the durable model/tool loop.
 pub struct AgentService {
     pub(super) code_workspace: Option<Arc<dyn colossus_ports::CodeWorkspaceOwner>>,
