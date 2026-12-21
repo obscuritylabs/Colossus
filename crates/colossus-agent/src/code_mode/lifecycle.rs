@@ -44,7 +44,7 @@ enum CellExecution {
 struct ActiveCell {
     id: String,
     outer_call_id: String,
-    eligible: Vec<ModelToolDefinition>,
+    background_tools: Option<Vec<ModelToolDefinition>>,
     progress: CellProgress,
     execution: CellExecution,
     journal: Arc<dyn EventJournal>,
@@ -128,7 +128,7 @@ impl ActiveCell {
         let mut cell = Self {
             id,
             outer_call_id: outer.call_id.clone(),
-            eligible: eligible.to_vec(),
+            background_tools: None,
             execution,
             progress: CellProgress {
                 state: state.clone(),
@@ -181,12 +181,21 @@ impl ActiveCell {
         run: CodeCellRun<'_, '_>,
         wait: Option<u64>,
     ) -> Result<Option<String>, ToolError> {
-        let eligible: Vec<_> = self
-            .eligible
-            .iter()
-            .filter(|tool| eligible.contains(tool))
-            .cloned()
-            .collect();
+        // Only a background cell crosses turns. Intersect its original ceiling
+        // with the current one, including the complete schema and description.
+        let intersection;
+        let eligible = if let Some(started) = &self.background_tools
+            && started.as_slice() != eligible
+        {
+            intersection = started
+                .iter()
+                .filter(|tool| eligible.contains(tool))
+                .cloned()
+                .collect::<Vec<_>>();
+            intersection.as_slice()
+        } else {
+            eligible
+        };
         let mut bound = context.clone();
         bound.offered_tools = eligible.iter().map(|tool| tool.name.clone()).collect();
         let mut broker = CellBroker {
@@ -194,7 +203,7 @@ impl ActiveCell {
             cell_id: &self.id,
             outer_id: &self.outer_call_id,
             context: &bound,
-            eligible: &eligible,
+            eligible,
             control,
             run,
             progress: &mut self.progress,
@@ -341,7 +350,7 @@ impl CodeCells {
             if control.is_cancelled() {
                 return Err(closed());
             }
-            let cell = ActiveCell::start(
+            let mut cell = ActiveCell::start(
                 evaluator.clone(),
                 input,
                 outer,
@@ -352,11 +361,13 @@ impl CodeCells {
                 control.clone(),
                 service.journal.clone(),
             )?;
-            let started = status(outer, &cell.id, "running");
-            self.active = Some(cell);
             if background {
+                cell.background_tools = Some(eligible.to_vec());
+                let started = status(outer, &cell.id, "running");
+                self.active = Some(cell);
                 return Ok(started);
             }
+            self.active = Some(cell);
         }
         let mut cell = self.active.take().expect("active cell");
         let interface = run.interface;

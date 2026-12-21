@@ -273,7 +273,7 @@ impl AgentService {
         instructions.push_str(&runtimes.join(", "));
         instructions.push('.');
         if cfg!(windows) && runtimes.iter().any(|alias| alias == "node") {
-            instructions.push_str(" For Windows Node helpers explicitly pass --preserve-symlinks --preserve-symlinks-main before the script. Default child-process test isolation is unsupported here. Use --test-isolation=none only when in-process tests are appropriate.");
+            instructions.push_str(" On Windows pass --preserve-symlinks --preserve-symlinks-main before Node scripts. Piped child I/O can hang, including default node --test. Use --test-isolation=none only if tests can share one process.");
         }
         if runtimes.iter().any(|alias| alias.starts_with("python")) {
             instructions.push_str(" For standalone Python helpers use -I -B before the script.");
@@ -287,8 +287,7 @@ impl AgentService {
             return Vec::new();
         }
         let context = ExecutionContext::default();
-        let registered = self.tools.list_specs();
-        let has = |name: &str| allowed(name) && registered.iter().any(|tool| tool.name == name);
+        let has = |name: &str| allowed(name) && self.tools.spec(name).is_some();
         let Some(target) = self.workspace_target(&context).filter(|_| has("shell.run")) else {
             return vec!["tools.workspace.compute.v1"];
         };
@@ -443,17 +442,27 @@ fn safe_cell_error(error: ToolError) -> ToolError {
     }
 }
 
-/// Bounded run-local JSON scratch. A cell works on a copy committed only on success.
+/// Bounded run-local JSON scratch. A cell shares immutable entries until it writes
+/// and commits its snapshot only on success.
 #[derive(Clone, Debug, Default)]
 pub struct CodeCellState {
-    values: BTreeMap<String, Value>,
+    values: Arc<BTreeMap<String, Arc<ScratchEntry>>>,
+}
+
+#[derive(Debug)]
+struct ScratchEntry {
+    value: Value,
+    bytes: usize,
 }
 
 impl CodeCellState {
     /// Load a key, returning JSON null when unset.
     pub fn load(&self, key: &str) -> Result<Value, ToolError> {
         Self::validate_key(key)?;
-        Ok(self.values.get(key).cloned().unwrap_or(Value::Null))
+        Ok(self
+            .values
+            .get(key)
+            .map_or(Value::Null, |entry| entry.value.clone()))
     }
 
     /// Store one JSON value under the run's key count and total encoded byte ceilings.
@@ -462,16 +471,25 @@ impl CodeCellState {
         if !self.values.contains_key(&key) && self.values.len() >= 64 {
             return Err(invalid("scratch key limit exceeded"));
         }
-        let mut candidate = self.values.clone();
-        candidate.insert(key, value);
-        if serde_json::to_vec(&candidate)
-            .map_err(|_| invalid("invalid scratch value"))?
+        // Count the escaped JSON key, colon and value once. For a nonempty
+        // object the two braces and n - 1 commas add n + 1 bytes.
+        let bytes = serde_json::to_vec(&key)
+            .map_err(|_| invalid("invalid scratch key"))?
             .len()
-            > 65_536
-        {
+            + 1
+            + serde_json::to_vec(&value)
+                .map_err(|_| invalid("invalid scratch value"))?
+                .len();
+        let retained = self
+            .values
+            .iter()
+            .filter(|(name, _)| **name != key)
+            .map(|(_, entry)| entry.bytes + 1)
+            .sum::<usize>();
+        if retained + bytes + 2 > 65_536 {
             return Err(invalid("scratch byte limit exceeded"));
         }
-        self.values = candidate;
+        Arc::make_mut(&mut self.values).insert(key, Arc::new(ScratchEntry { value, bytes }));
         Ok(Value::Null)
     }
 
@@ -655,13 +673,7 @@ impl CodeModeBroker for CellBroker<'_, '_> {
                             "output_omitted":{"type":"boolean"}, "output_bytes":{"type":"integer"}
                         }
                     });
-                    if let Some(spec) = self
-                        .service
-                        .tools
-                        .list_specs()
-                        .into_iter()
-                        .find(|spec| spec.name == name)
-                    {
+                    if let Some(spec) = self.service.tools.spec(&name) {
                         description["effect_action"] = json!(spec.effect_action);
                         description["capability"] = json!(spec.capability);
                         description["max_output_bytes"] = json!(spec.max_output_bytes);
