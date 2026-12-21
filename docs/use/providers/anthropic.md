@@ -59,13 +59,16 @@ After a provider failure, continue in the same session with **Continue** or new
 guidance. Colossus preserves the unfinished exchange's original context and sends
 its recorded tool results back to the provider. Completed tools do not execute again.
 Protected storage retains this checkpoint across runtime restarts. If the recorded
-tool results or images exceed replay limits, an ordinary Execute run answers from
-saved results in the same conversation. You can also resume a session already
-stopped at this limit and send new guidance in Execute mode. The same recovery is
-available when a keyless runtime loses its checkpoint. Tools are paused for the
-recovery response and become available on the next ordinary turn. Plan, Goal,
-workflow, and delegated runs still require exact replay for an unfinished exchange.
-Pending tool effects require reconciliation before either recovery path.
+tool results, images, or context exceed replay limits after Colossus verifies the
+checkpoint, ordinary Execute runs and delegated jobs can answer from saved results.
+Tools pause for this response. A child reports its findings and any work that
+still requires tools to its parent. Check that report before assigning more work.
+
+You can resume a session already stopped at this limit and send new guidance in
+Execute mode. Ordinary Execute can also recover when a keyless runtime loses its
+checkpoint. Tools become available on the next ordinary turn. Delegated jobs
+still need a verifiable checkpoint. Plan, Goal, and workflow runs require exact
+replay. Pending tool effects require reconciliation before either recovery path.
 
 A changed provider, model, reasoning effort, tool catalog, or restored context
 snapshot can prevent exact continuation. Colossus retains the checkpoint when

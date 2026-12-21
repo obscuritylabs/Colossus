@@ -311,6 +311,8 @@ mod replay_admission {
             .unwrap();
         let mut own = settled.clone();
         own.view.id = "pending-own".into();
+        // This candidate belongs to a second turn, after call-1 was settled.
+        own.assistant.tool_calls[0].call_id = "call-2".into();
         fixture.provider.continuations.stage(own.clone()).unwrap();
         fixture
             .provider
@@ -327,7 +329,7 @@ mod replay_admission {
         let pending = PendingSessionToolTurn {
             run_id: "original-run".into(),
             turn: 2,
-            call_ids: vec!["call-1".into()],
+            call_ids: vec!["call-2".into()],
         };
         fixture
             .provider

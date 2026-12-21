@@ -58,11 +58,15 @@ use session_drafts::{SessionDrafts, empty_transcript, empty_work};
 const INTERACTIVE_PROMPT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const APPROVAL_CONTENT_PREVIEW_CHARACTERS: usize = 64 * 1024;
 
-fn resolve_turn_prompt(
+async fn resolve_turn_prompt(
     prompt: &str,
-    skill_names: &[String],
+    inventory: impl std::future::Future<Output = Result<Vec<String>, String>>,
 ) -> Result<(String, Vec<String>), String> {
-    let (prompt, skills) = crate::resolve_skill_mentions(prompt, skill_names);
+    let (prompt, skills) = if colossus_contracts::has_leading_plugin_mention(prompt) {
+        crate::resolve_skill_mentions(prompt, &inventory.await?)
+    } else {
+        (prompt.to_owned(), Vec::new())
+    };
     if prompt.trim().is_empty() {
         return Err("add a message after the qualified @PLUGIN/SKILL name".into());
     }

@@ -197,6 +197,13 @@ async fn foreground_file_actions_skip_js_and_use_authorized_scoped_children() {
     let requests = provider.requests.lock().unwrap();
     assert!(requests[0].instructions.contains("node, python3.12"));
     assert!(!requests[0].instructions.contains("private-path"));
+    for hint in [
+        "--preserve-symlinks-main",
+        "Piped child I/O",
+        "--test-isolation=none",
+    ] {
+        assert_eq!(requests[0].instructions.contains(hint), cfg!(windows));
+    }
     let result = requests[2]
         .messages
         .iter()

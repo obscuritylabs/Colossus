@@ -29,7 +29,7 @@ import {
 import type { CSSProperties, ReactNode } from "react";
 
 import { ActiveShells } from "./tools/ActiveShells";
-import { useShellSessions, shellIsActive } from "../shellSessions";
+import { useShellSessions } from "../shellSessions";
 
 import { WorkWelcome } from "@colossus/ui";
 import { WorkSurfaceHeader } from "@colossus/ui/conversation";
@@ -87,9 +87,10 @@ import {
   SessionSnapshotsView,
   SessionSourcesView,
   SessionTopology,
+  sessionComposerVisible,
+  type SessionWorkspaceView,
 } from "./SessionWorkspace";
 import { SessionViewBar } from "./tools/SessionViewBar";
-import type { SessionWorkspaceView } from "./SessionWorkspace";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
 import { GitIndicator, GitPane } from "./git/GitPane";
 import { useGit } from "./git/useGit";
@@ -511,7 +512,10 @@ export function WorkSurface({
     updateFollowingLatest(true);
   }, [initialSessionWorkspaceView, selectedSessionId]);
 
-  useEffect(() => setAsideDraft(null), [selectedSessionId]);
+  useEffect(() => {
+    setAsideDraft(null);
+    setActiveDrawer((current) => (current === "aside" ? null : current));
+  }, [selectedSessionId]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -1028,11 +1032,7 @@ export function WorkSurface({
     commitAsideWidth(resize.width);
   }
 
-  const composerVisible =
-    view === undefined ||
-    (sessionWorkspaceView !== "topology" &&
-      sessionWorkspaceView !== "activity" &&
-      sessionWorkspaceView !== "inboxes");
+  const composerVisible = sessionComposerVisible(sessionWorkspaceView, view);
   const gitControl = git.available ? (
     <span className="composer-git-control" ref={gitTriggerRef}>
       <GitIndicator
@@ -1078,11 +1078,7 @@ export function WorkSurface({
             icon: IconTerminal2,
             ...(shells.loading || shells.error
               ? {}
-              : {
-                  count: shells.sessions.filter((session) =>
-                    shellIsActive(session.status),
-                  ).length,
-                }),
+              : { count: shells.activeCount }),
           },
         ]
       : []),
@@ -1318,26 +1314,18 @@ export function WorkSurface({
               {browserScope &&
               !shells.error &&
               !shells.loading &&
-              shells.sessions.some((session) =>
-                shellIsActive(session.status),
-              ) ? (
+              shells.activeCount > 0 ? (
                 <button
                   type="button"
                   className="icon-button"
                   title="Active shells"
-                  aria-label={`Open active shells (${shells.sessions.filter((session) => shellIsActive(session.status)).length})`}
+                  aria-label={`Open active shells (${shells.activeCount})`}
                   aria-expanded={activeDrawer === "shells"}
                   aria-controls="work-side-drawer"
                   onClick={() => toggleDrawer("shells")}
                 >
                   <IconTerminal2 size={16} aria-hidden="true" />
-                  <span className="tool-count">
-                    {
-                      shells.sessions.filter((session) =>
-                        shellIsActive(session.status),
-                      ).length
-                    }
-                  </span>
+                  <span className="tool-count">{shells.activeCount}</span>
                 </button>
               ) : null}
               {terminalSupported ? (
@@ -1810,14 +1798,7 @@ export function WorkSurface({
               />
             ) : null}
             {activeDrawer === "shells" && shellScope ? (
-              <ActiveShells
-                key={shellScope}
-                scope={shellScope}
-                sessions={shells.sessions}
-                error={shells.error}
-                loading={shells.loading}
-                refresh={shells.refresh}
-              />
+              <ActiveShells key={shellScope} {...shells} scope={shellScope} />
             ) : null}
             {activeDrawer === "terminal" ? (
               <TerminalDock

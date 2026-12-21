@@ -336,6 +336,12 @@ pub(super) enum PreferencesAction {
 
 #[derive(Subcommand)]
 pub(super) enum ConfigAction {
+    /// Export this CLI's optional Node.js and Python installer without running it.
+    ExportRuntimeInstaller {
+        /// Existing trusted directory for a new install-workspace-runtime.py file.
+        #[arg(value_name = "DIRECTORY")]
+        directory: PathBuf,
+    },
     /// Create a sparse default configuration without overwriting an existing file.
     Init {
         /// Create repository-local `.colossus/config.yaml` instead of the global config.

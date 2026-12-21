@@ -1,10 +1,45 @@
 use super::*;
 mod catalog;
 mod compute;
+mod denial;
 mod placement;
 mod workspace;
 use colossus_contracts::ToolInterface;
 use colossus_ports::{CodeModeBroker, CodeModeEvaluator, CodeModeOperation};
+
+#[test]
+fn scratch_counts_encoded_bytes_and_can_replace_full_entries_without_mutating_snapshots() {
+    let mut state = CodeCellState::default();
+    let key = "nested\"\\λ";
+    let value = json!(["a\n", {"λ":"🧩"}]);
+    state.store(key.into(), value.clone()).unwrap();
+    let baseline = state.clone();
+    let room = 65_536
+        - serde_json::to_vec(&json!({(key):value,"b":""}))
+            .unwrap()
+            .len();
+    state.store("b".into(), json!("x".repeat(room))).unwrap();
+    let full = state.clone();
+    assert!(
+        state
+            .store("b".into(), json!("x".repeat(room + 1)))
+            .is_err()
+    );
+    assert_eq!(state.load("b").unwrap(), json!("x".repeat(room)));
+    assert!(state.store("c".into(), Value::Null).is_err());
+    state.store("b".into(), Value::Null).unwrap();
+    state.store("c".into(), json!(42)).unwrap();
+    assert_eq!(state.load(key).unwrap(), value);
+    assert_eq!(baseline.load("b").unwrap(), Value::Null);
+    assert_eq!(full.load("b").unwrap(), json!("x".repeat(room)));
+    assert_eq!(full.load("c").unwrap(), Value::Null);
+    for n in 3..64 {
+        state.store(n.to_string(), json!(n)).unwrap();
+    }
+    assert!(state.store("extra".into(), Value::Null).is_err());
+    state.store("63".into(), json!(42)).unwrap();
+    assert_eq!(state.load("63").unwrap(), json!(42));
+}
 
 #[derive(Debug)]
 struct ScriptedCells;
@@ -54,6 +89,34 @@ impl CodeModeEvaluator for ScriptedCells {
             .map_or(source, |input| input["code"].as_str().unwrap());
         match source {
             "no_request_exception" => Err(ToolError::Failed("unreleased input text".into())),
+            "withhold" | "withhold_after_write" => {
+                if source == "withhold_after_write" {
+                    broker
+                        .request(Call {
+                            name: "filesystem.write".into(),
+                            arguments: json!({"path":"marker","content":"data","mode":"create"}),
+                        })
+                        .await?;
+                }
+                broker
+                    .request(Store {
+                        key: "staged".into(),
+                        value: json!("not committed"),
+                    })
+                    .await?;
+                Ok("protected output sentinel".into())
+            }
+            "check_discarded" => {
+                assert!(
+                    broker
+                        .request(Load {
+                            key: "staged".into()
+                        })
+                        .await?
+                        .is_null()
+                );
+                Ok("fresh result".into())
+            }
             "after_child_exception" => {
                 for _ in 0..4 {
                     broker

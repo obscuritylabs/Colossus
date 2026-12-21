@@ -224,10 +224,15 @@ impl AgentService {
             ));
         }
         let mut plan_write_recovery_attempted = false;
-        let (session_id, needs_initial_title) = match requested_session_id {
+        let (session_id, needs_initial_title, previous_tool_turn) = match requested_session_id {
             Some(id) => {
-                let existing = self.sessions.get_session(id)?;
-                if existing.is_none() {
+                if let Some(existing) = self.sessions.session_preflight(id)? {
+                    (
+                        id.to_owned(),
+                        existing.needs_initial_title,
+                        existing.last_assistant_tool_turn,
+                    )
+                } else {
                     if !scope.create_requested_session {
                         return Err(StoreError::NotFound(format!("session {id}")).into());
                     }
@@ -236,12 +241,8 @@ impl AgentService {
                         Some(&session_title(&prompt.plain_text())),
                         initiator.clone(),
                     )?;
+                    (id.to_owned(), true, None)
                 }
-                let needs_title = existing.is_none()
-                    || existing.is_some_and(|session| {
-                        session.message_count == 0 && session.title.is_none()
-                    });
-                (id.to_owned(), needs_title)
             }
             None => {
                 let id = Uuid::now_v7().to_string();
@@ -250,7 +251,7 @@ impl AgentService {
                     Some(&session_title(&prompt.plain_text())),
                     initiator.clone(),
                 )?;
-                (id, true)
+                (id, true, None)
             }
         };
         tracing::Span::current().record("gen_ai.conversation.id", &session_id);
@@ -290,7 +291,10 @@ impl AgentService {
             ));
         }
         let mut recovered_plan_was_written = false;
-        if let Some(recovered) = self.recover_unfinished_plan(&session_id, &scope.mode)? {
+        if let Some(previous) = &previous_tool_turn
+            && let Some(recovered) =
+                self.recover_unfinished_plan(&session_id, &previous.run_id, &scope.mode)?
+        {
             recovered_plan_was_written = recovered.written.is_some();
             plan_target = Some(recovered.target);
             written_plan = recovered.written;
@@ -390,6 +394,13 @@ impl AgentService {
                 });
             }
         };
+        if colossus_ports::SessionToolTurn::latest(&records) != previous_tool_turn {
+            return Err(AgentError::Configuration(
+                "session tool history changed during run setup. Retry with the latest history."
+                    .into(),
+            ));
+        }
+        let needs_initial_title = needs_initial_title && records.is_empty();
         let mut messages = records
             .into_iter()
             .map(|record| record.message)
@@ -457,29 +468,30 @@ impl AgentService {
         } else {
             instructions.to_owned()
         };
+        // A child can report from a verified, oversized exchange with tools
+        // paused. It still has to use its assigned interface and tool ceiling.
         let allow_tool_evidence = plan_target.is_none()
             && context.plan_id.is_none()
             && context.goal_id.is_none()
             && context.workflow_id.is_none()
-            && context.subagent_id.is_none()
             && matches!(
                 initiator.actor_type,
                 ActorType::User | ActorType::Application
             );
         // Validate prospective continuation before admitting guidance. An input
         // that exceeds the budget must not poison the canonical conversation.
-        let mut prospective_messages = messages.clone();
-        prospective_messages.push(user_message.clone());
+        messages.push(user_message.clone());
         let mut prospective_tools = Vec::new();
         let mut prospective = ModelRequest {
             instructions: String::new(),
-            messages: prospective_messages,
+            messages,
             tools: Vec::new(),
             max_output_tokens: None,
         };
         let (interface, continuation) = self.select_replay_interface(
             interface,
             allow_tool_evidence
+                && context.subagent_id.is_none()
                 && !tools_paused
                 && route.capabilities.tool_calls
                 && initiator.actor_type == ActorType::User
@@ -504,7 +516,7 @@ impl AgentService {
                 )
             },
         )?;
-        let tool_instructions = prospective.instructions.clone();
+        let tool_instructions = prospective.instructions;
         let prospective_scope = ProviderReplayToolScope {
             interface,
             eligible: &definitions,
@@ -547,7 +559,8 @@ impl AgentService {
                     let evidence = ModelRequest {
                         instructions: tool_evidence_instructions(&instructions),
                         tools: Vec::new(),
-                        ..prospective
+                        messages: prospective.messages.clone(),
+                        max_output_tokens: None,
                     };
                     preparer
                         .prepare_tool_evidence(preparation(evidence, None))
@@ -560,13 +573,12 @@ impl AgentService {
                 .into());
             }
         }
-        self.sessions.append_message(
-            &session_id,
-            &run_id,
-            user_message.clone(),
-            initiator.clone(),
-        )?;
-        messages.push(user_message);
+        self.sessions
+            .append_message(&session_id, &run_id, user_message, initiator.clone())?;
+        let mut messages = prospective.messages;
+        // Locally synthesized repair guidance is never canonical history.
+        // Recheck before the next effect if this run has transient input.
+        let mut refresh_before_tools = false;
         if let Some(lifecycle) = &self.lifecycle {
             lifecycle.tools_offered(&context)?;
         }
@@ -613,9 +625,9 @@ impl AgentService {
         let mut recovering_tool_evidence = false;
         for turn in 1..=max_turns {
             let mut turn_eligible = if recovering_tool_evidence {
-                Vec::new()
+                std::borrow::Cow::Borrowed(&[][..])
             } else {
-                definitions.clone()
+                std::borrow::Cow::Borrowed(definitions.as_slice())
             };
             if plan_write_recovery_attempted
                 && written_plan.is_none()
@@ -625,7 +637,9 @@ impl AgentService {
                     PlanDraftTarget::Create => "plan.create",
                     PlanDraftTarget::Update { .. } => "plan.update",
                 };
-                turn_eligible.retain(|definition| definition.name == required_tool);
+                turn_eligible
+                    .to_mut()
+                    .retain(|definition| definition.name == required_tool);
             }
             let mut turn_definitions = if tools_paused || recovering_tool_evidence {
                 Vec::new()
@@ -693,14 +707,15 @@ impl AgentService {
                 let selection = if recovering_tool_evidence {
                     None
                 } else {
-                    self.provider.continuation_request_with_tool_scope(
+                    let candidate = ModelRequest {
+                        instructions: tool_instructions.clone(),
+                        messages,
+                        tools: crate::code_mode::replay_declarations(&turn_definitions),
+                        max_output_tokens: None,
+                    };
+                    let selection = self.provider.continuation_request_with_tool_scope(
                         role,
-                        &ModelRequest {
-                            instructions: tool_instructions.clone(),
-                            messages: messages.clone(),
-                            tools: crate::code_mode::replay_declarations(&turn_definitions),
-                            max_output_tokens: None,
-                        },
+                        &candidate,
                         &context,
                         &scope.agent_options,
                         allow_tool_evidence,
@@ -708,7 +723,9 @@ impl AgentService {
                             interface,
                             eligible: &turn_eligible,
                         },
-                    )?
+                    )?;
+                    messages = candidate.messages;
+                    selection
                 };
                 let replaying =
                     matches!(&selection, Some(ProviderContinuationRequest::Exact { .. }));
@@ -720,9 +737,14 @@ impl AgentService {
                     tool_instructions.clone()
                 };
                 let mut turn_max_output_tokens = None;
-                let mut observation_source = messages.clone();
-                if !route.capabilities.image_inputs {
-                    colossus_tools::omit_unsupported_model_tool_images(&mut observation_source);
+                let mut observation_source = std::borrow::Cow::Borrowed(messages.as_slice());
+                if !replaying
+                    && !route.capabilities.image_inputs
+                    && messages
+                        .iter()
+                        .any(|message| message.role == ModelMessageRole::ToolObservation)
+                {
+                    colossus_tools::omit_unsupported_model_tool_images(observation_source.to_mut());
                 }
                 let (mut projected, mut continuation_plan) = if let Some(
                     ProviderContinuationRequest::Exact { request, plan },
@@ -742,8 +764,8 @@ impl AgentService {
                     (request.messages, Some(*plan))
                 } else if recovering_tool_evidence {
                     turn_definitions.clear();
-                    turn_eligible.clear();
-                    (std::mem::take(&mut observation_source), None)
+                    turn_eligible = std::borrow::Cow::Borrowed(&[]);
+                    (std::mem::take(&mut observation_source).into_owned(), None)
                 } else {
                     // Give fresh requests the compact workspace recipe. Exact and
                     // legacy replay selection above use their original instructions.
@@ -796,7 +818,9 @@ impl AgentService {
                         .map(|definition| definition.name.clone())
                         .collect();
                     if interface == colossus_contracts::ToolInterface::Direct {
-                        turn_eligible.retain(|tool| turn_offered_tools.contains(&tool.name));
+                        turn_eligible
+                            .to_mut()
+                            .retain(|tool| turn_offered_tools.contains(&tool.name));
                     }
                     context.offered_tools =
                         turn_eligible.iter().map(|tool| tool.name.clone()).collect();
@@ -831,7 +855,7 @@ impl AgentService {
                             .and_then(|plan| plan.selected.clone()),
                         session_id: session_id.clone(),
                         instructions: turn_instructions.clone(),
-                        messages: projected.clone(),
+                        messages: projected,
                         tools: turn_definitions.clone(),
                         route: route.clone(),
                         context: context.clone(),
@@ -971,7 +995,15 @@ impl AgentService {
                             |_| StoreError::Adapter("prepared agent input encoding failed".into()),
                         )?));
                     match inbox.include(batch, &context, turn, &request_hash) {
-                        Ok(()) => {}
+                        Ok(()) => {
+                            if let Some(plan) = &mut continuation_plan {
+                                self.provider.bind_included_input(
+                                    plan,
+                                    &messages[previous_message_count..],
+                                )?;
+                            }
+                            refresh_before_tools = true;
+                        }
                         Err(StoreError::Conflict { .. }) => {
                             messages.truncate(previous_message_count);
                             continue;
@@ -1211,6 +1243,7 @@ impl AgentService {
                             attempts: recovery_attempts,
                         });
                     }
+                    refresh_before_tools = true;
                     messages.push(ModelMessage {
                         agent_message_origin: None,
                         role: ModelMessageRole::User,
@@ -1377,6 +1410,7 @@ impl AgentService {
                             tool_call_id: None,
                             tool_calls: Vec::new(),
                         };
+                        refresh_before_tools = true;
                         messages.push(correction);
                         plan_write_recovery_attempted = true;
                         continue;
@@ -1520,20 +1554,22 @@ impl AgentService {
                     "provider returned an invalid tool transcript: {error}"
                 ))
             })?;
-            let mut next_messages = messages.clone();
-            next_messages.push(assistant_message.clone());
             let pending_tool_turn = PendingSessionToolTurn {
                 run_id: run_id.clone(),
                 turn,
                 call_ids: calls.iter().map(|call| call.call_id.clone()).collect(),
             };
-            let admission_events = self.provider.tool_turn_admission_events(&context)?;
-            self.sessions.begin_tool_turn_with_events(
+            let admission = self.provider.tool_turn_admission(&context)?;
+            if let Some(canonical) = self.sessions.begin_tool_turn_after(
                 &session_id,
                 pending_tool_turn.clone(),
                 system_actor(),
-                admission_events,
-            )?;
+                admission,
+                (!refresh_before_tools).then_some(messages.len()),
+            )? {
+                messages = canonical;
+            }
+            refresh_before_tools = false;
             call_budget.begin_turn(calls.len());
             let mut tool_results = Vec::with_capacity(calls.len());
             let mut post_commit_events = Vec::<RunEvent>::new();
@@ -1778,6 +1814,9 @@ impl AgentService {
                                     control.expect("run owns a control"),
                                     crate::code_mode::CodeCellRun {
                                         interface,
+                                        allow_output_notice: allow_tool_evidence
+                                            && calls.len() == 1
+                                            && turn < max_turns,
                                         workspace,
                                         dispatch_call_id: &call.call_id,
                                         budget: &mut call_budget,
@@ -2080,8 +2119,9 @@ impl AgentService {
             }
 
             let tool_messages = tool_result_observation_messages(&tool_results);
-            next_messages.extend(tool_messages.iter().cloned());
-            validate_model_transcript(&next_messages).map_err(|error| {
+            messages.push(assistant_message.clone());
+            messages.extend(tool_messages.iter().cloned());
+            validate_model_transcript(&messages).map_err(|error| {
                 AgentError::Configuration(format!(
                     "provider returned an invalid tool transcript: {error}"
                 ))
@@ -2102,16 +2142,10 @@ impl AgentService {
                         actor: system_actor(),
                     }),
             );
-            let mut canonical_after = self
-                .sessions
-                .list_messages(&session_id)?
-                .into_iter()
-                .map(|record| record.message)
-                .collect::<Vec<_>>();
-            canonical_after.extend(appends.iter().map(|append| append.message.clone()));
+            // The pending marker pins the canonical prefix through settlement.
             let settlement_events = self
                 .provider
-                .tool_turn_settlement_events(&context, &canonical_after)?;
+                .tool_turn_settlement_events(&context, &messages)?;
             self.sessions.complete_tool_turn_with_events(
                 &session_id,
                 &pending_tool_turn,
@@ -2122,7 +2156,6 @@ impl AgentService {
             // Stopping the run does not retire state needed by the committed
             // assistant/tool messages, including denied or cancelled observations.
             self.provider.tool_turn_committed(&context)?;
-            messages = canonical_after;
 
             for event in post_commit_events {
                 emit_run_event(&mut released_observer, &run_id, &session_id, event).await?;

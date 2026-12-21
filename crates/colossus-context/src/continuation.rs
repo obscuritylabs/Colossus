@@ -3,10 +3,16 @@ use colossus_contracts::ProviderContinuation;
 use colossus_ports::ProviderContinuationRepository;
 use std::{collections::BTreeMap, sync::Mutex};
 
+struct StagedCandidate {
+    state: ProviderContinuation,
+    // Keyless admission has no journal backup during the tool exchange.
+    admitted: bool,
+}
+
 /// Bounded private provider state with protected durability and a keyless fallback.
 pub struct EventSourcedProviderContinuations {
     journal: Option<Arc<dyn EventJournal>>,
-    staged: Mutex<BTreeMap<String, ProviderContinuation>>,
+    staged: Mutex<BTreeMap<String, StagedCandidate>>,
     memory: Mutex<BTreeMap<String, ProviderContinuation>>,
 }
 
@@ -120,7 +126,7 @@ impl ProviderContinuationRepository for EventSourcedProviderContinuations {
         self.staged
             .lock()
             .map_err(|_| StoreError::Adapter("Responses state lock poisoned".into()))?
-            .retain(|_, state| state.plan.session_id != session_id);
+            .retain(|_, entry| entry.admitted || entry.state.plan.session_id != session_id);
         let Some(journal) = &self.journal else {
             self.memory
                 .lock()
@@ -188,11 +194,32 @@ impl ProviderContinuationRepository for EventSourcedProviderContinuations {
             .map_err(|_| StoreError::Adapter("Responses state lock poisoned".into()))?;
         // Quarantined staging is process-local. Only explicit released admission
         // may persist a candidate alongside its session replay guard.
-        staged.retain(|_, prior| prior.plan.session_id != state.plan.session_id);
-        if staged.len() >= 64 {
-            staged.pop_first();
+        if staged
+            .get(&state.view.id)
+            .is_some_and(|entry| entry.admitted)
+        {
+            return Err(StoreError::Verification(
+                "provider candidate already admitted".into(),
+            ));
         }
-        staged.insert(state.view.id.clone(), state);
+        staged.retain(|_, entry| {
+            entry.admitted || entry.state.plan.session_id != state.plan.session_id
+        });
+        if staged.len() >= 64 {
+            let victim = staged
+                .iter()
+                .find(|(_, entry)| !entry.admitted)
+                .map(|(id, _)| id.clone())
+                .ok_or_else(|| StoreError::Adapter("provider candidates are all in use".into()))?;
+            staged.remove(&victim);
+        }
+        staged.insert(
+            state.view.id.clone(),
+            StagedCandidate {
+                state,
+                admitted: false,
+            },
+        );
         Ok(())
     }
 
@@ -201,7 +228,8 @@ impl ProviderContinuationRepository for EventSourcedProviderContinuations {
             .staged
             .lock()
             .map_err(|_| StoreError::Adapter("Responses state lock poisoned".into()))?
-            .remove(id))
+            .remove(id)
+            .map(|entry| entry.state))
     }
 
     fn candidate(
@@ -214,6 +242,7 @@ impl ProviderContinuationRepository for EventSourcedProviderContinuations {
             .lock()
             .map_err(|_| StoreError::Adapter("Responses state lock poisoned".into()))?
             .get(id)
+            .map(|entry| &entry.state)
             .filter(|state| state.plan.session_id == session_id)
             .cloned()
         {
@@ -277,13 +306,26 @@ impl ProviderContinuationRepository for EventSourcedProviderContinuations {
         id: &str,
         context: &ExecutionContext,
     ) -> Result<Vec<NewEvent>, StoreError> {
+        if self.journal.is_none() {
+            // Stage already validated the immutable state. Protect it under
+            // the same lock until settlement or the run guard takes it.
+            let mut staged = self
+                .staged
+                .lock()
+                .map_err(|_| StoreError::Adapter("Responses state lock poisoned".into()))?;
+            let candidate = staged
+                .get_mut(id)
+                .filter(|entry| entry.state.plan.session_id == session_id)
+                .ok_or_else(|| {
+                    StoreError::Verification("released provider candidate unavailable".into())
+                })?;
+            candidate.admitted = true;
+            return Ok(Vec::new());
+        }
         let state = self.candidate(session_id, id)?.ok_or_else(|| {
             StoreError::Verification("released provider candidate unavailable".into())
         })?;
         Self::validate(&state)?;
-        if self.journal.is_none() {
-            return Ok(Vec::new());
-        }
         Ok(vec![self.state_event(&state, context, true)?])
     }
 

@@ -412,6 +412,40 @@ fn released_replay_admission_and_settlement_share_the_session_transactions() {
 }
 
 #[test]
+fn keyless_admission_keeps_the_only_copy_until_the_owner_releases_it() {
+    let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
+    let keyless = EventSourcedProviderContinuations::new(journal.clone(), false);
+    let admitted = anthropic_candidate();
+    keyless.stage(admitted.clone()).unwrap();
+    let context = ExecutionContext::default();
+    keyless
+        .admission_events("session", "candidate", &context)
+        .unwrap();
+    let mut competing = admitted.clone();
+    competing.view.id = "second".into();
+    keyless.stage(competing).unwrap();
+    assert!(keyless.candidate("session", "candidate").unwrap().is_some());
+    assert!(keyless.stage(admitted).is_err());
+    assert!(keyless.take_staged("second").unwrap().is_some());
+
+    for index in 1..64 {
+        let mut candidate = anthropic_candidate();
+        let id = format!("session-{index}");
+        candidate.plan.session_id.clone_from(&id);
+        candidate.view.id.clone_from(&id);
+        keyless.stage(candidate).unwrap();
+        keyless.admission_events(&id, &id, &context).unwrap();
+    }
+    let mut next = anthropic_candidate();
+    next.view.id = "next".into();
+    next.plan.session_id = "another-session".into();
+    assert!(keyless.stage(next.clone()).is_err());
+    assert!(keyless.take_staged("candidate").unwrap().is_some());
+    keyless.stage(next).unwrap();
+    assert_eq!(journal.head().unwrap().0, 0);
+}
+
+#[test]
 fn keyless_admission_never_writes_private_state_and_legacy_retirement_is_explicit() {
     let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
     let keyless = EventSourcedProviderContinuations::new(journal.clone(), false);

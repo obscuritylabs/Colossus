@@ -619,6 +619,28 @@ test("replacing an imported package refreshes the selected connection and model 
   ).toBe(false);
 });
 
+test("setup controls share one package read per refresh", async ({ page }) => {
+  await setup(page, { preloaded: true });
+  await expect(page.getByText(/File includes 5 providers/)).toBeVisible();
+  const reads = async () =>
+    (await calls(page)).filter(
+      ({ command }) => command === "list_setup_packages",
+    ).length;
+  const initial = await reads();
+  const counts = [initial];
+  let previous = initial;
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("colossus-setup-changed"));
+    });
+    await expect.poll(reads).toBeGreaterThan(previous);
+    const current = await reads();
+    counts.push(current - previous);
+    previous = current;
+  }
+  expect(counts).toEqual([1, 1, 1]);
+});
+
 test("saved imports recover from startup contention without choosing builtin defaults", async ({
   page,
 }) => {

@@ -1,7 +1,3 @@
-/** @jsxRuntime classic */
-/** @jsx element */
-/** @jsxFrag Fragment */
-import { element, Fragment } from "./browser/browser-jsx";
 import { Button, TextInput } from "@colossus/ui";
 import type { ManagedFieldDescriptor } from "../types";
 import "./browser-settings.css";

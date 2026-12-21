@@ -799,10 +799,17 @@ fn oidc_public_verification_exception_is_exact_and_scoped() {
         "unmaintained"
     );
     assert_eq!(
-        policy["approval"]["decision"],
-        "Approve 30-day scoped exception"
+        policy["approval"],
+        serde_json::json!({
+            "reference": "obscuritylabs/Colossus#470 (explicit user approval, 2026-12-20 UTC)",
+            "decision": "Extend the existing scoped chrono support-risk exception",
+            "expires_utc": "2027-01-18T00:00:00Z",
+        })
     );
-    assert_eq!(policy["approval"]["expires_utc"], "2026-12-19T00:00:00Z");
+    assert_eq!(
+        policy["removal"]["remove_or_block_before_utc"],
+        policy["approval"]["expires_utc"]
+    );
     assert_eq!(
         policy["package"],
         serde_json::json!({

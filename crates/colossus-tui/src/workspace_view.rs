@@ -36,6 +36,9 @@ impl WorkspaceSessionStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorkspaceAction {
     Switch(String),
+    FollowAgent { parent: String, job: String },
+    AgentRoster,
+    AgentLatest,
     New,
     Browse,
     Center,
@@ -125,7 +128,7 @@ fn inset_horizontal(area: Rect) -> Rect {
     )
 }
 
-fn render_actions(
+pub(super) fn render_actions(
     frame: &mut Frame<'_>,
     state: &mut TuiState,
     area: Rect,
@@ -249,6 +252,11 @@ pub(super) fn handle_mouse(state: &mut TuiState, mouse: MouseEvent) -> bool {
             MouseEventKind::Down(MouseButton::Left) => state.workspace_action = Some(action),
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp if state.workspace_center => {
                 crate::session_manager::scroll(state, mouse)
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+                if matches!(action, WorkspaceAction::FollowAgent { .. }) =>
+            {
+                return false;
             }
             MouseEventKind::ScrollDown => move_selection(state, MOUSE_SCROLL_LINES as isize),
             MouseEventKind::ScrollUp => move_selection(state, -(MOUSE_SCROLL_LINES as isize)),

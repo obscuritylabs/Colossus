@@ -366,6 +366,36 @@ describe("watchDurableRun", () => {
     ).toBe(true);
   });
 
+  it("bounds failed deliveries even when the channel timeout exceeds the stability interval", async () => {
+    const routes = new TargetRouteRegistry();
+    const route = routes.activate("managed-local", "managed_local");
+    const timeout = { ...UNAVAILABLE, code: "watch_delivery_timeout" };
+    let clock = 0;
+    const watch = vi.fn(async () => {
+      clock += 10_000;
+      throw timeout;
+    });
+    const getRun = vi.fn(async () => details(run("completed", 1)));
+    const result = await watchDurableRun({
+      route,
+      runId: "run-1",
+      afterSequence: 0,
+      isCurrent: () => clock < 30_000,
+      watch,
+      getRun,
+      normalizeError,
+      canRecover: (error) => error.retryable,
+      onUpdate: vi.fn(),
+      onHydrate: vi.fn(),
+      now: () => clock,
+      delay: async () => undefined,
+      maxRecoveryAttempts: 1,
+    });
+    expect(result).toEqual({ type: "error", cursor: 0, error: timeout });
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(getRun).toHaveBeenCalledTimes(1);
+  });
+
   it("does not let duplicate replay reset the bounded recovery window", async () => {
     const routes = new TargetRouteRegistry();
     const route = routes.activate("managed-local", "managed_local");

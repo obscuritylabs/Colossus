@@ -554,6 +554,13 @@ impl ModelProvider for GatewayModelProvider {
     ) -> Result<Option<colossus_contracts::ProviderContinuationPlan>, ModelProviderError> {
         self.plan(role, request, context, options)
     }
+    fn bind_included_input(
+        &self,
+        plan: &mut colossus_contracts::ProviderContinuationPlan,
+        included: &[ModelMessage],
+    ) -> Result<(), ModelProviderError> {
+        self.bind_committed_peer_messages(plan, included)
+    }
     fn settle_continuation(&self, context: &ExecutionContext) -> Result<(), ModelProviderError> {
         self.settle(context)
     }
@@ -561,7 +568,14 @@ impl ModelProvider for GatewayModelProvider {
         &self,
         context: &ExecutionContext,
     ) -> Result<Vec<NewEvent>, ModelProviderError> {
-        self.admission_events(context)
+        self.tool_turn_admission(context)
+            .map(|admission| admission.events)
+    }
+    fn tool_turn_admission(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<colossus_ports::ToolTurnAdmission, ModelProviderError> {
+        self.admission(context)
     }
     fn tool_turn_settlement_events(
         &self,

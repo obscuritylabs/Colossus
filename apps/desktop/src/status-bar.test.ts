@@ -4,7 +4,6 @@ import type { Run } from "./types";
 import {
   backgroundNotificationContent,
   backgroundRunNotifications,
-  backgroundRunSnapshot,
   selectStatusBarPins,
 } from "./status-bar";
 
@@ -84,16 +83,29 @@ describe("status bar presentation", () => {
     const view = state.views.get(initial.runId)!;
     expect(view.pendingInteractions).toEqual([]);
     expect(view.run.pendingInteractionCount).toBe(0);
+    expect(backgroundRunNotifications([initial], [view.run])).toEqual([]);
+  });
+
+  it("compares run identities when a history refresh moves rows", () => {
+    const done = run({ status: "completed" });
+    const other = run({ runId: "other" });
+    const previous = [done, other];
+    expect(backgroundRunNotifications(previous, [other, { ...done }])).toEqual(
+      [],
+    );
     expect(
-      backgroundRunNotifications(backgroundRunSnapshot([initial]), [view.run]),
-    ).toEqual([]);
+      backgroundRunNotifications(previous, [
+        { ...other, status: "failed" },
+        done,
+      ]),
+    ).toEqual([{ runId: "other", kind: "work_failed" }]);
   });
 
   it("only reports live transitions, never already finished work on startup", () => {
     const completed = run({ status: "completed" });
-    expect(backgroundRunNotifications(new Map(), [completed])).toEqual([]);
+    expect(backgroundRunNotifications([], [completed])).toEqual([]);
     const running = run();
-    const previous = backgroundRunSnapshot([running]);
+    const previous = [running];
     expect(
       backgroundRunNotifications(previous, [
         run({ status: "waiting", pendingInteractionCount: 1 }),

@@ -33,6 +33,7 @@ mod catalog;
 pub use catalog::{IndexedSessionCatalog, SESSION_CATALOG_PROJECTION, SessionCatalogProjection};
 mod page;
 mod repository;
+mod write_head;
 pub use repository::*;
 mod recovery;
 mod transcript;

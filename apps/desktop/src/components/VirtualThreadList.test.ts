@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { historyWindow } from "./VirtualThreadList";
+import { historyRowAt, historyWindow } from "./VirtualThreadList";
 
 describe("historyWindow", () => {
+  it("distinguishes exact row boundaries and the end of the list", () => {
+    const offsets = [0, 25.25, 100, 190];
+    expect(historyRowAt(offsets, -1)).toBe(-1);
+    expect(historyRowAt(offsets, 0)).toBe(0);
+    expect(historyRowAt(offsets, 25.24)).toBe(0);
+    expect(historyRowAt(offsets, 25.25)).toBe(1);
+    expect(historyRowAt(offsets, 189)).toBe(2);
+    expect(historyRowAt(offsets, 190)).toBe(3);
+    expect(historyRowAt(offsets, 900)).toBe(3);
+    expect(historyRowAt([0], 0)).toBe(0);
+  });
+
   it("bounds rows for 5000 records, including a far older row", () => {
     const offsets = Array.from({ length: 5001 }, (_, i) => i * 45);
     const first = historyWindow(offsets, 0, 900);

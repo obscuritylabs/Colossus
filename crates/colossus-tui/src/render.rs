@@ -80,6 +80,7 @@ fn render_content(
     state.workspace_hits.clear();
     state.tool_hits.clear();
     state.companion_area = None;
+    state.sidebar_fits = false;
     if state.workspace_center {
         crate::workspace_view::render_center(frame, state, area);
         return;
@@ -146,6 +147,7 @@ fn render_content(
     if header_height > 0 {
         render_header(frame, state, chrome[0]);
     }
+    state.sidebar_fits = crate::agents::panel_width(chrome[1].width) > 0 && chrome[1].height >= 4;
     let columns = Layout::horizontal([
         Constraint::Min(0),
         Constraint::Length(state.sidebar_width(chrome[1].width)),
@@ -280,13 +282,9 @@ fn prepare_image_previews(state: &mut TuiState, area: Rect) {
     );
     state.preview_transcript_size = transcript_size;
     let transcript_images = state
-        .transcript
+        .recent_transcript_images()
         .iter()
-        .flat_map(|entry| entry.document.blocks.iter())
-        .filter_map(|block| match block {
-            PresentationBlock::Image(image) => Some(image.sha256.clone()),
-            _ => None,
-        })
+        .map(|image| image.sha256.clone())
         .collect::<Vec<_>>();
     for digest in transcript_images {
         state.preview_cache.prepare(&digest, transcript_size);
@@ -325,15 +323,70 @@ pub(super) struct TranscriptViewportLayout {
     image_placements: Vec<TranscriptImagePlacement>,
 }
 
+impl TuiState {
+    /// One additional wrapped line proves there is more loaded history above the viewport.
+    pub(super) fn at_transcript_top(&self) -> bool {
+        let visible = self
+            .transcript_height
+            .saturating_add(self.scroll_from_bottom);
+        let tail = transcript_tail(
+            self,
+            self.transcript_width,
+            0..self.transcript.len(),
+            false,
+            self.preview_transcript_size,
+            visible.saturating_add(1),
+        );
+        tail.0.len() <= visible
+    }
+}
+
+type TranscriptLines = (
+    Vec<Line<'static>>,
+    Vec<TranscriptImagePlacement>,
+    Vec<(usize, usize)>,
+);
+
+fn transcript_tail(
+    state: &TuiState,
+    width: usize,
+    range: std::ops::Range<usize>,
+    leading_separator: bool,
+    preview_size: Size,
+    needed: usize,
+) -> TranscriptLines {
+    // Render backwards from the live edge. A suffix with enough wrapped
+    // lines has exactly the same visible rows as the full transcript.
+    // Hidden entries can require a larger window. Do not invent a leading
+    // separator at a cut, or let it displace a real row.
+    let mut span = needed.max(1);
+    loop {
+        let start = range.end.saturating_sub(span).max(range.start);
+        let rendered = transcript_lines_range_with_images(
+            state,
+            width,
+            start,
+            range.end,
+            start == range.start && leading_separator,
+            Some(preview_size),
+        );
+        if start == range.start || rendered.0.len() >= needed {
+            return rendered;
+        }
+        span = span.saturating_mul(2);
+    }
+}
+
 impl TranscriptViewportLayout {
     fn new(state: &TuiState, viewport: TranscriptViewport) -> Self {
-        let (lines, images, tools) = transcript_lines_range_with_images(
+        let needed = viewport.height.saturating_add(viewport.scroll_from_bottom);
+        let (lines, images, tools) = transcript_tail(
             state,
             viewport.width,
-            viewport.start,
-            viewport.end,
+            viewport.start..viewport.end,
             viewport.welcome_rows > 0,
-            Some(viewport.preview_size),
+            viewport.preview_size,
+            needed,
         );
         let top = (viewport.welcome_rows + lines.len())
             .saturating_sub(viewport.height)
@@ -818,11 +871,7 @@ fn transcript_lines_range_with_images(
     end: usize,
     leading_separator: bool,
     image_preview_size: Option<Size>,
-) -> (
-    Vec<Line<'static>>,
-    Vec<TranscriptImagePlacement>,
-    Vec<(usize, usize)>,
-) {
+) -> TranscriptLines {
     let palette = TerminalPalette::for_preferences(&state.preferences);
     let mut lines = Vec::new();
     let mut image_placements = Vec::new();

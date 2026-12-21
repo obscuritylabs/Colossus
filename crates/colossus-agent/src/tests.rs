@@ -66,6 +66,7 @@ fn plan_mode_allowlist_blocks_implementation_and_external_mutation() {
 mod approval_cancellation;
 mod code_mode;
 mod communication;
+mod concurrent_turns;
 mod image_continuation;
 mod observation_projection;
 mod plan_recovery;

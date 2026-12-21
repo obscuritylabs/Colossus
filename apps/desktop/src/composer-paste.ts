@@ -22,6 +22,35 @@ export function composerDraft(display = ""): ComposerDraft {
   return { display, pastes: [] };
 }
 
+/** One synchronous draft for the input, dictation and immediate submission.
+ * The host only needs to rerender when suggestion or mention eligibility changes. */
+export function createComposerDraftStore() {
+  let draft = composerDraft();
+  const listeners = new Set<() => void>();
+  return {
+    read: () => draft,
+    kind: () =>
+      draft.display === ""
+        ? "empty"
+        : draft.display.trimStart().startsWith("@")
+          ? "mention"
+          : "text",
+    write(next: ComposerDraft) {
+      if (next === draft) return;
+      draft = next;
+      for (const notify of listeners) notify();
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+}
+
+export type ComposerDraftStore = ReturnType<typeof createComposerDraftStore>;
+
 function codePointCount(text: string): number {
   let count = 0;
   for (const _character of text) count += 1;

@@ -6,6 +6,7 @@ modifies worker configuration or adds a directory to PATH.
 """
 
 import argparse
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -131,7 +132,8 @@ def extract(archive, prefix, executable, root):
         raise ValueError("incomplete runtime archive")
 
 
-def install(kind, target, root, archives, grant_read):
+@contextmanager
+def stage(kind, target, root, archives, grant_read):
     url, expected, prefix, executable = distribution(kind, target)
     version = NODE if kind == "node" else PYTHON
     parent = root / f"{kind}-{version}-{target}"
@@ -157,13 +159,30 @@ def install(kind, target, root, archives, grant_read):
         for path in staging.rglob("*"):
             if path.is_file():
                 path.chmod(0o555 if path == staging / executable else 0o444)
-        staging.rename(destination)
-        if os.name != "nt":
-            for directory in destination.rglob("*"):
-                if directory.is_dir():
-                    directory.chmod(0o555)
-            destination.chmod(0o555)
-    return destination / executable, destination
+        yield staging, destination, executable
+
+
+def install(runtimes, target, root, archives, grant_read):
+    """Verify every requested package before publishing the first one."""
+    grants = {"executables": [], "filesystem": []}
+    with ExitStack() as stack:
+        packages = [
+            stack.enter_context(stage(kind, target, root, archives, grant_read))
+            for kind in runtimes
+        ]
+        for kind, (staging, destination, executable) in zip(runtimes, packages, strict=True):
+            if os.path.lexists(destination):
+                raise FileExistsError(f"runtime already exists, refusing to replace {destination}")
+            staging.rename(destination)
+            if os.name != "nt":
+                for directory in destination.rglob("*"):
+                    if directory.is_dir():
+                        directory.chmod(0o555)
+                destination.chmod(0o555)
+            grants["executables"].append(str(destination / executable))
+            for path in runtime_read_roots(kind, target, destination):
+                grants["filesystem"].append({"mode": "read", "root": str(path)})
+    return grants
 
 
 def runtime_read_roots(kind, target, package):
@@ -202,12 +221,7 @@ def main():
         return
     if not args.root or not args.root.is_absolute():
         parser.error("--root must be absolute")
-    grants = {"executables": [], "filesystem": []}
-    for kind in runtimes:
-        program, root = install(kind, target, args.root.resolve(), args.archives, args.windows_appcontainer_read)
-        grants["executables"].append(str(program))
-        for path in runtime_read_roots(kind, target, root):
-            grants["filesystem"].append({"mode": "read", "root": str(path)})
+    grants = install(runtimes, target, args.root.resolve(), args.archives, args.windows_appcontainer_read)
     print(json.dumps({"sandbox": grants}, indent=2))
 
 

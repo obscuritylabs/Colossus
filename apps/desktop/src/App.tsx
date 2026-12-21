@@ -5,14 +5,17 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { DesktopStartup } from "./components/DesktopStartup";
 import { refreshConversation } from "./conversation-refresh";
+import { optionalNativeListeners } from "./native-listeners";
 import { HistoryPager } from "./history-pager";
 import {
   historyOperationProof,
@@ -103,7 +106,7 @@ import { usePluginSkills } from "./use-plugin-skills";
 import type { AsideDraft } from "./components/AsidePanel";
 import { ReleaseChannelBanner } from "./components/ReleaseChannelBanner";
 import type { WorkspaceSurface } from "./components/ProductRail";
-import { WorkComposer } from "./components/WorkComposer";
+import { DraftComposer } from "./components/WorkComposer";
 import { useDictation } from "./use-dictation";
 import { invoke } from "@tauri-apps/api/core";
 import { useNextPrompt } from "@colossus/ui/conversation";
@@ -118,9 +121,9 @@ import { useDesktopPreferences } from "./DesktopPreferencesProvider";
 import { useAppshots } from "./useAppshots";
 import { AppshotPreview } from "./components/AppshotPreview";
 import { syncPetStatus } from "./desktop-extras";
-import type { ComposerDraft } from "./composer-paste";
 import {
   composerDraft,
+  createComposerDraftStore,
   editComposerDraft,
   expandComposerDraft,
   pasteIntoComposerDraft,
@@ -145,7 +148,10 @@ import type {
 import { WorkSurface } from "./components/WorkSurface";
 import { AlwaysOnControl } from "./components/AlwaysOnControl";
 import { useAlwaysOnInventory } from "./use-always-on-inventory";
-import type { SessionWorkspaceView } from "./components/SessionWorkspace";
+import {
+  sessionComposerVisible,
+  type SessionWorkspaceView,
+} from "./components/SessionWorkspace";
 import type { WorkspaceFileOpenRequest } from "./components/WorkspaceFiles";
 import { WorkspaceFiles } from "./components/WorkspaceFiles";
 import { queueGitRead } from "./components/git/readQueue";
@@ -192,9 +198,9 @@ import {
   isConnectionError,
   isPromptWithinByteLimit,
   operationFingerprint,
+  runReplayCursor,
   selectConversationViews,
   stableIdempotentAttempt,
-  utf8ByteLength,
   withBoundedEntry,
   withoutEntry,
 } from "./state";
@@ -213,7 +219,6 @@ import { projectSpaceArchived, projectSpaceRestored } from "./space-lifecycle";
 import {
   backgroundNotificationContent,
   backgroundRunNotifications,
-  backgroundRunSnapshot,
   selectStatusBarPins,
 } from "./status-bar";
 import {
@@ -543,7 +548,9 @@ const INITIAL_DESKTOP: DesktopStatus = {
             defaultInterface:
               FIXTURE_QUERY.get("codeMode") === "restricted"
                 ? "hybrid"
-                : "direct",
+                : FIXTURE_QUERY.get("codeMode") === "workspace-default"
+                  ? "workspace_only"
+                  : "direct",
             allowedInterfaces:
               FIXTURE_QUERY.get("codeMode") === "restricted"
                 ? ["direct", "hybrid"]
@@ -1030,6 +1037,7 @@ export default function App() {
   );
   const chatRef = useRef(chat);
   const [asideChat, dispatchAside] = useReducer(chatReducer, initialChatState);
+  const asideChatRef = useRef(asideChat);
   const [delegateChat, dispatchDelegate] = useReducer(
     chatReducer,
     initialChatState,
@@ -1081,12 +1089,15 @@ export default function App() {
     targetId: string;
     sessionId: string;
   } | null>(null);
+  const activeView =
+    chat.activeRunId === null ? undefined : chat.views.get(chat.activeRunId);
+  const activeRun = activeView?.run;
   const selectionSession =
     chat.activeRunId === null
       ? browserConversation?.targetId === desktop.selectedTargetId
         ? browserConversation.sessionId
         : undefined
-      : chat.views.get(chat.activeRunId)?.run.sessionId;
+      : activeRun?.sessionId;
   const selectionKey = pluginSelectionKey(
     desktop.selectedTargetId,
     selectionSession,
@@ -1102,10 +1113,7 @@ export default function App() {
     value: ToolInterface;
   } | null>(null);
   const [storedThreadPins, setStoredThreadPins] = useState(() => {
-    const fixtureSessionId =
-      FIXTURE_MODE && chat.activeRunId !== null
-        ? chat.views.get(chat.activeRunId)?.run.sessionId
-        : undefined;
+    const fixtureSessionId = FIXTURE_MODE ? activeRun?.sessionId : undefined;
     const fixtureDefaults =
       desktop.selectedSpaceId !== null && fixtureSessionId !== undefined
         ? setThreadPinned([], desktop.selectedSpaceId, fixtureSessionId, true)
@@ -1201,42 +1209,35 @@ export default function App() {
   const [connecting, setConnecting] = useState(
     !FIXTURE_MODE || FIXTURE_CONNECTION_STARTUP,
   );
-  const [listBusy, setListBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [historyNotice, setHistoryNotice] = useState("");
   const [historyNeedsRefresh, setHistoryNeedsRefresh] = useState(false);
   const [runLoadError, setRunLoadError] = useState("");
-  const [draft, commitDraft] = useState(composerDraft);
-  const draftRef = useRef(draft);
-  const setDraft = (
-    next: ComposerDraft | ((current: ComposerDraft) => ComposerDraft),
-  ) => {
-    const value = typeof next === "function" ? next(draftRef.current) : next;
-    draftRef.current = value;
-    commitDraft(value);
-  };
+  const [drafts] = useState(createComposerDraftStore);
+  const draftKind = useSyncExternalStore(
+    drafts.subscribe,
+    drafts.kind,
+    drafts.kind,
+  );
   const dictation = useDictation(
     JSON.stringify([
       desktop.selectedSpaceId,
       desktop.selectedTargetId,
       surface,
-      activeSessionWorkspaceView === "topology" ||
-        activeSessionWorkspaceView === "activity",
+      sessionComposerVisible(activeSessionWorkspaceView, activeView),
     ]),
-    () => draftRef.current,
-    setDraft,
+    drafts.read,
+    drafts.write,
   );
-  const prompt = draft.display;
-  const expandedPrompt = expandComposerDraft(draft);
   const setPrompt = (value: string) => {
     if (!dictation?.controller.getSnapshot().sending)
       dictation?.controller.reset();
-    setDraft(composerDraft(value));
+    drafts.write(composerDraft(value));
   };
   const completionSkills = usePluginSkills(
     desktop.selectedTargetId,
     desktop.capabilities.pluginSkillSelection === true,
-    prompt.trimStart().startsWith("@") || pluginSelections.length > 0,
+    draftKind === "mention" || pluginSelections.length > 0,
   );
   const { nextPromptMode } = useDesktopPreferences();
   const [blankDraftEpoch, setBlankDraftEpoch] = useState(0);
@@ -1287,6 +1288,42 @@ export default function App() {
   const [approvalModeChanging, setApprovalModeChanging] = useState(false);
   const [composerError, setComposerError] = useState<CommandError | null>(null);
   const { dismissToast, pushToast, toasts } = useToastQueue();
+  const validationToast = useRef<number | null>(null);
+  const dismissValidationToast = useCallback(() => {
+    if (validationToast.current === null) return;
+    dismissToast(validationToast.current);
+    validationToast.current = null;
+  }, [dismissToast]);
+  useEffect(() => {
+    if (!composerError?.outcomeUnknown) dismissValidationToast();
+  }, [composerError?.outcomeUnknown, dismissValidationToast]);
+  useEffect(() => {
+    dismissValidationToast();
+    setComposerError((current) =>
+      current?.code === "invalid_tool_interface_selection" ? null : current,
+    );
+  }, [
+    selectionKey,
+    toolInterface,
+    toolInterfaceRole,
+    modelSelection.modelProfile,
+    dismissValidationToast,
+  ]);
+
+  function reportToolInterfaceError(message: string) {
+    dismissValidationToast();
+    if (composerError?.outcomeUnknown) {
+      validationToast.current = pushToast(message, "error");
+      return;
+    }
+    setComposerError({
+      ...FALLBACK_ACTION_ERROR,
+      code: "invalid_tool_interface_selection",
+      retryable: false,
+      message,
+    });
+  }
+
   const [conversationFollowRequest, setConversationFollowRequest] = useState(0);
   const [queuedMessages, setQueuedMessages] = useState<
     readonly QueuedMessage[]
@@ -1322,6 +1359,16 @@ export default function App() {
   }
   const [threadLifecycleBusySessionId, setThreadLifecycleBusySessionId] =
     useState<string | null>(null);
+  const openingThread = useRef<{ sessionId: string } | null>(null);
+  const asideScope = useMemo(
+    () => ({
+      targetId: desktop.selectedTargetId,
+      spaceId: desktop.selectedSpaceId,
+      parent: selectionSession,
+    }),
+    [desktop.selectedTargetId, desktop.selectedSpaceId, selectionSession],
+  );
+  const currentAsideScope = useRef(asideScope);
   const watchedRuns = useRef(new Map<string, symbol>());
   const watchedAsides = useRef(new Map<string, symbol>());
   const delegateRequest = useRef<symbol | null>(null);
@@ -1369,7 +1416,6 @@ export default function App() {
   const cancelAttempts = useRef(new Map<string, IdempotentAttempt>());
   const responseAttempts = useRef(new Map<string, IdempotentAttempt>());
   const threadLifecycleAttempts = useRef(new Map<string, IdempotentAttempt>());
-  const listRequest = useRef<symbol | null>(null);
   const historyPager = useRef(new HistoryPager());
   const historyScope = useRef<TargetRoute | null>(null);
   const rebuildingHistory = useRef(false);
@@ -1422,10 +1468,12 @@ export default function App() {
   }, []);
   targetRoutes.current?.retainRuns([
     ...(chat.activeRunId ? [chat.activeRunId] : []),
+    ...(asideChat.activeRunId ? [asideChat.activeRunId] : []),
     ...[...chat.views.values()]
       .filter((view) => !isTerminalStatus(view.run.status))
       .map((view) => view.run.runId),
     ...chat.views.keys(),
+    ...asideChat.views.keys(),
   ]);
   const cancelRequest = useRef<symbol | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -1435,9 +1483,7 @@ export default function App() {
     () => {},
   );
   const lastStatusBarPinsRef = useRef("");
-  const previousBackgroundRunsRef = useRef(
-    backgroundRunSnapshot(chat.recentRuns),
-  );
+  const previousBackgroundRunsRef = useRef(chat.recentRuns);
 
   useEffect(() => {
     statusBarPinsRef.current = statusBarPins;
@@ -1456,8 +1502,8 @@ export default function App() {
 
   useEffect(() => {
     const previous = previousBackgroundRunsRef.current;
-    previousBackgroundRunsRef.current = backgroundRunSnapshot(chat.recentRuns);
-    if (FIXTURE_MODE) {
+    previousBackgroundRunsRef.current = chat.recentRuns;
+    if (FIXTURE_MODE || previous === chat.recentRuns) {
       return;
     }
     for (const { kind, runId } of backgroundRunNotifications(
@@ -1669,14 +1715,16 @@ export default function App() {
     setRole(draft.role);
     setRunLoadError("");
     setActionError(null);
+    openingThread.current = null;
     forkDraftFocus.current = draft.id;
     dispatch({ type: "select_run", runId: draft.id });
     await loadForkPreview(draft, route);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     chatRef.current = chat;
-  }, [chat]);
+    asideChatRef.current = asideChat;
+  }, [chat, asideChat]);
 
   useEffect(() => {
     const draftId = forkDraftFocus.current;
@@ -1700,22 +1748,24 @@ export default function App() {
     desktopRef.current = desktop;
   }, [desktop]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    currentAsideScope.current = asideScope;
+    setAsideBusy(false);
+    watchedAsides.current.clear();
     dispatchAside({ type: "reset" });
     setAsideHistory([]);
     setAsideError(null);
     setAsideReadOnly(false);
     asideCreateAttempt.current = null;
-  }, [desktop.selectedTargetId]);
+  }, [asideScope]);
 
   useEffect(() => {
     if (FIXTURE_MODE) {
       return;
     }
     let cancelled = false;
-    let unlistenStatus: (() => void) | undefined;
-    let unlistenAttention: (() => void) | undefined;
-    void Promise.all([
+    // Native status polling still works when either event is unavailable.
+    const unsubscribe = optionalNativeListeners(
       onSpaceStatusChanged((summary) => {
         if (cancelled) {
           return;
@@ -1750,24 +1800,10 @@ export default function App() {
           ),
         }));
       }),
-    ])
-      .then(([stopStatus, stopAttention]) => {
-        if (cancelled) {
-          stopStatus();
-          stopAttention();
-        } else {
-          unlistenStatus = stopStatus;
-          unlistenAttention = stopAttention;
-        }
-      })
-      .catch(() => {
-        // The five-second native status refresh remains the fallback when the
-        // WebView event bridge is unavailable during startup or teardown.
-      });
+    );
     return () => {
       cancelled = true;
-      unlistenStatus?.();
-      unlistenAttention?.();
+      unsubscribe();
     };
   }, []);
 
@@ -1791,13 +1827,13 @@ export default function App() {
   );
 
   const invalidateTargetRoute = useCallback(() => {
+    openingThread.current = null;
     targetRoutes.current?.invalidate();
     watchedRuns.current.clear();
+    watchedAsides.current.clear();
     historyPager.current.reset();
     historyScope.current = null;
     rebuildingHistory.current = false;
-    listRequest.current = null;
-    setListBusy(false);
     setListError("");
     setHistoryNotice("");
     setHistoryNeedsRefresh(false);
@@ -1809,6 +1845,130 @@ export default function App() {
       targetRoutes.current?.invalidate();
     },
     [],
+  );
+
+  const watchConversation = useCallback(
+    (
+      runId: string,
+      afterSequence: number,
+      explicitRoute?: TargetRoute,
+      aside = false,
+      snapshot?: Run,
+    ) => {
+      const route = explicitRoute ?? routeForKnownRun(runId) ?? null;
+      if (route === null || targetRoutes.current?.isCurrent(route) !== true) {
+        return;
+      }
+      const watches = aside ? watchedAsides.current : watchedRuns.current;
+      const send = aside ? dispatchAside : dispatch;
+      if (FIXTURE_MODE || watches.has(runId)) return;
+      const token = Symbol(runId);
+      watches.set(runId, token);
+      const isCurrent = () =>
+        watches.get(runId) === token &&
+        targetRoutes.current?.isCurrent(route) === true;
+      send({ type: "watch_started", runId });
+
+      void watchDurableRun({
+        route,
+        runId,
+        afterSequence,
+        isCurrent,
+        watch: (targetId, watchedRunId, cursor, onEvent) =>
+          watchRun(
+            targetId,
+            {
+              runId: watchedRunId,
+              afterSequence: cursor,
+              ...operationDiscoveryProof(targetId, watchedRunId),
+            },
+            onEvent,
+          ),
+        getRun: (targetId, watchedRunId) =>
+          readDiscoveredRun(targetId, { runId: watchedRunId }),
+        normalizeError: commandError,
+        canRecover: (failure, candidate) =>
+          candidate.kind === "managed_local" &&
+          failure.retryable &&
+          (failure.code === "watch_delivery_timeout" ||
+            isConnectionError(failure)),
+        onUpdate: (update) => {
+          send({ type: "ingest_update", update });
+        },
+        onHydrate: (details) => {
+          targetRoutes.current?.bindRun(details.run.runId, route);
+          send({ type: "hydrate_run", details });
+        },
+      })
+        .then(async (result) => {
+          if (result.type === "stale" || !isCurrent()) {
+            return;
+          }
+          if (result.type === "complete") {
+            send({ type: "watch_complete", runId });
+            if (
+              snapshot !== undefined &&
+              isTerminalStatus(snapshot.status) &&
+              snapshot.lastSequence === result.cursor
+            )
+              return;
+            try {
+              const details = await readDiscoveredRun(route.targetId, {
+                runId,
+              });
+              if (isCurrent()) {
+                send({ type: "hydrate_run", details });
+              }
+            } catch {
+              // The next run-list refresh will reconcile the display title.
+            }
+            return;
+          }
+          if (!aside) markConnectionFailure(result.error, route);
+          send({ type: "watch_error", runId, error: result.error });
+        })
+        .finally(() => {
+          if (watches.get(runId) === token) {
+            watches.delete(runId);
+          }
+        });
+    },
+    [
+      markConnectionFailure,
+      operationDiscoveryProof,
+      readDiscoveredRun,
+      routeForKnownRun,
+    ],
+  );
+
+  const startWatch = useCallback(
+    (runId: string, cursor: number, route?: TargetRoute) =>
+      watchConversation(runId, cursor, route),
+    [watchConversation],
+  );
+
+  const startAsideWatch = useCallback(
+    (runId: string, cursor: number, route: TargetRoute) =>
+      watchConversation(runId, cursor, route, true),
+    [watchConversation],
+  );
+
+  const replayRun = useCallback(
+    (run: Run, route: TargetRoute, hydrated: boolean, reset = false) => {
+      const cursor = runReplayCursor(
+        run,
+        reset ? undefined : chatRef.current.views.get(run.runId),
+      );
+      if (cursor !== null)
+        watchConversation(
+          run.runId,
+          cursor,
+          route,
+          false,
+          hydrated ? run : undefined,
+        );
+    },
+    [watchConversation],
   );
 
   const loadRuns = useCallback(
@@ -1833,9 +1993,6 @@ export default function App() {
         automatic,
       );
       if (!historyRequest) return false;
-      const requestToken = Symbol("list-runs");
-      listRequest.current = requestToken;
-      setListBusy(true);
       setListError("");
       if (!rebuildingHistory.current) setHistoryNotice("");
       setHistoryNeedsRefresh(false);
@@ -1849,16 +2006,35 @@ export default function App() {
               });
         if (
           targetRoutes.current?.isCurrent(route) !== true ||
-          listRequest.current !== requestToken ||
           !historyPager.current.isCurrent(historyRequest)
         ) {
           return false;
+        }
+        const firstPageOnRoute = historyScope.current === null;
+        historyScope.current = route;
+        // A reconnect can precede a usable thread index. Resume retained
+        // views on the first successful read, even after a rebuild or retry.
+        // Only same-scope connections rebind the old views before this page.
+        if (firstPageOnRoute) {
+          for (const [state, aside] of [
+            [chatRef.current, false],
+            [asideChatRef.current, true],
+          ] as const) {
+            const view = state.views.get(state.activeRunId ?? "");
+            if (
+              view &&
+              targetRoutes.current.routeForRun(view.run.runId) === route
+            ) {
+              const cursor = runReplayCursor(view.run, view);
+              if (cursor !== null)
+                watchConversation(view.run.runId, cursor, route, aside);
+            }
+          }
         }
         targetRoutes.current.bindRuns(
           page.runs.map((run) => run.runId),
           route,
         );
-        historyScope.current = route;
         rebuildingHistory.current = false;
         const sessions = new Set(
           chatRef.current.recentRuns.map((run) => run.sessionId),
@@ -1879,7 +2055,6 @@ export default function App() {
       } catch (error: unknown) {
         if (
           targetRoutes.current?.isCurrent(route) !== true ||
-          listRequest.current !== requestToken ||
           !historyPager.current.isCurrent(historyRequest)
         ) {
           return false;
@@ -1899,17 +2074,10 @@ export default function App() {
         setHistoryNeedsRefresh(historyRequest.replace || !failure.retryable);
         return false;
       } finally {
-        if (
-          targetRoutes.current?.isCurrent(route) === true &&
-          listRequest.current === requestToken &&
-          historyPager.current.finish(historyRequest)
-        ) {
-          listRequest.current = null;
-          setListBusy(false);
-        }
+        historyPager.current.finish(historyRequest);
       }
     },
-    [markConnectionFailure],
+    [markConnectionFailure, watchConversation],
   );
 
   const loadOlderHistory = useCallback(
@@ -1939,157 +2107,6 @@ export default function App() {
       setHistoryNotice("");
     } else if (!listError && !historyNotice) historyPager.current.resume();
   }, [listError, historyNotice]);
-
-  const startWatch = useCallback(
-    (runId: string, afterSequence: number, explicitRoute?: TargetRoute) => {
-      const route = explicitRoute ?? routeForKnownRun(runId) ?? null;
-      if (route === null || targetRoutes.current?.isCurrent(route) !== true) {
-        return;
-      }
-      const watchKey = `${route.targetId}:${route.generation}:${runId}`;
-      if (FIXTURE_MODE || watchedRuns.current.has(watchKey)) {
-        return;
-      }
-      const token = Symbol(runId);
-      watchedRuns.current.set(watchKey, token);
-      dispatch({ type: "watch_started", runId });
-
-      void watchDurableRun({
-        route,
-        runId,
-        afterSequence,
-        isCurrent: (candidate) =>
-          targetRoutes.current?.isCurrent(candidate) === true,
-        watch: (targetId, watchedRunId, cursor, onEvent) =>
-          watchRun(
-            targetId,
-            {
-              runId: watchedRunId,
-              afterSequence: cursor,
-              ...operationDiscoveryProof(targetId, watchedRunId),
-            },
-            onEvent,
-          ),
-        getRun: (targetId, watchedRunId) =>
-          readDiscoveredRun(targetId, { runId: watchedRunId }),
-        normalizeError: commandError,
-        canRecover: (failure, candidate) =>
-          candidate.kind === "managed_local" &&
-          failure.retryable &&
-          isConnectionError(failure),
-        onUpdate: (update) => {
-          dispatch({ type: "ingest_update", update });
-        },
-        onHydrate: (details) => {
-          targetRoutes.current?.bindRun(details.run.runId, route);
-          dispatch({ type: "hydrate_run", details });
-        },
-      })
-        .then(async (result) => {
-          if (
-            result.type === "stale" ||
-            targetRoutes.current?.isCurrent(route) !== true
-          ) {
-            return;
-          }
-          if (result.type === "complete") {
-            dispatch({ type: "watch_complete", runId });
-            try {
-              const details = await readDiscoveredRun(route.targetId, {
-                runId,
-              });
-              if (targetRoutes.current?.isCurrent(route) === true) {
-                dispatch({ type: "hydrate_run", details });
-              }
-            } catch {
-              // The next run-list refresh will reconcile the display title.
-            }
-            return;
-          }
-          markConnectionFailure(result.error, route);
-          dispatch({ type: "watch_error", runId, error: result.error });
-        })
-        .finally(() => {
-          if (watchedRuns.current.get(watchKey) === token) {
-            watchedRuns.current.delete(watchKey);
-          }
-        });
-    },
-    [markConnectionFailure],
-  );
-
-  const startAsideWatch = useCallback(
-    (runId: string, afterSequence: number, route: TargetRoute) => {
-      if (FIXTURE_MODE || targetRoutes.current?.isCurrent(route) !== true) {
-        return;
-      }
-      const watchKey = `${route.targetId}:${route.generation}:aside:${runId}`;
-      if (watchedAsides.current.has(watchKey)) {
-        return;
-      }
-      const token = Symbol(runId);
-      watchedAsides.current.set(watchKey, token);
-      dispatchAside({ type: "watch_started", runId });
-      void watchDurableRun({
-        route,
-        runId,
-        afterSequence,
-        isCurrent: (candidate) =>
-          targetRoutes.current?.isCurrent(candidate) === true,
-        watch: (targetId, watchedRunId, cursor, onEvent) =>
-          watchRun(
-            targetId,
-            {
-              runId: watchedRunId,
-              afterSequence: cursor,
-              ...operationDiscoveryProof(targetId, watchedRunId),
-            },
-            onEvent,
-          ),
-        getRun: (targetId, watchedRunId) =>
-          readDiscoveredRun(targetId, { runId: watchedRunId }),
-        normalizeError: commandError,
-        canRecover: (failure, candidate) =>
-          candidate.kind === "managed_local" &&
-          failure.retryable &&
-          isConnectionError(failure),
-        onUpdate: (update) => dispatchAside({ type: "ingest_update", update }),
-        onHydrate: (details) => {
-          targetRoutes.current?.bindRun(details.run.runId, route);
-          dispatchAside({ type: "hydrate_run", details });
-        },
-      })
-        .then(async (result) => {
-          if (
-            result.type === "stale" ||
-            targetRoutes.current?.isCurrent(route) !== true
-          ) {
-            return;
-          }
-          if (result.type === "complete") {
-            dispatchAside({ type: "watch_complete", runId });
-            try {
-              const details = await readDiscoveredRun(route.targetId, {
-                runId,
-              });
-              if (targetRoutes.current?.isCurrent(route) === true) {
-                dispatchAside({ type: "hydrate_run", details });
-              }
-            } catch {
-              // The next run-list refresh will reconcile the display title.
-            }
-          } else {
-            dispatchAside({ type: "watch_error", runId, error: result.error });
-          }
-        })
-        .finally(() => {
-          if (watchedAsides.current.get(watchKey) === token) {
-            watchedAsides.current.delete(watchKey);
-          }
-        });
-    },
-    [],
-  );
 
   const acceptDesktopStatus = useCallback(
     async (status: DesktopStatus, resetWork: boolean) => {
@@ -2149,40 +2166,27 @@ export default function App() {
       historyPager.current.reset();
       historyScope.current = null;
       rebuildingHistory.current = false;
-      listRequest.current = null;
-      setListBusy(false);
       setListError("");
       setHistoryNotice("");
       setHistoryNeedsRefresh(false);
       watchedRuns.current.clear();
+      watchedAsides.current.clear();
       if (route === undefined) {
         return;
       }
       if (resetScope) {
         dispatch({ type: "reset" });
+        dispatchAside({ type: "reset" });
       } else {
         targetRoutes.current?.bindRuns(chatRef.current.views.keys(), route);
+        targetRoutes.current?.bindRuns(
+          asideChatRef.current.views.keys(),
+          route,
+        );
       }
-      const runsLoaded = await loadRuns("", false, route);
-      if (
-        runsLoaded &&
-        !resetScope &&
-        targetRoutes.current?.isCurrent(route) === true
-      ) {
-        const activeRunId = chatRef.current.activeRunId;
-        const activeView =
-          activeRunId === null
-            ? undefined
-            : chatRef.current.views.get(activeRunId);
-        if (
-          activeView !== undefined &&
-          !isTerminalStatus(activeView.run.status)
-        ) {
-          startWatch(activeView.run.runId, activeView.lastSequence, route);
-        }
-      }
+      await loadRuns("", false, route);
     },
-    [invalidateTargetRoute, loadRuns, startWatch],
+    [invalidateTargetRoute, loadRuns],
   );
 
   const connect = useCallback(
@@ -2331,15 +2335,17 @@ export default function App() {
         polling ||
         connectingRef.current ||
         submitInFlight.current ||
-        listRequest.current
+        historyPager.current.isBusy()
       )
         return;
       const selected = chatRef.current.views.get(
         chatRef.current.activeRunId ?? "",
       )?.run;
       const sessionId = selected?.sessionId ?? null;
+      const generation = historyPager.current.generation;
       const current = () =>
         !cancelled &&
+        historyPager.current.generation === generation &&
         targetRoutes.current?.isCurrent(route) === true &&
         (chatRef.current.views.get(chatRef.current.activeRunId ?? "")?.run
           .sessionId ?? null) === sessionId;
@@ -2378,8 +2384,6 @@ export default function App() {
           },
           onRun: (details) => {
             targetRoutes.current?.bindRun(details.run.runId, route);
-            const cursor =
-              chatRef.current.views.get(details.run.runId)?.lastSequence ?? 0;
             dispatch({ type: "hydrate_run", details });
             const selected = chatRef.current.views.get(
               chatRef.current.activeRunId ?? "",
@@ -2391,7 +2395,7 @@ export default function App() {
             ) {
               dispatch({ type: "select_run", runId: details.run.runId });
             }
-            startWatch(details.run.runId, cursor, route);
+            replayRun(details.run, route, true);
           },
         });
       } catch (error: unknown) {
@@ -2415,9 +2419,16 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [startup, startWatch, planRevision, loadRuns]);
+  }, [startup, replayRun, planRevision, loadRuns]);
 
+  // The native index owns live search. A run delta or a status refresh must
+  // not cancel its debounce, discard later pages or restart the same query.
+  const searchingFixture = FIXTURE_MODE && deferredWorkQuery.trim() !== "";
+  const fixtureRuns = searchingFixture ? chat.recentRuns : undefined;
+  const fixtureSpaces = searchingFixture ? desktop.spaces : undefined;
+  const searchGeneration = useRef(0);
   useEffect(() => {
+    const generation = ++searchGeneration.current;
     const query = deferredWorkQuery.trim();
     if (query === "") {
       setSpaceSearchResults([]);
@@ -2434,16 +2445,17 @@ export default function App() {
       return;
     }
 
-    let cancelled = false;
+    setSpaceSearchResults([]);
+    setSpaceSearchCursor("");
+    setSpaceSearchBusy(true);
+    setSpaceSearchError("");
     const timer = window.setTimeout(() => {
-      setSpaceSearchBusy(true);
-      setSpaceSearchError("");
-      if (FIXTURE_MODE) {
+      if (fixtureRuns !== undefined && fixtureSpaces !== undefined) {
         const normalized = query.toLocaleLowerCase();
-        const space = desktop.spaces.find(
+        const space = fixtureSpaces.find(
           (candidate) => candidate.spaceId === desktop.selectedSpaceId,
         );
-        const results = chat.recentRuns
+        const results = fixtureRuns
           .filter((run) =>
             [run.title, run.mode, run.status]
               .join(" ")
@@ -2468,7 +2480,7 @@ export default function App() {
               run.status === "outcome_unknown" ||
               run.pendingInteractionCount > 0,
           }));
-        if (!cancelled) {
+        if (generation === searchGeneration.current) {
           setSpaceSearchResults(results);
           setSpaceSearchCursor("");
           setSpaceSearchBusy(false);
@@ -2485,34 +2497,34 @@ export default function App() {
         pageSize: 50,
       })
         .then((page) => {
-          if (!cancelled) {
+          if (generation === searchGeneration.current) {
             setSpaceSearchResults(page.results);
             setSpaceSearchCursor(page.nextCursor);
           }
         })
         .catch((error: unknown) => {
-          if (!cancelled) {
+          if (generation === searchGeneration.current) {
             setSpaceSearchResults([]);
             setSpaceSearchCursor("");
             setSpaceSearchError(commandError(error).message);
           }
         })
         .finally(() => {
-          if (!cancelled) {
+          if (generation === searchGeneration.current) {
             setSpaceSearchBusy(false);
           }
         });
     }, 160);
 
     return () => {
-      cancelled = true;
+      searchGeneration.current += 1;
       window.clearTimeout(timer);
     };
   }, [
-    chat.recentRuns,
+    fixtureRuns,
     deferredWorkQuery,
     desktop.selectedSpaceId,
-    desktop.spaces,
+    fixtureSpaces,
     includeArchivedSearch,
     searchScope,
   ]);
@@ -2527,6 +2539,7 @@ export default function App() {
     ) {
       return;
     }
+    const generation = searchGeneration.current;
     setSpaceSearchBusy(true);
     setSpaceSearchError("");
     try {
@@ -2539,12 +2552,14 @@ export default function App() {
         cursor: spaceSearchCursor,
         pageSize: 50,
       });
+      if (generation !== searchGeneration.current) return;
       setSpaceSearchResults((current) => [...current, ...page.results]);
       setSpaceSearchCursor(page.nextCursor);
     } catch (error: unknown) {
-      setSpaceSearchError(commandError(error).message);
+      if (generation === searchGeneration.current)
+        setSpaceSearchError(commandError(error).message);
     } finally {
-      setSpaceSearchBusy(false);
+      if (generation === searchGeneration.current) setSpaceSearchBusy(false);
     }
   }
 
@@ -2624,6 +2639,80 @@ export default function App() {
     }
   }
 
+  async function readConversation(
+    source: Pick<Run, "runId" | "sessionId">,
+    route: TargetRoute,
+    options?: { select: true; reset: boolean },
+  ): Promise<void> {
+    const request = { sessionId: source.sessionId };
+    openingThread.current = request;
+    const current = () =>
+      openingThread.current === request &&
+      targetRoutes.current?.isCurrent(route) === true;
+    let details: RunDetails;
+    try {
+      details = await readDiscoveredRun(route.targetId, {
+        runId: source.runId,
+      });
+      if (!current()) return;
+      if (
+        details.run.runId !== source.runId ||
+        details.run.sessionId !== source.sessionId
+      ) {
+        throw new CommandFailure({
+          ...FALLBACK_ACTION_ERROR,
+          code: "thread_changed",
+          message:
+            "This thread changed. Refresh the thread list and try again.",
+        });
+      }
+    } catch (error: unknown) {
+      if (!current()) return;
+      throw error;
+    }
+    targetRoutes.current?.bindRun(details.run.runId, route);
+    dispatch({ type: "hydrate_run", details });
+    if (options?.select) {
+      dictation?.controller.reset();
+      dispatch({ type: "select_run", runId: details.run.runId });
+      setPlanRevision(null);
+      setWorkQuery("");
+      setSurface("work");
+      setWorkNavigationOpen(false);
+    }
+    const reset = options?.reset ?? false;
+    replayRun(details.run, route, true, reset);
+    try {
+      const history = await listRuns(route.targetId, {
+        sessionId: details.run.sessionId,
+        pageToken: "",
+      });
+      if (!current()) return;
+      const sessionRuns = history.runs
+        .filter((candidate) => candidate.sessionId === details.run.sessionId)
+        .slice(0, MAX_CONVERSATION_RUNS);
+      targetRoutes.current?.bindRuns(
+        sessionRuns.map((candidate) => candidate.runId),
+        route,
+      );
+      dispatch({ type: "upsert_history", runs: sessionRuns });
+      for (const historicalRun of sessionRuns) {
+        if (historicalRun.runId === details.run.runId) {
+          continue;
+        }
+        replayRun(historicalRun, route, false, reset);
+      }
+    } catch (historyError: unknown) {
+      if (current()) {
+        const failure = commandError(historyError);
+        markConnectionFailure(failure, route);
+        setRunLoadError(
+          "This work opened, but its earlier turns could not be loaded.",
+        );
+      }
+    }
+  }
+
   async function openRun(run: Run) {
     dictation?.controller.reset();
     if (submitInFlight.current || connectingRef.current) {
@@ -2684,54 +2773,8 @@ export default function App() {
     dispatch({ type: "select_run", runId: run.runId });
     setRunLoadError("");
     setActionError(null);
-    const existingCursor =
-      chatRef.current.views.get(run.runId)?.lastSequence ?? 0;
     try {
-      const details = await readDiscoveredRun(route.targetId, {
-        runId: run.runId,
-      });
-      if (targetRoutes.current?.isCurrent(route) !== true) {
-        return;
-      }
-      targetRoutes.current.bindRun(details.run.runId, route);
-      dispatch({ type: "hydrate_run", details });
-      startWatch(run.runId, existingCursor, route);
-
-      try {
-        const history = await listRuns(route.targetId, {
-          sessionId: details.run.sessionId,
-          pageToken: "",
-        });
-        if (targetRoutes.current?.isCurrent(route) !== true) {
-          return;
-        }
-        const sessionRuns = history.runs
-          .filter((candidate) => candidate.sessionId === details.run.sessionId)
-          .slice(0, MAX_CONVERSATION_RUNS);
-        targetRoutes.current.bindRuns(
-          sessionRuns.map((candidate) => candidate.runId),
-          route,
-        );
-        for (const historicalRun of [...sessionRuns].reverse()) {
-          dispatch({ type: "upsert_run", run: historicalRun });
-        }
-        for (const historicalRun of sessionRuns) {
-          if (historicalRun.runId === details.run.runId) {
-            continue;
-          }
-          const cursor =
-            chatRef.current.views.get(historicalRun.runId)?.lastSequence ?? 0;
-          startWatch(historicalRun.runId, cursor, route);
-        }
-      } catch (historyError: unknown) {
-        if (targetRoutes.current?.isCurrent(route) === true) {
-          const failure = commandError(historyError);
-          markConnectionFailure(failure, route);
-          setRunLoadError(
-            "This work opened, but its earlier turns could not be loaded.",
-          );
-        }
-      }
+      await readConversation(run, route);
     } catch (error: unknown) {
       if (targetRoutes.current?.isCurrent(route) !== true) {
         return;
@@ -2747,6 +2790,7 @@ export default function App() {
     if (submitInFlight.current) {
       return;
     }
+    openingThread.current = null;
     setBlankDraftEpoch((epoch) => epoch + 1);
     setWorkNavigationOpen(false);
     setBrowserConversation(null);
@@ -2792,25 +2836,16 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    void onStatusBarAction((action) => {
-      if (!cancelled) {
-        statusBarActionRef.current(action);
-      }
-    })
-      .then((stop) => {
-        if (cancelled) {
-          stop();
-        } else {
-          unlisten = stop;
+    const unsubscribe = optionalNativeListeners(
+      onStatusBarAction((action) => {
+        if (!cancelled) {
+          statusBarActionRef.current(action);
         }
-      })
-      .catch(() => {
-        // The main window remains usable if the native menu is unavailable.
-      });
+      }),
+    );
     return () => {
       cancelled = true;
-      unlisten?.();
+      unsubscribe();
     };
   }, []);
 
@@ -3154,7 +3189,7 @@ export default function App() {
     route: TargetRoute,
     placement: QueuePlacement,
   ): Promise<QueuedMessage | null> {
-    const expandedPrompt = expandComposerDraft(draftRef.current);
+    const expandedPrompt = expandComposerDraft(drafts.read());
     const cleanPrompt = expandedPrompt.trim();
     const cleanRole = role.trim();
     if (
@@ -3401,7 +3436,7 @@ export default function App() {
   }
 
   async function submitSettledRun() {
-    const expandedPrompt = expandComposerDraft(draftRef.current);
+    const expandedPrompt = expandComposerDraft(drafts.read());
     const cleanPrompt = expandedPrompt.trim();
     const slashCommand = parseDesktopSlashCommand(cleanPrompt);
     if (slashCommand.type === "invalid") {
@@ -3420,12 +3455,10 @@ export default function App() {
     }
     const cleanRole = role.trim();
     if (!canUseToolInterface(toolInterfaceProfile, toolInterface)) {
-      setComposerError({
-        ...FALLBACK_ACTION_ERROR,
-        message:
-          toolInterfaceProfile?.unavailableReason ||
+      reportToolInterfaceError(
+        toolInterfaceProfile?.unavailableReason ||
           "Choose an available tool interface for the selected model.",
-      });
+      );
       return;
     }
     if (
@@ -3437,11 +3470,9 @@ export default function App() {
       return;
     }
 
-    const currentView =
-      chat.activeRunId === null ? undefined : chat.views.get(chat.activeRunId);
     const continuationView =
       planRevision === null
-        ? currentView
+        ? activeView
         : chat.views.get(planRevision.sourceRunId);
     const route =
       continuationView === undefined
@@ -3871,6 +3902,23 @@ export default function App() {
       toolInterfaceChoice.role === source.run.role
         ? toolInterfaceChoice.value
         : undefined;
+    const executionProfile = effectiveToolInterfaceProfile(
+      desktop.toolInterfaceProfiles?.find(
+        (profile) => profile.role === source.run.role,
+      ),
+      modelSelection.modelProfile
+        ? desktop.modelToolCalls?.[modelSelection.modelProfile]
+        : undefined,
+      desktop.capabilities.codeMode === true,
+      strategy.type === "direct",
+    );
+    if (!canUseToolInterface(executionProfile, toolInterface)) {
+      reportToolInterfaceError(
+        executionProfile?.unavailableReason ||
+          "Choose an available tool interface before executing this Plan.",
+      );
+      return;
+    }
     const fingerprint = operationFingerprint([
       actionPrompt,
       modelSelection.modelProfile ?? "",
@@ -4295,9 +4343,20 @@ export default function App() {
     [markConnectionFailure, startWatch],
   );
 
+  function asideIsCurrent(route: TargetRoute): boolean {
+    return (
+      currentAsideScope.current === asideScope &&
+      targetRoutes.current?.isCurrent(route) === true
+    );
+  }
+
   async function loadAsides(parentSessionId: string) {
     const route = targetRoutes.current?.capture() ?? null;
-    if (route === null || targetRoutes.current?.isCurrent(route) !== true) {
+    if (
+      route === null ||
+      parentSessionId !== asideScope.parent ||
+      !asideIsCurrent(route)
+    ) {
       return;
     }
     setAsideError(null);
@@ -4305,9 +4364,13 @@ export default function App() {
       return;
     }
     try {
-      setAsideHistory(await listAsides(route.targetId, parentSessionId));
+      const history = await listAsides(route.targetId, parentSessionId);
+      if (asideIsCurrent(route))
+        setAsideHistory(
+          history.filter((aside) => aside.parentSessionId === parentSessionId),
+        );
     } catch (error: unknown) {
-      setAsideError(commandError(error));
+      if (asideIsCurrent(route)) setAsideError(commandError(error));
     }
   }
 
@@ -4320,7 +4383,8 @@ export default function App() {
     if (
       route === null ||
       sourceView === undefined ||
-      targetRoutes.current?.isCurrent(route) !== true ||
+      sourceView.run.sessionId !== asideScope.parent ||
+      !asideIsCurrent(route) ||
       asideBusy
     ) {
       return false;
@@ -4398,10 +4462,10 @@ export default function App() {
           },
         });
       }
-      if (targetRoutes.current?.isCurrent(route) !== true) {
+      if (!asideIsCurrent(route)) {
         return false;
       }
-      targetRoutes.current.bindRun(run.runId, route);
+      targetRoutes.current?.bindRun(run.runId, route);
       dispatchAside({ type: "upsert_run", run });
       setConversationModels((current) => ({
         ...current,
@@ -4420,10 +4484,10 @@ export default function App() {
       startAsideWatch(run.runId, 0, route);
       return true;
     } catch (error: unknown) {
-      setAsideError(commandError(error));
+      if (asideIsCurrent(route)) setAsideError(commandError(error));
       return false;
     } finally {
-      setAsideBusy(false);
+      if (currentAsideScope.current === asideScope) setAsideBusy(false);
     }
   }
 
@@ -4434,7 +4498,7 @@ export default function App() {
     const route = routeForKnownRun(current.run.runId) ?? null;
     if (
       route === null ||
-      targetRoutes.current?.isCurrent(route) !== true ||
+      !asideIsCurrent(route) ||
       asideBusy ||
       !isTerminalStatus(current.run.status)
     ) {
@@ -4486,10 +4550,10 @@ export default function App() {
             maxTurns: USE_CONFIGURED_MAX_TURNS,
             idempotencyKey: attempt.key,
           });
-      if (targetRoutes.current?.isCurrent(route) !== true) {
+      if (!asideIsCurrent(route)) {
         return false;
       }
-      targetRoutes.current.bindRun(run.runId, route);
+      targetRoutes.current?.bindRun(run.runId, route);
       dispatchAside({ type: "upsert_run", run });
       dispatchAside({
         type: "record_local_prompt",
@@ -4502,16 +4566,17 @@ export default function App() {
       startAsideWatch(run.runId, 0, route);
       return true;
     } catch (error: unknown) {
-      setAsideError(commandError(error));
+      if (asideIsCurrent(route)) setAsideError(commandError(error));
       return false;
     } finally {
-      setAsideBusy(false);
+      if (currentAsideScope.current === asideScope) setAsideBusy(false);
     }
   }
 
   async function openAside(aside: Aside) {
+    if (aside.parentSessionId !== asideScope.parent) return;
     const route = targetRoutes.current?.capture() ?? null;
-    if (route === null || targetRoutes.current?.isCurrent(route) !== true) {
+    if (route === null || !asideIsCurrent(route)) {
       return;
     }
     setAsideBusy(true);
@@ -4520,32 +4585,32 @@ export default function App() {
       const details = FIXTURE_MODE
         ? { run: aside.run, pendingInteractions: [] }
         : await readDiscoveredRun(route.targetId, { runId: aside.run.runId });
-      if (targetRoutes.current?.isCurrent(route) !== true) {
+      if (!asideIsCurrent(route)) {
         return;
       }
-      targetRoutes.current.bindRun(details.run.runId, route);
+      targetRoutes.current?.bindRun(details.run.runId, route);
+      watchedAsides.current.clear();
       dispatchAside({ type: "reset" });
       dispatchAside({ type: "hydrate_run", details });
       dispatchAside({ type: "select_run", runId: details.run.runId });
       setAsideReadOnly(aside.closed || details.run.archived);
-      if (!isTerminalStatus(details.run.status)) {
-        startAsideWatch(details.run.runId, details.run.lastSequence, route);
-      }
+      watchConversation(details.run.runId, 0, route, true, details.run);
     } catch (error: unknown) {
-      setAsideError(commandError(error));
+      if (asideIsCurrent(route)) setAsideError(commandError(error));
     } finally {
-      setAsideBusy(false);
+      if (currentAsideScope.current === asideScope) setAsideBusy(false);
     }
   }
 
   async function closeAside(current: RunView | undefined): Promise<boolean> {
     if (current === undefined) {
+      watchedAsides.current.clear();
       dispatchAside({ type: "reset" });
       setAsideReadOnly(false);
       return true;
     }
     const route = routeForKnownRun(current.run.runId) ?? null;
-    if (route === null || targetRoutes.current?.isCurrent(route) !== true) {
+    if (route === null || !asideIsCurrent(route)) {
       return false;
     }
     setAsideBusy(true);
@@ -4559,7 +4624,7 @@ export default function App() {
           idempotencyKey: crypto.randomUUID(),
           ...historyOperationProof(sourceRun.runId, [sourceRun]),
         });
-        if (targetRoutes.current?.isCurrent(route) !== true) return false;
+        if (!asideIsCurrent(route)) return false;
         run = cancelled;
         for (
           let attempt = 0;
@@ -4567,11 +4632,12 @@ export default function App() {
           attempt += 1
         ) {
           await new Promise((resolve) => window.setTimeout(resolve, 250));
-          if (targetRoutes.current?.isCurrent(route) !== true) return false;
+          if (!asideIsCurrent(route)) return false;
           run = (await readDiscoveredRun(route.targetId, { runId: run.runId }))
             .run;
         }
       }
+      if (!asideIsCurrent(route)) return false;
       if (!isTerminalStatus(run.status) && !FIXTURE_MODE) {
         throw new Error(
           "The Aside is still stopping. Try closing it again shortly.",
@@ -4584,19 +4650,20 @@ export default function App() {
           idempotencyKey: crypto.randomUUID(),
           ...historyOperationProof(sourceRun.runId, [sourceRun, current.run]),
         });
-        if (targetRoutes.current?.isCurrent(route) !== true) return false;
+        if (!asideIsCurrent(route)) return false;
       }
+      watchedAsides.current.clear();
       dispatchAside({ type: "reset" });
       setAsideReadOnly(false);
       if (activeRun !== undefined) {
         await loadAsides(activeRun.sessionId);
       }
-      return true;
+      return asideIsCurrent(route);
     } catch (error: unknown) {
-      setAsideError(commandError(error));
+      if (asideIsCurrent(route)) setAsideError(commandError(error));
       return false;
     } finally {
-      setAsideBusy(false);
+      if (currentAsideScope.current === asideScope) setAsideBusy(false);
     }
   }
 
@@ -4612,7 +4679,7 @@ export default function App() {
       return;
     }
     const route = routeForKnownRun(interaction.runId) ?? null;
-    if (route === null || targetRoutes.current?.isCurrent(route) !== true) {
+    if (route === null || !asideIsCurrent(route)) {
       return;
     }
     const resolved = await respondInteraction(route.targetId, {
@@ -4626,7 +4693,7 @@ export default function App() {
         [...asideChat.views.values()].map((view) => view.run),
       ),
     });
-    if (targetRoutes.current?.isCurrent(route) !== true) return;
+    if (!asideIsCurrent(route)) return;
     dispatchAside({ type: "interaction_resolved", interaction: resolved });
     const cursor = asideChat.views.get(interaction.runId)?.lastSequence ?? 0;
     startAsideWatch(interaction.runId, cursor, route);
@@ -5238,20 +5305,10 @@ export default function App() {
           message: "The Workspace changed before the thread could be opened.",
         });
       }
-      const details = await readDiscoveredRun(route.targetId, {
-        runId: result.runId,
+      await readConversation(result, route, {
+        select: true,
+        reset: startsAnotherSpace,
       });
-      if (targetRoutes.current?.isCurrent(route) !== true) {
-        return;
-      }
-      targetRoutes.current.bindRun(details.run.runId, route);
-      dispatch({ type: "hydrate_run", details });
-      dispatch({ type: "select_run", runId: details.run.runId });
-      setPlanRevision(null);
-      setWorkQuery("");
-      setSurface("work");
-      setWorkNavigationOpen(false);
-      startWatch(details.run.runId, details.run.lastSequence, route);
     } catch (error: unknown) {
       const failure = commandError(error);
       markConnectionFailure(failure);
@@ -5264,6 +5321,18 @@ export default function App() {
         setSpaceStartup(null);
       }
     }
+  }
+
+  function removeArchivedSession(sessionId: string) {
+    const { activeRunId, views } = chatRef.current;
+    if (
+      activeRunId !== null &&
+      views.get(activeRunId)?.run.sessionId === sessionId
+    ) {
+      dictation?.controller.reset();
+      setActiveSessionWorkspaceView("conversation");
+    }
+    dispatch({ type: "remove_session", sessionId });
   }
 
   async function handleArchiveThread(run: Run) {
@@ -5320,7 +5389,7 @@ export default function App() {
       if (spaceId !== null) {
         updateThreadPin(spaceId, run.sessionId, false);
       }
-      dispatch({ type: "remove_session", sessionId: run.sessionId });
+      removeArchivedSession(run.sessionId);
       return;
     }
     const route = routeForKnownRun(run.runId) ?? null;
@@ -5357,15 +5426,22 @@ export default function App() {
       if (targetRoutes.current?.isCurrent(route) !== true) {
         return;
       }
-      for (const recent of chatRef.current.recentRuns) {
-        if (recent.sessionId === run.sessionId) {
-          watchedRuns.current.delete(recent.runId);
-        }
+      if (openingThread.current?.sessionId === run.sessionId)
+        openingThread.current = null;
+      const { views, recentRuns } = chatRef.current;
+      watchedRuns.current.delete(run.runId);
+      for (const runId of watchedRuns.current.keys()) {
+        const watched =
+          views.get(runId)?.run ??
+          recentRuns.find((candidate) => candidate.runId === runId);
+        if (watched?.sessionId === run.sessionId)
+          watchedRuns.current.delete(runId);
       }
       if (spaceId !== null) {
         updateThreadPin(spaceId, run.sessionId, false);
       }
-      dispatch({ type: "remove_session", sessionId: run.sessionId });
+      removeArchivedSession(run.sessionId);
+      historyPager.current.reset();
       await loadRuns("", false, route);
     } catch (error: unknown) {
       const failure = commandError(error);
@@ -5450,16 +5526,14 @@ export default function App() {
       if (targetRoutes.current?.isCurrent(route) !== true) {
         return;
       }
-      const details = await readDiscoveredRun(route.targetId, {
-        runId: result.runId,
-      });
-      targetRoutes.current.bindRun(details.run.runId, route);
-      dispatch({ type: "hydrate_run", details });
-      dispatch({ type: "select_run", runId: details.run.runId });
-      await loadRuns("", false, route);
-      setWorkQuery("");
-      setSurface("work");
-      setWorkNavigationOpen(false);
+      historyPager.current.reset();
+      await Promise.all([
+        readConversation(result, route, {
+          select: true,
+          reset: startsAnotherSpace,
+        }),
+        loadRuns("", false, route),
+      ]);
     } catch (error: unknown) {
       const failure = commandError(error);
       markConnectionFailure(failure);
@@ -5765,9 +5839,6 @@ export default function App() {
     setSurface("work");
   }
 
-  const activeView =
-    chat.activeRunId === null ? undefined : chat.views.get(chat.activeRunId);
-  const activeRun = activeView?.run;
   const appshots = useAppshots(
     JSON.stringify([
       desktop.selectedTargetId,
@@ -5802,7 +5873,7 @@ export default function App() {
   }, [petStatus]);
   const completedOutput =
     activeRun?.status === "completed" && activeRun.terminal?.type === "result"
-      ? activeRun.terminal.result.output
+      ? activeView?.output || activeRun.terminal.result.output
       : null;
   const predictionSource =
     completedOutput === null || activeRun === undefined
@@ -5839,7 +5910,7 @@ export default function App() {
   const nextPrompt = useNextPrompt({
     source: predictionSource,
     mode: nextPromptMode,
-    draft: prompt,
+    draft: draftKind === "empty" ? "" : drafts.read().display,
     busy:
       submitting ||
       connecting ||
@@ -5850,7 +5921,7 @@ export default function App() {
   function acceptNextPrompt() {
     if (
       nextPrompt.text &&
-      draftRef.current.display === "" &&
+      drafts.read().display === "" &&
       !submitInFlight.current
     ) {
       setPrompt(nextPrompt.text);
@@ -6029,12 +6100,24 @@ export default function App() {
     pausedQueues,
     submitting,
   ]);
+  const sidebarRuns = useMemo(() => {
+    const drafts = threadForkDrafts
+      .filter(
+        (draft) =>
+          draft.spaceId === desktop.selectedSpaceId &&
+          draft.materializedSessionId === undefined,
+      )
+      .map(threadForkDraftRun);
+    return drafts.length === 0
+      ? chat.recentRuns
+      : [...drafts, ...chat.recentRuns];
+  }, [threadForkDrafts, desktop.selectedSpaceId, chat.recentRuns]);
   const conversationViews = useMemo(
     () =>
       activeForkDraft === undefined
         ? selectConversationViews(chat, activeRun?.sessionId ?? null)
         : (forkPreviewViews.get(activeForkDraft.id) ?? []),
-    [activeRun?.sessionId, activeForkDraft, forkPreviewViews, chat],
+    [activeRun?.sessionId, activeForkDraft, forkPreviewViews, chat.views],
   );
   const asideView =
     asideChat.activeRunId === null
@@ -6042,7 +6125,7 @@ export default function App() {
       : asideChat.views.get(asideChat.activeRunId);
   const asideConversationViews = useMemo(
     () => selectConversationViews(asideChat, asideView?.run.sessionId ?? null),
-    [asideChat, asideView?.run.sessionId],
+    [asideChat.views, asideView?.run.sessionId],
   );
   const openingRun = useMemo(() => {
     if (activeRun === undefined) {
@@ -6078,8 +6161,6 @@ export default function App() {
       : null;
   const continuation =
     activeRun !== undefined && isTerminalStatus(activeRun.status);
-  const promptBytes = utf8ByteLength(expandedPrompt);
-  const promptOverLimit = promptBytes > MAX_PROMPT_BYTES;
   const views = useMemo(() => Array.from(chat.views.values()), [chat.views]);
   const selectedArtifacts = useMemo(
     () => selectReleasedArtifacts(conversationViews),
@@ -6430,7 +6511,8 @@ export default function App() {
   }, []);
 
   const composer = (contextActions: ReactNode) => (
-    <WorkComposer
+    <DraftComposer
+      drafts={drafts}
       nextPrompt={nextPrompt.text}
       predictionTokens={nextPrompt.auxiliaryTokens}
       onAcceptNextPrompt={acceptNextPrompt}
@@ -6453,10 +6535,7 @@ export default function App() {
       }
       formRef={composerFormRef}
       textareaRef={composerRef}
-      prompt={prompt}
-      promptBytes={promptBytes}
       promptByteLimit={MAX_PROMPT_BYTES}
-      promptOverLimit={promptOverLimit}
       role={role}
       maxTurns={maxTurns}
       maxTurnsLimit={MAX_TURNS}
@@ -6567,16 +6646,15 @@ export default function App() {
       attachmentBusy={attachmentBusy || appshots.busy}
       error={composerError}
       onPromptChange={(nextPrompt, intent) => {
-        setDraft((current) => editComposerDraft(current, nextPrompt, intent));
-        setComposerError(null);
+        drafts.write(editComposerDraft(drafts.read(), nextPrompt, intent));
+        if (composerError !== null) setComposerError(null);
       }}
       onPromptPaste={(text, start, end) => {
-        const next = pasteIntoComposerDraft(draftRef.current, text, start, end);
-        setDraft(next.draft);
+        const next = pasteIntoComposerDraft(drafts.read(), text, start, end);
+        drafts.write(next.draft);
         setComposerError(null);
         return next.cursor;
       }}
-      condensedPasteCount={draft.pastes.length}
       onRoleChange={setRole}
       onMaxTurnsChange={(turns) => setMaxTurns(clampMaxTurns(turns))}
       onModeChange={(nextMode) => {
@@ -6698,16 +6776,7 @@ export default function App() {
       {onboardingActive || surface === "settings" ? null : (
         <WorkSidebar
           key={`${desktop.selectedSpaceId ?? "external"}:${targetRoutes.current?.captureGeneration() ?? 0}`}
-          runs={[
-            ...threadForkDrafts
-              .filter(
-                (draft) =>
-                  draft.spaceId === desktop.selectedSpaceId &&
-                  draft.materializedSessionId === undefined,
-              )
-              .map(threadForkDraftRun),
-            ...chat.recentRuns,
-          ]}
+          runs={sidebarRuns}
           spaces={desktop.spaces}
           selectedSpaceId={desktop.selectedSpaceId}
           surface={surface}
@@ -6743,7 +6812,7 @@ export default function App() {
           spaceThreadPreviews={spaceThreadPreviews}
           spaceThreadPreviewBusyIds={spaceThreadPreviewBusyIds}
           spaceThreadPreviewErrors={spaceThreadPreviewErrors}
-          busy={listBusy}
+          history={historyPager.current}
           error={listError}
           spaceActionFeedback={spaceActionFeedback}
           hasMore={chat.nextPageToken !== ""}
@@ -7187,6 +7256,7 @@ export default function App() {
           onContinueAside={continueAsideRun}
           onOpenAside={openAside}
           onNewAside={() => {
+            watchedAsides.current.clear();
             dispatchAside({ type: "reset" });
             setAsideError(null);
             setAsideReadOnly(false);

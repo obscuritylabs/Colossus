@@ -8,6 +8,22 @@ function start(pager: HistoryPager, next = "older") {
 }
 
 describe("HistoryPager", () => {
+  it("reports pending reads across resets without clearing a newer request", () => {
+    const pager = new HistoryPager();
+    const states: boolean[] = [];
+    const unsubscribe = pager.subscribe(() => states.push(pager.isBusy()));
+    const old = pager.begin("", true)!;
+    expect(pager.begin("", true)).toBeNull();
+    pager.reset();
+    const fresh = pager.begin("", true)!;
+    expect(pager.finish(old)).toBe(false);
+    expect(pager.isBusy()).toBe(true);
+    pager.finish(fresh);
+    unsubscribe();
+    pager.begin("", true);
+    expect(states).toEqual([true, false, true, false]);
+  });
+
   it("admits one page synchronously across observer, retry and manual events", () => {
     const pager = new HistoryPager();
     start(pager);

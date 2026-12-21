@@ -1,59 +1,84 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readShellSession, stopShellSession } from "../../api";
 import {
   appendShellLog,
+  mergeShellSession,
   shellIsActive,
   type ShellSession,
-  type ShellSnapshot,
 } from "../../shellSessions";
 import "./active-shells.css";
 
 export function ActiveShells({
   scope,
   sessions,
+  activeCount,
+  observeSession,
   error,
   loading = false,
   refresh,
 }: {
   scope: string;
   sessions: ShellSession[];
+  activeCount: number;
+  observeSession: (next: ShellSession) => void;
   error: string | null;
   loading?: boolean;
   refresh: () => void;
 }) {
   const [revision, retry] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<ShellSnapshot | null>(null);
+  const [detail, setDetail] = useState<ShellSession | null>(null);
+  const selected = detail?.id ?? null;
+  const listed = sessions.find((session) => session.id === selected);
+  const current = listed ? mergeShellSession(detail, listed) : detail;
   const [log, setLog] = useState("");
   const [gap, setGap] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [stopping, setStopping] = useState(false);
+  const [stopFailed, setStopFailed] = useState(false);
+  const selection = useRef(selected);
+  const [pendingStops, setPendingStops] = useState<string[]>([]);
+  const stopping = selected !== null && pendingStops.includes(selected);
   const [follow, setFollow] = useState(true);
   const [search, setSearch] = useState("");
-  const mutation = useRef(0);
   const logView = useRef<HTMLPreElement>(null);
-  const selection = useRef(selected);
-  selection.current = selected;
+  const acceptReply = useCallback(
+    (id: string, session: ShellSession) => {
+      if (session.id !== id) throw new Error("Unexpected shell session");
+      observeSession(session);
+      setDetail((previous) =>
+        previous?.id === id ? mergeShellSession(previous, session) : previous,
+      );
+    },
+    [observeSession],
+  );
+  // Retain the selected summary if the shell leaves the discovery window.
+  useEffect(() => {
+    if (listed)
+      setDetail((previous) =>
+        previous?.id === listed.id
+          ? mergeShellSession(previous, listed)
+          : previous,
+      );
+  }, [listed]);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cursor = 0;
     let failures = 0;
-    setSnapshot(null);
     setLog("");
     setGap(false);
     setLocalError(null);
-    setStopping(false);
+    selection.current = selected;
+    setStopFailed(false);
     if (!selected) return;
+    const id = selected;
     async function read() {
       try {
-        const version = mutation.current;
-        const response = await readShellSession(scope, selected!, cursor);
+        const response = await readShellSession(scope, id, cursor);
         if (cancelled) return;
+        acceptReply(id, response.session);
         cursor = response.next_sequence;
         failures = 0;
         setLocalError(null);
-        if (version === mutation.current) setSnapshot(response);
         setGap(
           (previous) => previous || response.gap || response.session.truncated,
         );
@@ -76,7 +101,7 @@ export function ActiveShells({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [scope, selected, revision]);
+  }, [scope, selected, revision, acceptReply]);
   useEffect(() => {
     if (follow && logView.current)
       logView.current.scrollTop = logView.current.scrollHeight;
@@ -91,25 +116,39 @@ export function ActiveShells({
         : log,
     [log, search],
   );
-  const current =
-    snapshot?.session ?? sessions.find((session) => session.id === selected);
+  const rows = useMemo(
+    () =>
+      sessions
+        .slice()
+        .sort(
+          (a, b) =>
+            Number(shellIsActive(b.status)) - Number(shellIsActive(a.status)) ||
+            b.created_at_ms - a.created_at_ms,
+        ),
+    [sessions],
+  );
+  const alert =
+    error ??
+    localError ??
+    (stopFailed &&
+    (current?.status === "running" || current?.status === "starting")
+      ? "Stop was not confirmed. Refresh the session and try again."
+      : null);
   async function stop() {
     if (!selected || stopping) return;
     const id = selected;
-    mutation.current++;
-    setStopping(true);
+    setPendingStops((pending) => [...pending, id]);
     setLocalError(null);
+    setStopFailed(false);
     try {
       const response = await stopShellSession(scope, id);
-      if (selection.current === id) setSnapshot(response);
-      refresh();
+      acceptReply(id, response.session);
     } catch {
-      if (selection.current === id)
-        setLocalError(
-          "Stop was not confirmed. Refresh the session and try again.",
-        );
+      // A late failure for another shell must not replace this shell's alert.
+      if (selection.current === id) setStopFailed(true);
     } finally {
-      if (selection.current === id) setStopping(false);
+      setPendingStops((pending) => pending.filter((item) => item !== id));
+      refresh();
     }
   }
   return (
@@ -117,12 +156,7 @@ export function ActiveShells({
       <div className="shells-toolbar">
         <strong>
           Active shells ·{" "}
-          {error
-            ? "Unavailable"
-            : loading
-              ? "Loading…"
-              : sessions.filter((session) => shellIsActive(session.status))
-                  .length}
+          {error ? "Unavailable" : loading ? "Loading…" : activeCount}
         </strong>
         <button
           type="button"
@@ -139,7 +173,7 @@ export function ActiveShells({
         Quitting Desktop stops Managed Local shells; external runtimes keep
         their own lifetime.
       </p>
-      {error || localError ? <p role="alert">{error ?? localError}</p> : null}
+      {alert ? <p role="alert">{alert}</p> : null}
       <div className="shells-list" aria-label="Managed shell sessions">
         {sessions.length === 0 ? (
           <p role="status">
@@ -150,29 +184,22 @@ export function ActiveShells({
                 : "No tracked shells in this runtime."}
           </p>
         ) : (
-          [...sessions]
-            .sort(
-              (a, b) =>
-                Number(shellIsActive(b.status)) -
-                  Number(shellIsActive(a.status)) ||
-                b.created_at_ms - a.created_at_ms,
-            )
-            .map((session) => (
-              <button
-                type="button"
-                key={session.id}
-                aria-pressed={selected === session.id}
-                onClick={() => {
-                  setSelected(session.id);
-                  retry((value) => value + 1);
-                }}
-              >
-                <code>{session.command}</code>
-                <span>
-                  {session.status.replaceAll("_", " ")} · {session.lifetime}
-                </span>
-              </button>
-            ))
+          rows.map((session) => (
+            <button
+              type="button"
+              key={session.id}
+              aria-pressed={selected === session.id}
+              onClick={() => {
+                setDetail(session);
+                retry((value) => value + 1);
+              }}
+            >
+              <code>{session.command}</code>
+              <span>
+                {session.status.replaceAll("_", " ")} · {session.lifetime}
+              </span>
+            </button>
+          ))
         )}
       </div>
       {current ? (

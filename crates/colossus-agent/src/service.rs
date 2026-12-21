@@ -81,17 +81,12 @@ impl AgentService {
         self
     }
 
-    pub(super) async fn release_code_output(
+    pub(super) fn code_release(
         &self,
-        output: &str,
-        context: &ExecutionContext,
-        identity: colossus_ports::CodeModeReleaseIdentity<'_>,
-    ) -> Result<(), ToolError> {
+    ) -> Result<&dyn colossus_ports::CodeModeOutputRelease, ToolError> {
         self.code_output_release
             .as_deref()
-            .ok_or_else(|| ToolError::Denied("code output release policy unavailable".into()))?
-            .release(output, context, identity)
-            .await
+            .ok_or_else(|| ToolError::Denied("code output release policy unavailable".into()))
     }
 
     /// Attach trusted evaluator placement and role defaults.

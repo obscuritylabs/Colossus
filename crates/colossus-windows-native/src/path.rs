@@ -244,6 +244,15 @@ impl BoundPath {
         }
     }
 
+    /// Read an existing file relative to an ordinary retained directory. Each
+    /// component is opened without following links and checked again by identity.
+    /// The returned handle stays on the verified object even if its name changes.
+    /// This is not an immutable binding for launching executables.
+    #[cfg(windows)]
+    pub fn open_relative_file(&self, relative: &Path) -> Result<File, WindowsNativeError> {
+        self.inner.open_relative_file(relative)
+    }
+
     /// Open and retain one regular file while rejecting every reparse-point component.
     pub fn open_file(path: &Path) -> Result<Self, WindowsNativeError> {
         #[cfg(windows)]

@@ -1715,6 +1715,15 @@ impl InteractiveHost for EmbeddedInteractiveHost {
             .map_err(|error| error.to_string())
     }
 
+    async fn subagent_messages(
+        &self,
+        child_session_id: &str,
+    ) -> Result<colossus_contracts::SessionMessagePage, String> {
+        self.runtime
+            .session_messages_page(child_session_id, None, SESSION_BROWSER_PAGE_LIMIT)
+            .map_err(|error| error.to_string())
+    }
+
     async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
         self.session_catalog(false).await
     }
@@ -1929,7 +1938,7 @@ impl InteractiveHost for EmbeddedInteractiveHost {
         let selection = self.model_selections.get(session_id)?;
         let prompt = request.prompt.trim_start();
         if prompt.is_empty() || prompt.starts_with('@') {
-            resolve_turn_prompt(prompt, &self.live_skill_ids()?)?;
+            resolve_turn_prompt(prompt, async { self.live_skill_ids() }).await?;
         }
         let status = self
             .runtime
@@ -1962,8 +1971,8 @@ impl InteractiveHost for EmbeddedInteractiveHost {
         control: RunControl,
     ) -> Result<HostRunResult, String> {
         let _operation = self.operations.enter(false).await?;
-        let skill_names = self.live_skill_ids()?;
-        let (prompt, explicit_skills) = resolve_turn_prompt(&request.prompt, &skill_names)?;
+        let (prompt, explicit_skills) =
+            resolve_turn_prompt(&request.prompt, async { self.live_skill_ids() }).await?;
         request.prompt = prompt;
         request.explicit_skills =
             colossus_contracts::merge_plugin_selections(&explicit_skills, &request.explicit_skills);

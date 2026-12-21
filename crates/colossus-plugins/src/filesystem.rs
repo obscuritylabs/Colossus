@@ -52,24 +52,44 @@ pub(crate) fn component_diagnostic(
     }
 }
 
-pub(crate) fn hash_plugin_tree(root: &Path) -> Result<(usize, u64, String), StoreError> {
+pub(crate) fn plugin_files(reader: &ReadRoot) -> Result<Vec<PathBuf>, StoreError> {
     let mut files = Vec::new();
-    collect_regular_files(root, root, 0, &mut files)?;
+    collect_bound_files(
+        reader,
+        Path::new(""),
+        0,
+        &mut files,
+        &mut 0,
+        MAX_FILE_BYTES,
+        &mut (MAX_FILES * 2),
+    )?;
+    Ok(files)
+}
+
+pub(crate) fn hash_plugin_tree(root: &Path) -> Result<(usize, u64, String), StoreError> {
+    let reader = ReadRoot::bind(root)?;
+    let files = plugin_files(&reader)?;
+    let mut buffer = [0_u8; 64 * 1024];
     let mut hash = Sha256::new();
     let mut total = 0_u64;
     for relative in &files {
-        let bytes = read_contained(root, relative, MAX_FILE_BYTES)?;
-        total = total
-            .checked_add(u64::try_from(bytes.len()).map_err(adapter)?)
-            .ok_or_else(|| StoreError::Adapter("plugin size overflow".into()))?;
-        if total > MAX_TOTAL_BYTES {
-            return Err(StoreError::Adapter("plugin exceeds 2 GiB".into()));
+        let (file, metadata) = reader.open_with_metadata(relative, MAX_FILE_BYTES)?;
+        let size = metadata.len();
+        if size > MAX_TOTAL_BYTES - total {
+            return Err(adapter("plugin exceeds 2 GiB"));
         }
+        total += size;
         let relative = posix_path(relative)?;
         hash.update(relative.as_bytes());
         hash.update([0]);
-        hash.update(Sha256::digest(&bytes));
+        hash.update(hash_exact_file(
+            file,
+            size,
+            &mut buffer,
+            "plugin file size changed",
+        )?);
     }
+    reader.revalidate()?;
     Ok((files.len(), total, hex::encode(hash.finalize())))
 }
 
@@ -81,16 +101,7 @@ pub(crate) fn verify_plugin_files(
 ) -> Result<ReadRoot, StoreError> {
     let mismatch = || StoreError::Verification(mismatch_message.into());
     let reader = ReadRoot::bind(root)?;
-    let mut paths = Vec::new();
-    collect_bound_files(
-        &reader,
-        Path::new(""),
-        0,
-        &mut paths,
-        &mut 0,
-        MAX_FILE_BYTES,
-        &mut (MAX_FILES * 2),
-    )?;
+    let paths = plugin_files(&reader)?;
     if paths.len() != expected_files.len() {
         return Err(mismatch());
     }
@@ -104,8 +115,7 @@ pub(crate) fn verify_plugin_files(
         if *key != expected.path {
             return Err(mismatch());
         }
-        let file = reader.open_file(path, expected.size)?;
-        let metadata = file.metadata().map_err(adapter)?;
+        let (file, metadata) = reader.open_with_metadata(path, expected.size)?;
         if metadata.len() != expected.size {
             return Err(mismatch());
         }
@@ -117,7 +127,13 @@ pub(crate) fn verify_plugin_files(
                 return Err(mismatch());
             }
         }
-        if hash_exact_file(file, expected.size, &mut buffer, mismatch_message)? != expected.sha256 {
+        if hex::encode(hash_exact_file(
+            file,
+            expected.size,
+            &mut buffer,
+            mismatch_message,
+        )?) != expected.sha256
+        {
             return Err(mismatch());
         }
     }
@@ -126,12 +142,13 @@ pub(crate) fn verify_plugin_files(
 }
 
 pub(crate) fn hash_exact_file(
-    mut reader: impl std::io::Read,
+    reader: impl std::io::Read,
     expected_size: u64,
     buffer: &mut [u8],
     mismatch_message: &str,
-) -> Result<String, StoreError> {
+) -> Result<[u8; 32], StoreError> {
     let mismatch = || StoreError::Verification(mismatch_message.into());
+    let mut reader = reader.take(expected_size.saturating_add(1));
     let mut digest = Sha256::new();
     let mut size = 0_u64;
     loop {
@@ -148,7 +165,7 @@ pub(crate) fn hash_exact_file(
     if size != expected_size {
         return Err(mismatch());
     }
-    Ok(hex::encode(digest.finalize()))
+    Ok(digest.finalize().into())
 }
 
 pub(crate) fn collect_regular_files(

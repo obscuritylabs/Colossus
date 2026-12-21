@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "approval": {
-    "reference": "call_7b8046c722cc4a63ac3c1dd3b7bf8f3b",
-    "decision": "Approve 30-day scoped exception",
-    "expires_utc": "2026-12-19T00:00:00Z"
+    "reference": "obscuritylabs/Colossus#470 (explicit user approval, 2026-12-20 UTC)",
+    "decision": "Extend the existing scoped chrono support-risk exception",
+    "expires_utc": "2027-01-18T00:00:00Z"
   },
   "rationale": "Chrono is reached by Cloud authentication UTC/expiry handling and by supported OAuth2, OpenID Connect, MCP and Desktop serde_with parents. No useful compatible bump removes all activated parent paths. The user explicitly accepts only temporary maintenance/support risk for chrono 0.4.45 while a supported migration is scoped. This is not an exploit-unreachability claim, a chrono fix or evidence of no other vulnerabilities.",
   "package": {
@@ -42,12 +42,12 @@
     }
   },
   "deny_config_sha256": "d349fd0fd03d431a74ea0d890a8b872824a68d52c2363c039e2ea12b05887baf",
-  "reviewed_at_utc": "2026-11-19",
-  "reviewed_source": "281b67d7b4c68cf1949e44da60f451bce26913db",
+  "reviewed_at_utc": "2026-12-20",
+  "reviewed_source": "3e435c9e6bd92cad8cc6273d07e7306dd7555844",
   "advisory_database": {
-    "advisory-count": 1533,
-    "last-commit": "472a4c9a785030434f15d7da84964d60fbe789ab",
-    "last-updated": "2026-11-18T10:14:42+01:00"
+    "advisory-count": 1663,
+    "last-commit": "c5d0516f42507460e57f18636b3dccc07e4344cb",
+    "last-updated": "2026-12-19T15:52:15+01:00"
   },
   "upstream_sources": [
     "https://rustsec.org/advisories/RUSTSEC-2026-0543.html",
@@ -61,10 +61,10 @@
       "mcp_owner",
       "desktop_owner"
     ],
-    "scope_due_utc": "2026-11-26T00:00:00Z",
+    "scope_due_utc": "2026-12-26T00:00:00Z",
     "implementation_review_owner": "maintenance_coordinator",
-    "implementation_review_due_utc": "2026-12-12T00:00:00Z",
-    "remove_or_block_before_utc": "2026-12-19T00:00:00Z",
+    "implementation_review_due_utc": "2027-01-11T00:00:00Z",
+    "remove_or_block_before_utc": "2027-01-18T00:00:00Z",
     "reevaluate_on_new_security_information": true,
     "automatic_renewal": false
   },

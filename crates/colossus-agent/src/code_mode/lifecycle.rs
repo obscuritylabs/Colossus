@@ -2,7 +2,7 @@
 //! All effects run in the owning turn, retaining task-local placement and policy.
 
 use super::*;
-use colossus_ports::{CodeModeEvaluator, CodeModeExecution};
+use colossus_ports::{CodeModeEvaluator, CodeModeExecution, CodeModeOutputError};
 use colossus_tools::{CodeCellRequest, WorkspaceCellRequest};
 use std::time::Duration;
 use tokio::{
@@ -44,7 +44,7 @@ enum CellExecution {
 struct ActiveCell {
     id: String,
     outer_call_id: String,
-    eligible: Vec<ModelToolDefinition>,
+    background_tools: Option<Vec<ModelToolDefinition>>,
     progress: CellProgress,
     execution: CellExecution,
     journal: Arc<dyn EventJournal>,
@@ -128,7 +128,7 @@ impl ActiveCell {
         let mut cell = Self {
             id,
             outer_call_id: outer.call_id.clone(),
-            eligible: eligible.to_vec(),
+            background_tools: None,
             execution,
             progress: CellProgress {
                 state: state.clone(),
@@ -181,12 +181,21 @@ impl ActiveCell {
         run: CodeCellRun<'_, '_>,
         wait: Option<u64>,
     ) -> Result<Option<String>, ToolError> {
-        let eligible: Vec<_> = self
-            .eligible
-            .iter()
-            .filter(|tool| eligible.contains(tool))
-            .cloned()
-            .collect();
+        // Only a background cell crosses turns. Intersect its original ceiling
+        // with the current one, including the complete schema and description.
+        let intersection;
+        let eligible = if let Some(started) = &self.background_tools
+            && started.as_slice() != eligible
+        {
+            intersection = started
+                .iter()
+                .filter(|tool| eligible.contains(tool))
+                .cloned()
+                .collect::<Vec<_>>();
+            intersection.as_slice()
+        } else {
+            eligible
+        };
         let mut bound = context.clone();
         bound.offered_tools = eligible.iter().map(|tool| tool.name.clone()).collect();
         let mut broker = CellBroker {
@@ -194,7 +203,7 @@ impl ActiveCell {
             cell_id: &self.id,
             outer_id: &self.outer_call_id,
             context: &bound,
-            eligible: &eligible,
+            eligible,
             control,
             run,
             progress: &mut self.progress,
@@ -269,6 +278,18 @@ impl ActiveCell {
 pub(crate) struct CodeCells {
     state: CodeCellState,
     active: Option<ActiveCell>,
+    output_notice_sent: bool,
+}
+
+const WITHHELD_NOTICE: &str = "The cell finished but its output was withheld. Its scratch changes were discarded. Continue other authorized work without repeating the cell or trying to retrieve the withheld content. Ask only if essential information is missing.";
+
+fn release_error(error: ToolError) -> ToolError {
+    match error {
+        ToolError::OutcomeUnknown(_) => safe_cell_error(error),
+        _ => ToolError::Denied(
+            "code cell output release was denied. Check recorded operations before continuing. Completed effects remain in place.".into(),
+        ),
+    }
 }
 
 impl CodeCells {
@@ -329,7 +350,7 @@ impl CodeCells {
             if control.is_cancelled() {
                 return Err(closed());
             }
-            let cell = ActiveCell::start(
+            let mut cell = ActiveCell::start(
                 evaluator.clone(),
                 input,
                 outer,
@@ -340,14 +361,19 @@ impl CodeCells {
                 control.clone(),
                 service.journal.clone(),
             )?;
-            let started = status(outer, &cell.id, "running");
-            self.active = Some(cell);
             if background {
+                cell.background_tools = Some(eligible.to_vec());
+                let started = status(outer, &cell.id, "running");
+                self.active = Some(cell);
                 return Ok(started);
             }
+            self.active = Some(cell);
         }
         let mut cell = self.active.take().expect("active cell");
         let interface = run.interface;
+        let allow_output_notice = interface == ToolInterface::CodeOnly
+            && run.allow_output_notice
+            && !self.output_notice_sent;
         let result = cell
             .pump(service, context, eligible, control, run, wait)
             .await
@@ -363,13 +389,10 @@ impl CodeCells {
                 cell.record("failed", true)?;
                 let (category, diagnostic) = cell.progress.failure_diagnostic(&error, interface);
                 service
-                    .release_code_output(
-                        &diagnostic,
-                        context,
-                        cell.release_identity(&outer.call_id),
-                    )
+                    .code_release()?
+                    .release(&diagnostic, context, cell.release_identity(&outer.call_id))
                     .await
-                    .map_err(safe_cell_error)?;
+                    .map_err(release_error)?;
                 service.verify_code_placement().await?;
                 if control.is_cancelled() {
                     return Err(closed());
@@ -378,6 +401,12 @@ impl CodeCells {
             }
             Err(error) => {
                 cell.record(tool_error_code(&error), true)?;
+                if cell.progress.denied_child && matches!(error, ToolError::Denied(_)) {
+                    return Err(ToolError::Denied(format!(
+                        "operation {} inside the code cell was denied. Review the earlier outcomes ({} completed) and leave the denied action blocked.",
+                        cell.progress.ordinal, cell.progress.settled_children
+                    )));
+                }
                 return Err(safe_cell_error(error));
             }
             Ok(value) => value,
@@ -391,12 +420,45 @@ impl CodeCells {
             cell.record("cancelled", true)?;
             return Err(closed());
         }
-        if let Err(error) = service
-            .release_code_output(&output, context, cell.release_identity(&outer.call_id))
+        let release = service.code_release()?;
+        match release
+            .release_cell(&output, context, cell.release_identity(&outer.call_id))
             .await
         {
-            cell.record(tool_error_code(&error), true)?;
-            return Err(safe_cell_error(error));
+            Ok(()) => {}
+            Err(CodeModeOutputError::Terminal(error)) => {
+                let error = release_error(error);
+                cell.record(tool_error_code(&error), true)?;
+                return Err(error);
+            }
+            Err(CodeModeOutputError::ContentWithheld) => {
+                cell.record("tool.denied", true)?;
+                if !allow_output_notice || cell.progress.may_have_effects {
+                    return Err(ToolError::Denied(
+                        "code cell ran but its output was withheld by content checks. Check recorded operations. Do not repeat the cell.".into(),
+                    ));
+                }
+                // Only an audited content rejection can take this path. The host's
+                // fixed notice needs its own successful release and placement checks.
+                service.verify_code_placement().await?;
+                if control.is_cancelled() {
+                    return Err(closed());
+                }
+                release
+                    .release(
+                        WITHHELD_NOTICE,
+                        context,
+                        cell.release_identity(&outer.call_id),
+                    )
+                    .await
+                    .map_err(release_error)?;
+                service.verify_code_placement().await?;
+                if control.is_cancelled() {
+                    return Err(closed());
+                }
+                self.output_notice_sent = true;
+                return Ok(tool_error_result(outer, "output_withheld", WITHHELD_NOTICE));
+            }
         }
         if let Err(error) = service.verify_code_placement().await {
             cell.record("placement_lost", true)?;

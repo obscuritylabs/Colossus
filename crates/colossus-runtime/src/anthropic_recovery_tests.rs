@@ -11,6 +11,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+mod peer_input;
+
 struct LiveFence;
 
 impl RuntimeExecutionFence for LiveFence {
@@ -1120,6 +1122,25 @@ async fn keyless_restart_round_trip(streamed: bool) {
     drop(runtime);
 
     let runtime = open_runtime(&config, workspace.path(), None);
+    // A delegated run needs a verified checkpoint even when it may recover
+    // from an oversized replay. Ordinary Execute can recover without one.
+    let child = ExecutionContext {
+        session_id: Some(session.clone()),
+        subagent_id: Some("child".into()),
+        ..ExecutionContext::default()
+    };
+    let request = ModelRequest {
+        instructions: "test instructions".into(),
+        messages: before.iter().map(|row| row.message.clone()).collect(),
+        tools: Vec::new(),
+        max_output_tokens: None,
+    };
+    assert!(matches!(
+        runtime.recovery_provider.continuation_request(
+            "primary", &request, &child, &WorkflowAgentOptions::default(), true, None,
+        ),
+        Err(ModelProviderError::Configuration(message)) if message.contains("no recoverable private replay")
+    ));
     let error = runtime
         .run_model_in_session(
             "primary",

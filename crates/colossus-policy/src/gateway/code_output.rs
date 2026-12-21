@@ -1,6 +1,8 @@
 use super::*;
 use colossus_contracts::ExecutionContext;
-use colossus_ports::{CodeModeOutputRelease, CodeModeReleaseIdentity, ToolError};
+use colossus_ports::{
+    CodeModeOutputError, CodeModeOutputRelease, CodeModeReleaseIdentity, ToolError,
+};
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use std::{fmt, sync::LazyLock};
 
@@ -113,6 +115,17 @@ fn logical_output(output: &str) -> Result<Value, GatewayError> {
     Ok(parsed)
 }
 
+impl From<GatewayError> for CodeModeOutputError {
+    fn from(error: GatewayError) -> Self {
+        Self::Terminal(match error {
+            GatewayError::OutcomeUnknown(_) => {
+                ToolError::OutcomeUnknown("code output release could not be settled".into())
+            }
+            _ => ToolError::Denied("code output withheld by the runtime release policy".into()),
+        })
+    }
+}
+
 /// A cell can combine otherwise harmless child results. Check the full result
 /// at its own disclosure boundary. The gateway alone records the decision.
 #[async_trait]
@@ -123,24 +136,22 @@ impl CodeModeOutputRelease for EffectGateway {
         context: &ExecutionContext,
         identity: CodeModeReleaseIdentity<'_>,
     ) -> Result<(), ToolError> {
-        self.check_code_output(output, context, identity)
+        self.release_cell(output, context, identity)
             .await
             .map_err(|error| match error {
-                GatewayError::OutcomeUnknown(_) => {
-                    ToolError::OutcomeUnknown("code output release could not be settled".into())
+                CodeModeOutputError::ContentWithheld => {
+                    ToolError::Denied("code output withheld by the runtime release policy".into())
                 }
-                _ => ToolError::Denied("code output withheld by the runtime release policy".into()),
+                CodeModeOutputError::Terminal(error) => error,
             })
     }
-}
 
-impl EffectGateway {
-    async fn check_code_output(
+    async fn release_cell(
         &self,
         output: &str,
         context: &ExecutionContext,
         identity: CodeModeReleaseIdentity<'_>,
-    ) -> Result<(), GatewayError> {
+    ) -> Result<(), CodeModeOutputError> {
         self.verify_execution_fence()?;
         let run_id = context
             .run_id
@@ -157,7 +168,7 @@ impl EffectGateway {
             || call_id.is_empty()
             || output.len() > 65_536
         {
-            return Err(GatewayError::Safety("invalid code output".into()));
+            return Err(GatewayError::Safety("invalid code output".into()).into());
         }
         let actor = Actor {
             actor_type: if context.subagent_id.is_some() {
@@ -190,15 +201,16 @@ impl EffectGateway {
         )?;
         let logical = match logical_output(output) {
             Ok(value) => value,
-            Err(error) => {
+            Err(GatewayError::Denied(_)) => {
                 self.event(
                     &request,
                     "effect.release_denied.v1",
                     EventClassification::Effect,
                     receipt,
                 )?;
-                return Err(error);
+                return Err(CodeModeOutputError::ContentWithheld);
             }
+            Err(error) => return Err(error.into()),
         };
         request.content = json!({"value":logical, "size":bytes.len(), "cell_id":cell_id, "outer_call_id":outer_call_id, "call_id":call_id});
         let prepared = self.kernel.prepare(&request)?;
@@ -211,9 +223,7 @@ impl EffectGateway {
                 EventClassification::Effect,
                 receipt,
             )?;
-            return Err(GatewayError::Denied(
-                "code output contains protected fields".into(),
-            ));
+            return Err(CodeModeOutputError::ContentWithheld);
         }
         // Expose the exact bounded bytes as well as the logical value, as with
         // other result releases. A policy may distinguish string encodings.
@@ -235,7 +245,7 @@ impl EffectGateway {
         if allowed {
             Ok(())
         } else {
-            Err(GatewayError::Denied("code output release denied".into()))
+            Err(GatewayError::Denied("code output release denied".into()).into())
         }
     }
 }
@@ -266,6 +276,46 @@ mod tests {
             SafetyKernel::new(["code.output.release".to_owned()]),
             [9; 32],
         )
+    }
+
+    #[tokio::test]
+    async fn only_a_recorded_content_rejection_distinguishes_withheld_output_from_a_denial() {
+        let context = ExecutionContext {
+            run_id: Some("run".into()),
+            correlation_id: "correlation".into(),
+            ..Default::default()
+        };
+        let gate = gateway(DecisionOutcome::Allow, 1024);
+        let id = identity("result");
+        assert!(matches!(
+            gate.release_cell("Authorization: synthetic", &context, id)
+                .await,
+            Err(CodeModeOutputError::ContentWithheld)
+        ));
+        gate.release("fixed notice", &context, id).await.unwrap();
+        let events = gate.journal.read_global(1, 20).unwrap();
+        let recorded = events
+            .iter()
+            .filter_map(|event| match event.event_type.as_str() {
+                "effect.release_denied.v1" | "code.output.released.v1" => {
+                    Some(event.event_type.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            recorded,
+            ["effect.release_denied.v1", "code.output.released.v1"]
+        );
+        for blocked in [
+            gateway(DecisionOutcome::Deny, 1024),
+            gateway(DecisionOutcome::Allow, 1),
+        ] {
+            assert!(matches!(
+                blocked.release_cell("normal result", &context, id).await,
+                Err(CodeModeOutputError::Terminal(ToolError::Denied(_)))
+            ));
+        }
     }
 
     #[tokio::test]

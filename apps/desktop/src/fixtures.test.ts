@@ -28,7 +28,12 @@ describe("buildOperationsStudioFixture", () => {
       "interaction",
       "usage",
     ]);
-    expect(selected?.seenSequences.size).toBe(selected?.lastSequence);
+    expect(selected?.updates.map(({ sequence }) => sequence)).toEqual(
+      Array.from(
+        { length: selected?.lastSequence ?? 0 },
+        (_, index) => index + 1,
+      ),
+    );
     expect(selected?.usage?.totalTokens).toBe(
       (selected?.usage?.inputTokens ?? 0) +
         (selected?.usage?.outputTokens ?? 0),
@@ -86,8 +91,8 @@ describe("buildOperationsStudioFixture", () => {
 
     expect(selected?.updates.length).toBeLessThanOrEqual(MAX_FEED_ITEMS);
     expect(first.views).not.toBe(second.views);
-    expect(selected?.seenSequences).not.toBe(
-      second.views.get(second.activeRunId ?? "")?.seenSequences,
+    expect(selected?.updates).not.toBe(
+      second.views.get(second.activeRunId ?? "")?.updates,
     );
   });
 

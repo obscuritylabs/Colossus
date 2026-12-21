@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { optionalNativeListeners } from "../native-listeners";
 import { Button, TextInput } from "@colossus/ui";
 import { DropdownSelect } from "./DropdownSelect";
 import {
@@ -69,17 +70,17 @@ export function DesktopExtrasSettings() {
       );
     };
     load();
-    const subscription =
+    const unsubscribe =
       "__TAURI_INTERNALS__" in window
-        ? listen("desktop-features-changed", load)
+        ? optionalNativeListeners(
+            listen("desktop-features-changed", () => {
+              if (live) load();
+            }),
+          )
         : null;
     return () => {
-      if (subscription)
-        void subscription.then(
-          (unlisten) => unlisten(),
-          () => {},
-        );
       live = false;
+      unsubscribe?.();
       mounted.current = false;
     };
   }, []);

@@ -52,13 +52,14 @@ pub async fn run_tui(host: Arc<dyn InteractiveHost>, options: TuiOptions) -> Res
         }
         state.support_report.poll();
         let event_tx = state.sender();
-        state.refresh_catalog(Arc::clone(&host));
-        state.refresh_agents(Arc::clone(&host));
         state.sync_rows();
         let (active, companion) = state.draw_parts();
         if let Err(error) = terminal.draw(active, companion) {
             break Err(error);
         }
+        // The layout decides whether this terminal can show a sidebar.
+        state.refresh_catalog(Arc::clone(&host));
+        state.refresh_agents(Arc::clone(&host));
         if std::mem::take(&mut refresh_startup_skills)
             && host.refreshes_skill_completions(SkillCompletionRefresh::Startup)
         {
@@ -480,7 +481,7 @@ pub(super) fn handle_mouse(state: &mut TuiState, mouse: MouseEvent) -> bool {
     match mouse.kind {
         MouseEventKind::ScrollUp => {
             state.scroll_up_lines(MOUSE_SCROLL_LINES);
-            state.at_transcript_top()
+            state.has_more && state.loading_older.is_none() && state.at_transcript_top()
         }
         MouseEventKind::ScrollDown => {
             state.scroll_down_lines(MOUSE_SCROLL_LINES);
@@ -2154,6 +2155,7 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
                 })) => {
                     state.pending_images.clear();
                     let selection_valid = apply_plan_selection(state, plan_selection);
+                    bind_assistant_output(state, &result.run_id);
                     finalize_assistant(state, &result.output);
                     state.next_prompt.completed(&result);
                     state.composer.completion_hidden = false;
@@ -2283,6 +2285,7 @@ pub(super) fn handle_host_event(state: &mut TuiState, event: HostEvent) {
                     false
                 }
             };
+            finalize_intermediate_assistant_output(state);
             state.finish_run_usage();
             if successful && !stop_requested && !state.queue_paused {
                 // The event loop starts this on its next key/tick iteration through a
@@ -2465,12 +2468,14 @@ pub(super) fn handle_run_event(state: &mut TuiState, envelope: RunEventEnvelope)
         RunEvent::Provider {
             event: ProviderEvent::ModelDelta { text },
         } if state.preferences.stream_mode != colossus_contracts::StreamDisplayMode::Off => {
+            bind_assistant_output(state, &envelope.run_id);
             update_streaming_assistant(state, text);
             return;
         }
         RunEvent::Provider {
             event: ProviderEvent::FinalOutput { text },
         } => {
+            bind_assistant_output(state, &envelope.run_id);
             finalize_assistant(state, text);
             return;
         }
@@ -2480,6 +2485,13 @@ pub(super) fn handle_run_event(state: &mut TuiState, envelope: RunEventEnvelope)
             elapsed_seconds,
             ..
         } => {
+            if matches!(
+                phase,
+                colossus_contracts::RunPhase::Preparing | colossus_contracts::RunPhase::Cancelled
+            ) && state.assistant_output.belongs_to(&envelope.run_id)
+            {
+                finalize_intermediate_assistant_output(state);
+            }
             state.activity = Some(action.clone().unwrap_or_else(|| {
                 format!(
                     "{} ({elapsed_seconds:.1}s)",
@@ -2526,7 +2538,12 @@ pub(super) fn handle_run_event(state: &mut TuiState, envelope: RunEventEnvelope)
             (TranscriptKind::Tool, None)
         }
         RunEvent::SubagentUpdated { .. } => (TranscriptKind::Tool, None),
-        RunEvent::Error { .. } => (TranscriptKind::Error, None),
+        RunEvent::Error { recoverable, .. } => {
+            if !recoverable && state.assistant_output.belongs_to(&envelope.run_id) {
+                finalize_intermediate_assistant_output(state);
+            }
+            (TranscriptKind::Error, None)
+        }
         RunEvent::PlanWritten { .. } => (TranscriptKind::Command, None),
         RunEvent::Provider {
             event: ProviderEvent::ReasoningSummary { .. },
@@ -2565,6 +2582,7 @@ pub(super) fn handle_run_event(state: &mut TuiState, envelope: RunEventEnvelope)
 pub(super) fn apply_command_result(state: &mut TuiState, result: HostCommandResult) -> bool {
     let continue_queue = result.continue_queue;
     if result.clear_transcript {
+        state.assistant_output = AssistantOutput::default();
         state.transcript_mut().clear();
         state.transcript_sources.clear();
         state.security_posture_entry = None;
@@ -2629,103 +2647,5 @@ fn apply_plan_selection(state: &mut TuiState, update: PlanSelectionUpdate) -> bo
         false
     } else {
         true
-    }
-}
-
-pub(super) fn update_streaming_assistant(state: &mut TuiState, delta: &str) {
-    let old_line_count = if state.scroll_from_bottom > 0 {
-        transcript_lines(state, state.transcript_width).len()
-    } else {
-        0
-    };
-    if let Some(entry) = state.transcript.last_mut()
-        && entry.temporary
-        && entry.kind == TranscriptKind::Assistant
-        && let Some(PresentationBlock::Text(text)) = entry.document.blocks.first_mut()
-    {
-        text.push_str(delta);
-        state.transcript_layout = None;
-        if state.scroll_from_bottom > 0 {
-            state.preserve_scroll_after_line_change(old_line_count);
-        }
-        return;
-    }
-    state.append_entry(TranscriptEntry {
-        sequence: None,
-        kind: TranscriptKind::Assistant,
-        document: PresentationDocument::from_block(PresentationBlock::Text(delta.into())),
-        temporary: true,
-    });
-}
-
-fn finalize_intermediate_assistant_output(state: &mut TuiState) {
-    let old_line_count = if state.scroll_from_bottom > 0 {
-        transcript_lines(state, state.transcript_width).len()
-    } else {
-        0
-    };
-    let render_as_markdown =
-        state.preferences.stream_mode != colossus_contracts::StreamDisplayMode::Raw;
-    let mut changed = false;
-    for entry in &mut state.transcript {
-        if !entry.temporary || entry.kind != TranscriptKind::Assistant {
-            continue;
-        }
-        if render_as_markdown && entry.document.blocks.len() == 1 {
-            let markdown = match &entry.document.blocks[0] {
-                PresentationBlock::Text(text) => Some(text.clone()),
-                _ => None,
-            };
-            if let Some(markdown) = markdown {
-                entry.document.blocks[0] = PresentationBlock::Markdown(markdown);
-            }
-        }
-        entry.temporary = false;
-        changed = true;
-    }
-    if changed {
-        state.transcript_layout = None;
-        if state.scroll_from_bottom > 0 {
-            state.preserve_scroll_after_line_change(old_line_count);
-        }
-    }
-}
-
-pub(super) fn finalize_assistant(state: &mut TuiState, output: &str) {
-    let old_line_count = if state.scroll_from_bottom > 0 {
-        transcript_lines(state, state.transcript_width).len()
-    } else {
-        0
-    };
-    if let Some(entry) = state.transcript.last_mut()
-        && entry.temporary
-        && entry.kind == TranscriptKind::Assistant
-    {
-        entry.document =
-            if state.preferences.stream_mode == colossus_contracts::StreamDisplayMode::Raw {
-                PresentationDocument::from_block(PresentationBlock::Text(output.into()))
-            } else {
-                PresentationDocument::from_block(PresentationBlock::Markdown(output.into()))
-            };
-        entry.temporary = false;
-        state.transcript_layout = None;
-        if state.scroll_from_bottom > 0 {
-            state.preserve_scroll_after_line_change(old_line_count);
-        }
-        return;
-    }
-    let completed = PresentationDocument::from_block(PresentationBlock::Markdown(output.into()));
-    if state.transcript.last().is_some_and(|entry| {
-        !entry.temporary && entry.kind == TranscriptKind::Assistant && entry.document == completed
-    }) {
-        return;
-    }
-    if !output.is_empty() {
-        state.append_entry(TranscriptEntry {
-            sequence: None,
-            kind: TranscriptKind::Assistant,
-            document: completed,
-            temporary: false,
-        });
     }
 }

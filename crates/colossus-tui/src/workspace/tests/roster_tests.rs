@@ -78,11 +78,121 @@ fn center_agents(workspace: &mut Workspace) {
 }
 
 fn draw(workspace: &mut Workspace) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
+    draw_at(workspace, 48, 12)
+}
+
+fn draw_at(workspace: &mut Workspace, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
         .draw(|frame| render(frame, workspace, 0, ScreenMode::Alternate))
         .unwrap();
     terminal.backend().to_string()
+}
+
+fn click(workspace: &mut Workspace, action: WorkspaceAction) {
+    let hit = workspace
+        .workspace_hits
+        .iter()
+        .find(|(_, candidate)| candidate == &action)
+        .unwrap_or_else(|| panic!("missing {action:?}"))
+        .0;
+    assert!(!crate::app::handle_mouse(
+        workspace,
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: hit.x + 1,
+            row: hit.y,
+            modifiers: KeyModifiers::NONE,
+        }
+    ));
+    workspace.process_action(host());
+}
+
+fn transcript_page(generation: u64, child: &str, count: u64) -> WorkspaceEvent {
+    let mut page = crate::tests::snapshot().transcript;
+    let original = page.messages.pop().unwrap();
+    page.has_more = false;
+    for i in 1..=count {
+        let mut row = original.clone();
+        row.session_id = child.into();
+        row.sequence = i;
+        row.message.content = format!("{child} activity {i}").into();
+        page.messages.push(row);
+    }
+    WorkspaceEvent::AgentPage {
+        generation,
+        status: SubagentStatus::Running,
+        page: Some(page),
+    }
+}
+
+#[tokio::test]
+async fn child_click_tracks_new_rows_pauses_on_scroll_and_rejects_stale_or_foreign_pages() {
+    let (mut workspace, _) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    workspace.composer.insert("original draft");
+    let epoch = workspace.transcript_epoch;
+    read_result(
+        &mut workspace,
+        "alpha",
+        epoch,
+        Ok(vec![
+            job("alpha", "First", SubagentStatus::Running),
+            job("alpha", "Second", SubagentStatus::Running),
+        ]),
+    );
+    let sidebar = draw_at(&mut workspace, 120, 32);
+    let action = |id: &str| WorkspaceAction::FollowAgent {
+        parent: "alpha".into(),
+        job: id.into(),
+    };
+    let hit = workspace
+        .workspace_hits
+        .iter()
+        .find(|(_, a)| a == &action("First"))
+        .unwrap()
+        .0;
+    assert!(
+        sidebar
+            .lines()
+            .nth(usize::from(hit.y))
+            .unwrap()
+            .contains("First objective")
+    );
+    click(&mut workspace, action("First"));
+    let first = workspace.catalog_generation;
+    workspace.receive(transcript_page(first, "First-session", 8), host());
+    assert!(draw(&mut workspace).contains("First-session activity 8"));
+    key(&mut workspace, KeyCode::Home);
+    workspace.receive(transcript_page(first, "First-session", 9), host());
+    let paused = draw(&mut workspace);
+    assert!(
+        paused.contains("Paused") && paused.contains("First-session activity 1"),
+        "{paused}"
+    );
+    click(&mut workspace, WorkspaceAction::AgentLatest);
+    workspace.receive(transcript_page(first, "First-session", 9), host());
+    assert!(draw(&mut workspace).contains("First-session activity 9"));
+    click(&mut workspace, WorkspaceAction::AgentRoster);
+    assert!(draw(&mut workspace).contains("Second objective"));
+    click(&mut workspace, action("Second"));
+    let second = workspace.catalog_generation;
+    workspace.receive(transcript_page(first, "First-session", 10), host());
+    workspace.receive(transcript_page(second, "First-session", 10), host());
+    let stale = draw(&mut workspace);
+    assert!(
+        stale.contains("unavailable") && !stale.contains("First-session"),
+        "{stale}"
+    );
+    workspace.receive(transcript_page(second, "Second-session", 1), host());
+    assert!(draw(&mut workspace).contains("Second-session activity 1"));
+    click(&mut workspace, WorkspaceAction::CloseCenter);
+    assert_eq!(workspace.draft(), "original draft");
+    assert!(workspace.workspace_manager.following.is_none());
+    assert_eq!(workspace.channels.len(), 1);
+    assert!(workspace.transcript.is_empty());
 }
 
 fn need_attention(
@@ -109,7 +219,7 @@ fn need_attention(
 }
 
 #[tokio::test]
-async fn compact_roster_groups_children_and_opens_their_parent_without_answering_prompts() {
+async fn compact_roster_follows_children_and_returns_to_parents_without_answering_prompts() {
     let (mut workspace, _) = Workspace::new(
         ScreenMode::Alternate,
         TuiState::from_snapshot(source("alpha")),
@@ -182,11 +292,23 @@ async fn compact_roster_groups_children_and_opens_their_parent_without_answering
     key(&mut workspace, KeyCode::Enter);
     assert_eq!(workspace.session_id, "alpha");
     assert_eq!(workspace.draft(), "alpha unsent draft");
+    let follow = draw(&mut workspace);
+    assert!(
+        follow.contains("First objective") && follow.contains("Read-only"),
+        "{follow}"
+    );
+    assert!(follow.contains("Parent needs a decision"), "{follow}");
+    assert!(!follow.contains("Private question") && !follow.contains("unsent draft"));
+    key(&mut workspace, KeyCode::Esc);
     assert!(!workspace.workspace_center);
     center_agents(&mut workspace);
     key(&mut workspace, KeyCode::End);
+    key(&mut workspace, KeyCode::Right);
+    key(&mut workspace, KeyCode::End);
     key(&mut workspace, KeyCode::Enter);
     assert_eq!(workspace.session_id, "beta");
+    assert!(draw(&mut workspace).contains("Waiting for the child"));
+    key(&mut workspace, KeyCode::Esc);
     assert_eq!(workspace.draft(), "beta unsent draft");
     assert!(!alpha_control.is_cancelled() && !beta_control.is_cancelled());
     assert!(matches!(
@@ -292,6 +414,82 @@ async fn roster_recovers_from_unavailable_reads_and_rejects_prior_focus_and_conf
     for stale in ["Late read", "mismatched job", "Jobs stale"] {
         assert!(!refreshed.contains(stale), "{refreshed}");
     }
+}
+
+#[tokio::test]
+async fn narrow_terminals_wait_for_a_visible_sidebar_before_polling() {
+    let (mut workspace, mut events) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    draw_at(&mut workspace, 80, 24);
+    workspace.refresh_catalog(host());
+    workspace.refresh_agents(host());
+    assert!(workspace.catalog_read.is_none());
+    tokio::task::yield_now().await;
+    assert!(events.try_recv().is_err());
+
+    draw_at(&mut workspace, 120, 32);
+    workspace.refresh_agents(host());
+    let mut received = BTreeSet::new();
+    for _ in 0..2 {
+        let event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if let WorkspaceEvent::Session { id, event } = event {
+            assert_eq!(id, "alpha");
+            received.insert(match *event {
+                HostEvent::Sidebar { .. } => "sidebar",
+                HostEvent::Subagents { .. } => "agents",
+                _ => panic!("unexpected session event after widening"),
+            });
+        }
+    }
+    assert_eq!(received, BTreeSet::from(["agents", "sidebar"]));
+    workspace.refresh_catalog(host());
+    assert!(workspace.catalog_read.is_some());
+}
+
+#[tokio::test]
+async fn hidden_sidebar_stops_reads_until_the_roster_or_sidebar_is_visible() {
+    let (mut workspace, mut events) = Workspace::new(
+        ScreenMode::Alternate,
+        TuiState::from_snapshot(source("alpha")),
+    );
+    workspace.active.sidebar_hidden = true;
+    workspace.refresh_catalog(host());
+    workspace.refresh_agents(host());
+    assert!(workspace.catalog_read.is_none());
+    assert!(events.try_recv().is_err());
+
+    center_agents(&mut workspace);
+    workspace.refresh_agents(host());
+    let event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(event, WorkspaceEvent::Session { event, .. } if matches!(*event, HostEvent::Subagents { .. }))
+    );
+    workspace.active.workspace_center = false;
+    workspace.refresh_agents(host());
+    workspace.active.sidebar_hidden = false;
+    workspace.refresh_agents(host());
+    let event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(event, WorkspaceEvent::Session { event, .. } if matches!(*event, HostEvent::Sidebar { .. }))
+    );
+    workspace.refresh_catalog(host());
+    assert!(workspace.catalog_read.is_some());
+    let generation = workspace.catalog_generation;
+    workspace.active.sidebar_hidden = true;
+    workspace.refresh_catalog(host());
+    assert!(workspace.catalog_read.is_none());
+    assert_ne!(workspace.catalog_generation, generation);
 }
 
 #[tokio::test]

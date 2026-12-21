@@ -2184,6 +2184,21 @@ impl InteractiveHost for WorkerInteractiveHost {
         .map_err(|error| error.to_string())
     }
 
+    async fn subagent_messages(
+        &self,
+        child_session_id: &str,
+    ) -> Result<SessionMessagePage, String> {
+        serde_json::from_value(
+            self.value(WorkerOperation::SessionMessagesPage {
+                session_id: child_session_id.into(),
+                before_sequence: None,
+                limit: SESSION_BROWSER_PAGE_LIMIT,
+            })
+            .await?,
+        )
+        .map_err(|error| error.to_string())
+    }
+
     async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
         self.session_catalog(false).await
     }
@@ -2496,7 +2511,7 @@ impl InteractiveHost for WorkerInteractiveHost {
         let selection = self.model_selections.get(session_id)?;
         let prompt = request.prompt.trim_start();
         if prompt.is_empty() || prompt.starts_with('@') {
-            resolve_turn_prompt(prompt, &self.live_skill_ids().await?)?;
+            resolve_turn_prompt(prompt, self.live_skill_ids()).await?;
         }
         let status = serde_json::from_value(
             self.value(WorkerOperation::SessionRecovery {
@@ -2513,7 +2528,7 @@ impl InteractiveHost for WorkerInteractiveHost {
         };
         let inspect = self.value(WorkerOperation::InspectReplaySetup {
             session_id: session_id.clone(),
-            options: selection.options.clone(),
+            options: selection.replay_options(self.client.default_tool_interface()),
             terminal_model,
             saved_terminal_model,
             sandbox_boundary_acknowledgement: self.sandbox_boundary_acknowledgement(session_id)?,
@@ -2532,8 +2547,8 @@ impl InteractiveHost for WorkerInteractiveHost {
     ) -> Result<HostRunResult, String> {
         let _operation = self.operations.enter(false).await?;
         let model = self.model_selections.for_turn(&mut request)?;
-        let skill_names = self.live_skill_ids().await?;
-        let (prompt, explicit_skills) = resolve_turn_prompt(&request.prompt, &skill_names)?;
+        let (prompt, explicit_skills) =
+            resolve_turn_prompt(&request.prompt, self.live_skill_ids()).await?;
         request.prompt = prompt;
         request.explicit_skills =
             colossus_contracts::merge_plugin_selections(&explicit_skills, &request.explicit_skills);

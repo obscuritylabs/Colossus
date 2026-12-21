@@ -4,26 +4,39 @@ import type { ReactNode, RefObject } from "react";
 const ESTIMATED_ROW_HEIGHT = 44;
 const OVERSCAN = 320;
 
+// The final offset is the end of the list. Its index is a sentinel.
+export function historyRowAt(offsets: readonly number[], position: number) {
+  if (position < 0) return -1;
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (offsets[middle]! <= position) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
+function visibleAnchor(
+  rows: readonly { runId: string }[],
+  offsets: readonly number[],
+  top: number,
+) {
+  const index = historyRowAt(offsets, top);
+  const row = rows[index];
+  return row ? { index, id: row.runId, inset: top - offsets[index]! } : null;
+}
+
 export function historyWindow(
   offsets: readonly number[],
   top: number,
   height: number,
 ) {
-  const locate = (position: number) => {
-    let low = 0,
-      high = offsets.length - 1;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (offsets[middle]! <= position) low = middle;
-      else high = middle - 1;
-    }
-    return low;
-  };
   return {
-    start: locate(Math.max(0, top - OVERSCAN)),
+    start: historyRowAt(offsets, Math.max(0, top - OVERSCAN)),
     end: Math.min(
       offsets.length - 1,
-      locate(Math.max(0, top + height + OVERSCAN)) + 1,
+      historyRowAt(offsets, Math.max(0, top + height + OVERSCAN)) + 1,
     ),
   };
 }
@@ -43,8 +56,8 @@ export function VirtualThreadList<T extends { runId: string }>({
   const [revision, setRevision] = useState(0);
   const [viewport, setViewport] = useState({ top: 0, height: 640 });
   const [focused, setFocused] = useState<string | null>(null);
-  const anchor = useRef<{ id: string; inset: number } | null>(null);
-  const viewportAnchor = useRef<{ id: string; inset: number } | null>(null);
+  const anchor = useRef<ReturnType<typeof visibleAnchor>>(null);
+  const viewportAnchor = useRef<ReturnType<typeof visibleAnchor>>(null);
   const previousItems = useRef(items);
   const offsets = useMemo(() => {
     const result = [0];
@@ -68,14 +81,7 @@ export function VirtualThreadList<T extends { runId: string }>({
       height: scrollRef.current.clientHeight,
     };
     const { items: rows, offsets: positions } = model.current;
-    const index = positions.findIndex(
-      (offset, i) =>
-        i < rows.length && positions[i + 1]! > next.top && offset <= next.top,
-    );
-    viewportAnchor.current =
-      index < 0
-        ? null
-        : { id: rows[index]!.runId, inset: next.top - positions[index]! };
+    viewportAnchor.current = visibleAnchor(rows, positions, next.top);
     setViewport((current) =>
       current.top === next.top && current.height === next.height
         ? current
@@ -89,15 +95,7 @@ export function VirtualThreadList<T extends { runId: string }>({
       scrollRef.current.getBoundingClientRect().top -
       element.current.getBoundingClientRect().top;
     const { items: rows, offsets: positions } = model.current;
-    const index = positions.findIndex(
-      (offset, i) =>
-        i < rows.length && positions[i + 1]! > top && offset <= top,
-    );
-    if (index >= 0)
-      anchor.current = {
-        id: rows[index]!.runId,
-        inset: top - positions[index]!,
-      };
+    anchor.current = visibleAnchor(rows, positions, top);
   }, [scrollRef]);
 
   const measure = useCallback(
@@ -174,7 +172,10 @@ export function VirtualThreadList<T extends { runId: string }>({
       anchor.current ??
       (previousItems.current !== items ? viewportAnchor.current : null);
     if (saved && element.current && scrollRef.current) {
-      const index = items.findIndex((item) => item.runId === saved.id);
+      const index =
+        items[saved.index]?.runId === saved.id
+          ? saved.index
+          : items.findIndex((item) => item.runId === saved.id);
       if (index >= 0) {
         const top =
           scrollRef.current.getBoundingClientRect().top -
@@ -194,7 +195,8 @@ export function VirtualThreadList<T extends { runId: string }>({
       (_, i) => window.start + i,
     ),
   );
-  const focusedIndex = items.findIndex((item) => item.runId === focused);
+  const focusedIndex =
+    focused === null ? -1 : items.findIndex((item) => item.runId === focused);
   if (focusedIndex >= 0) indices.add(focusedIndex);
 
   return (

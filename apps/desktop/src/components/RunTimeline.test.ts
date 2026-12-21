@@ -38,7 +38,6 @@ function renderOutput(
     localPrompt: null,
     output,
     updates,
-    seenSequences: new Set(),
     lastSequence: 0,
     pendingInteractions: [],
     usage: null,

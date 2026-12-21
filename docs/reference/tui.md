@@ -124,8 +124,13 @@ the following keys.
 | `PageUp` / `PageDown` | Move five rows. |
 | `Space` | Expand or collapse the selected session's jobs. |
 | `Right` / `Left` | Expand a session, return from a job to its parent, or collapse the parent. |
-| `Enter` | Open the selected session or the selected job's parent. |
+| `Enter` | Open a session or follow a child job's read-only transcript. |
 | `Esc` / `F2` | Return to the conversation. |
+
+Click a parent row to expand or collapse it. Click a child here or in the sidebar
+to follow the newest page of its recorded activity. Up, Down, PageUp, PageDown,
+Home and the mouse wheel scroll the page. End resumes following. Left returns to
+Agents. Esc or F2 returns to the parent, where approvals and questions stay active.
 
 The pinned transcript follows recent output in the sidebar at widths of 100
 columns or more when there is enough vertical space. It occupies the usual right

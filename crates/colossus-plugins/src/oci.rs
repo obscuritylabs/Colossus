@@ -31,31 +31,32 @@ pub struct BuiltPluginArtifact {
 
 /// Build one deterministic OCI artifact without writing it.
 pub fn build_plugin_artifact(source: &Path) -> Result<BuiltPluginArtifact, StoreError> {
-    let record = load_plugin_with_icon_budget(source, &mut crate::icons::IconBudget::exhausted())?;
+    // The artifact digest is computed from captured bytes. A preliminary
+    // tree hash would read every payload twice and discard the first digest.
+    let record =
+        load_plugin_metadata_with_digest(source, &mut crate::icons::IconBudget::exhausted(), "")?;
     let root = Path::new(&record.installation.root);
-    let mut paths = Vec::new();
-    collect_regular_files(root, root, 0, &mut paths)?;
+    let reader = ReadRoot::bind(root)?;
+    let paths = plugin_files(&reader)?;
     let mut owned = Vec::new();
     let mut total = 0_u64;
     for relative in paths {
-        #[cfg(unix)]
-        let source = root.join(&relative);
-        let bytes = read_contained(root, &relative, MAX_FILE_BYTES)?;
-        total = total
-            .checked_add(bytes.len() as u64)
-            .ok_or_else(|| adapter("plugin size overflow"))?;
-        if total > MAX_TOTAL_BYTES {
-            return Err(adapter("plugin exceeds 2 GiB"));
+        let remaining = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES - total);
+        let (bytes, metadata) = reader.read_with_metadata(&relative, remaining)?;
+        if bytes.len() as u64 != metadata.len() {
+            return Err(adapter("plugin file changed size during packaging"));
         }
+        total += metadata.len();
         #[cfg(unix)]
         let executable = {
             use std::os::unix::fs::PermissionsExt as _;
-            fs::metadata(&source).map_err(adapter)?.permissions().mode() & 0o111 != 0
+            metadata.permissions().mode() & 0o111 != 0
         };
         #[cfg(not(unix))]
         let executable = false;
         owned.push((posix_path(&relative)?, bytes, executable));
     }
+    reader.revalidate()?;
     let files = owned
         .iter()
         .map(|(path, bytes, executable)| PluginFile {
@@ -474,12 +475,12 @@ pub(super) fn verify_bundled_artifact_tree(
                 path: posix_path(entry.path)?,
                 size: entry.size,
                 executable,
-                sha256: hash_exact_file(
+                sha256: hex::encode(hash_exact_file(
                     bytes,
                     entry.size,
                     &mut buffer,
                     "plugin archive file size changed",
-                )?,
+                )?),
             });
         }
         Ok(())

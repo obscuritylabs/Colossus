@@ -538,6 +538,9 @@ try {
   copyFileSync(process.argv[4], join(tmp, '.ci-trusted', classifier));
   assert.equal(classify([[docs], [file('README.md')]]), 'code_mode_packages=false');
   for (const path of [classifier, 'scripts/stage-ripgrep.mjs', 'release/ripgrep.json', 'scripts/ci/installed-code-mode.py',
+    'scripts/install-workspace-runtime.py', 'scripts/tests/test_workspace_runtime.py',
+    'crates/colossus-cli/src/cli.rs', 'crates/colossus-cli/src/commands.rs', 'crates/colossus-cli/src/configuration.rs',
+    'crates/colossus-sandbox/src/managed_runtime.rs',
     'crates/colossus-policy/src/code_workspace.rs', 'crates/colossus-sandbox/src/code_workspace.rs',
     'crates/colossus-sandbox/src/filesystem/publication.rs', 'crates/colossus-sandbox/src/filesystem/project_transfer.rs',
     'crates/colossus-sandbox/src/process.rs', 'crates/colossus-policy/src/kernel.rs',

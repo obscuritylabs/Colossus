@@ -66,6 +66,17 @@ pub struct CodeModeReleaseIdentity<'a> {
     pub delivery_call_id: &'a str,
 }
 
+/// Only a trusted release gate may classify an audited content rejection.
+/// Both cases forbid publishing the value or promoting the cell's scratch.
+#[derive(Debug)]
+pub enum CodeModeOutputError {
+    /// Content screening withheld a completed value. Any fixed notice still
+    /// needs its own release decision.
+    ContentWithheld,
+    /// Policy, placement, accounting or other failures stop the run.
+    Terminal(ToolError),
+}
+
 /// Trusted disclosure decision for the complete, unmodified output of a cell.
 #[async_trait]
 pub trait CodeModeOutputRelease: Send + Sync {
@@ -76,6 +87,18 @@ pub trait CodeModeOutputRelease: Send + Sync {
         context: &ExecutionContext,
         identity: CodeModeReleaseIdentity<'_>,
     ) -> Result<(), ToolError>;
+
+    /// Check a completed value. A generic denial is always terminal.
+    async fn release_cell(
+        &self,
+        output: &str,
+        context: &ExecutionContext,
+        identity: CodeModeReleaseIdentity<'_>,
+    ) -> Result<(), CodeModeOutputError> {
+        self.release(output, context, identity)
+            .await
+            .map_err(CodeModeOutputError::Terminal)
+    }
 }
 
 /// Trusted placement-supplied isolated evaluator. No ambient effects are granted.
@@ -101,6 +124,11 @@ pub trait CodeModeEvaluator: std::fmt::Debug + Send + Sync {
 pub trait ToolRegistry: Send + Sync {
     /// Stable sorted active specifications.
     fn list_specs(&self) -> Vec<ToolSpec>;
+
+    /// Look up an active specification by exact name. This does not authorize a call.
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        self.list_specs().into_iter().find(|spec| spec.name == name)
+    }
 
     /// Resolve and validate one call before policy evaluation.
     fn validate(&self, call: &ToolCall) -> Result<ToolSpec, ToolError>;

@@ -237,6 +237,38 @@ fn session_reads_respect_the_budget<J: EventJournal + ProjectionStore + 'static>
         assert!(cost.ranged_envelopes <= PAGE_LIMIT + 3, "{cost:?}");
         assert!(cost.largest_range <= 8, "{cost:?}");
     }
+
+    let actor = Actor {
+        actor_type: ActorType::Model,
+        id: "fixture".into(),
+    };
+    let mut answer = transcript[0].message.clone();
+    answer.role = ModelMessageRole::Assistant;
+    repository
+        .append_message("recent", "previous", answer.clone(), actor.clone())
+        .unwrap();
+    let (entry, entry_cost) =
+        journal.measure(|| repository.session_preflight("recent").unwrap().unwrap());
+    assert!(!entry.needs_initial_title);
+    assert_eq!(entry.last_assistant_tool_turn, None);
+    assert_eq!(entry_cost.complete_stream_reads, 0);
+    assert_eq!(entry_cost.message_decryptions, 1);
+    assert!(entry_cost.ranged_envelopes <= 9);
+    let (history, history_cost) = journal.measure(|| repository.turn_history("recent").unwrap());
+    assert!(
+        matches!(history, colossus_ports::SessionTurnHistory::Messages(ref messages) if messages.len() == MESSAGES_PER_SESSION + 1)
+    );
+    assert_eq!(history_cost.complete_stream_reads, 1);
+    assert_eq!(history_cost.message_decryptions, MESSAGES_PER_SESSION + 1);
+    let (appended, append_cost) = journal.measure(|| {
+        repository
+            .append_message("recent", "next", answer, actor)
+            .unwrap()
+    });
+    assert_eq!(appended.sequence, MESSAGES_PER_SESSION as u64 + 2);
+    assert_eq!(append_cost.complete_stream_reads, 0);
+    assert_eq!(append_cost.message_decryptions, 0);
+    assert_eq!(append_cost.ranged_envelopes, 1);
 }
 
 fn seed(journal: Arc<dyn EventJournal>) {

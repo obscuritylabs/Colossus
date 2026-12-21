@@ -1,9 +1,22 @@
 import type { ComponentProps } from "react";
+import type { SessionWorkspaceView } from "@colossus/ui/conversation";
 import * as Shared from "@colossus/ui/session/SessionWorkspace";
 import { SessionPresentationProvider } from "@colossus/ui/session/links";
+import type { RunView } from "../state";
 import { BrowserLink } from "./browser/BrowserLink";
 export { SessionWorkspaceTabs } from "@colossus/ui/conversation";
-export type { SessionWorkspaceView } from "@colossus/ui/conversation";
+export type { SessionWorkspaceView };
+
+export function sessionComposerVisible(
+  view: SessionWorkspaceView,
+  run: RunView | undefined,
+) {
+  return (
+    run === undefined ||
+    (view !== "topology" && view !== "activity" && view !== "inboxes")
+  );
+}
+
 export function SessionTopology(
   props: ComponentProps<typeof Shared.SessionTopology>,
 ) {

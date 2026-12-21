@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("released output reconnects, follows cursors, and confirms stop", async ({
-  page,
-}) => {
-  const session = {
+function runningSession() {
+  return {
     id: "shell-1",
     session_id: "chat-1",
     run_id: "run-1",
@@ -18,20 +16,31 @@ test("released output reconnects, follows cursors, and confirms stop", async ({
     truncated: false,
     output_sequence: 1,
   };
+}
+
+test("released output reconnects, follows cursors, and confirms stop", async ({
+  page,
+}) => {
+  const session = runningSession();
   await page.addInitScript(
     ({ session }) => {
       const host = window as unknown as {
         __TAURI_INTERNALS__: unknown;
         shellCalls: { command: string; args: Record<string, unknown> }[];
+        confirmExit(): void;
         unmountShells: () => void;
       };
       host.shellCalls = [];
       let firstRead = true;
       let stopping = false;
-      let stopReads = 0;
+      const exit = new Promise<void>((resolve) => {
+        host.confirmExit = resolve;
+      });
       host.__TAURI_INTERNALS__ = {
         invoke: async (command: string, args: Record<string, unknown> = {}) => {
           if (command === "list_setup_packages") return [];
+          if (command === "list_shell_sessions")
+            return { sessions: [session], next_cursor: null };
           if (!command.endsWith("shell_session")) return null;
           host.shellCalls.push({ command, args });
           if (command === "read_shell_session" && firstRead) {
@@ -39,8 +48,11 @@ test("released output reconnects, follows cursors, and confirms stop", async ({
             throw new Error("Disconnected");
           }
           if (command === "stop_shell_session") stopping = true;
+          // A poll may be due at the moment Stop is clicked. Hold the exit
+          // independently of the stop acknowledgement until we check both.
+          if (stopping && command === "read_shell_session") await exit;
           const status = stopping
-            ? command === "read_shell_session" && ++stopReads > 0
+            ? command === "read_shell_session"
               ? "stopped"
               : "stopping"
             : "running";
@@ -66,13 +78,13 @@ test("released output reconnects, follows cursors, and confirms stop", async ({
     { session },
   );
   await page.goto("/?fixture=operations-studio");
-  await page.evaluate(async (session) => {
+  await page.evaluate(async () => {
     // Vite serves this test-only entry; the app never references it.
     const harnessPath = "/src/dev/active-shells-harness.tsx";
     const module = await import(/* @vite-ignore */ harnessPath);
     (window as unknown as { unmountShells: () => void }).unmountShells =
-      module.mount(session);
-  }, session);
+      module.mountLive("test-target");
+  });
   const panel = page.getByRole("region", {
     name: "Active shells",
     exact: true,
@@ -108,6 +120,9 @@ test("released output reconnects, follows cursors, and confirms stop", async ({
   });
   await panel.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+  await page.evaluate(() =>
+    (window as unknown as { confirmExit(): void }).confirmExit(),
+  );
   await expect(panel.locator(".shells-detail strong")).toHaveText("stopped");
   await expect(panel.locator(".shells-detail")).not.toContainText("s elapsed");
   await page.evaluate(() =>
@@ -122,6 +137,242 @@ test("released output reconnects, follows cursors, and confirms stop", async ({
       () => (window as unknown as { shellCalls: unknown[] }).shellCalls.length,
     ),
   ).toBe(calls);
+});
+
+for (const outcome of [
+  "late reply",
+  "late rejection",
+  "list-only exit",
+  "unconfirmed stop",
+  "overlapping rejections",
+] as const) {
+  test(
+    "Active shells reconciles a pending stop after refresh (" + outcome + ")",
+    async ({ page }) => {
+      const session = runningSession();
+      const other = { ...session, id: "shell-2", command: "second command" };
+      const overlapping = outcome === "overlapping rejections";
+      let exited = false;
+      let replied = false;
+      let refreshed = false;
+      let pruned = false;
+      let stops = 0;
+      let releaseStop!: () => void;
+      const reply = new Promise<void>((resolve) => {
+        releaseStop = resolve;
+      });
+      await page.exposeFunction(
+        "invokeShellFixture",
+        async (command: string, afterSequence?: number, sessionId?: string) => {
+          if (command === "list_shell_sessions") {
+            if (replied) refreshed = true;
+            if (overlapping)
+              return { sessions: [session, other], next_cursor: null };
+            if (pruned) return { sessions: [], next_cursor: null };
+            // Most responses here lag behind the more recent detail read.
+            const status =
+              exited && outcome === "list-only exit" ? "stopped" : "running";
+            return { sessions: [{ ...session, status }], next_cursor: null };
+          }
+          if (command === "stop_shell_session") {
+            stops++;
+            if (sessionId === other.id) throw new Error("Second stop failed");
+            await reply;
+            replied = true;
+            if (
+              overlapping ||
+              outcome === "late rejection" ||
+              outcome === "unconfirmed stop"
+            )
+              throw new Error("Disconnected");
+            return {
+              session: { ...session, status: "stopping" },
+              chunks: [],
+              next_sequence: 1,
+              gap: false,
+            };
+          }
+          if (exited && outcome === "list-only exit")
+            throw new Error("Output unavailable");
+          const stdout = stops ? "reconnected" : "ready";
+          return {
+            session:
+              sessionId === other.id
+                ? other
+                : { ...session, status: exited ? "stopped" : "running" },
+            chunks:
+              afterSequence === 0 ? [{ sequence: 1, stdout, stderr: "" }] : [],
+            next_sequence: 1,
+            gap: false,
+          };
+        },
+      );
+      await page.addInitScript(() => {
+        const host = window as unknown as {
+          __TAURI_INTERNALS__: unknown;
+          invokeShellFixture(
+            command: string,
+            afterSequence?: number,
+            sessionId?: string,
+          ): Promise<unknown>;
+        };
+        host.__TAURI_INTERNALS__ = {
+          invoke: async (
+            command: string,
+            args: { afterSequence?: number; sessionId?: string } = {},
+          ) => {
+            if (command === "list_setup_packages") return [];
+            if (!command.includes("shell_session")) return null;
+            return host.invokeShellFixture(
+              command,
+              args.afterSequence,
+              args.sessionId,
+            );
+          },
+        };
+      });
+      await page.goto("/?fixture=operations-studio");
+      await page.evaluate(async () => {
+        const path = "/src/dev/active-shells-harness.tsx";
+        const module = await import(/* @vite-ignore */ path);
+        module.mountLive("test-target");
+      });
+      const panel = page.getByRole("region", {
+        name: "Active shells",
+        exact: true,
+      });
+      await panel.getByRole("button", { name: /python3/ }).click();
+      const output = panel.getByLabel("Released shell output");
+      const stop = panel.getByRole("button", { name: "Stop", exact: true });
+      const refresh = panel.getByRole("button", {
+        name: "Refresh",
+        exact: true,
+      });
+      const alert = panel.getByRole("alert");
+      const detail = panel.locator(".shells-detail strong");
+      await expect(output).toHaveText("ready");
+      await stop.click();
+      await refresh.click();
+      await expect(output).toHaveText("reconnected");
+      await expect(
+        panel.getByRole("button", { name: "Stopping…" }),
+      ).toBeDisabled();
+      if (overlapping) {
+        await panel.getByRole("button", { name: /second command/ }).click();
+        await expect(output).toHaveText("reconnected");
+        await stop.click();
+        await expect(alert).toContainText("Stop was not confirmed");
+      } else if (outcome !== "unconfirmed stop") {
+        exited = true;
+        if (outcome === "list-only exit") {
+          await refresh.click();
+          await expect(alert).toContainText("Could not read");
+        }
+        await expect(detail).toHaveText("stopped");
+      }
+      releaseStop();
+      // Wait for reconciliation after the reply, even if the command failed.
+      await expect.poll(() => refreshed).toBe(true);
+      expect(stops).toBe(overlapping ? 2 : 1);
+      if (overlapping || outcome === "unconfirmed stop") {
+        await expect(alert).toContainText("Stop was not confirmed");
+        await expect(stop).toBeEnabled();
+        return;
+      }
+      await expect(panel.locator(".shells-list")).toContainText("stopped");
+      await expect(detail).toHaveText("stopped");
+      await expect(panel.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+      if (outcome === "list-only exit") {
+        await expect(alert).toContainText("Could not read");
+        pruned = true;
+        await refresh.click();
+        await expect(
+          panel.getByText("No tracked shells in this runtime."),
+        ).toBeVisible();
+        await expect(detail).toHaveText("stopped");
+      } else await expect(alert).toHaveCount(0);
+    },
+  );
+}
+
+test("a confirmed exit survives selection changes and stale discovery", async ({
+  page,
+}) => {
+  await page.addInitScript((first) => {
+    const second = { ...first, id: "shell-2", command: "other command" };
+    let reported = false;
+    let secondReads = 0;
+    const host = window as unknown as { __TAURI_INTERNALS__: unknown };
+    host.__TAURI_INTERNALS__ = {
+      invoke: async (
+        command: string,
+        args: { sessionId: string; afterSequence: number },
+      ) => {
+        if (command === "list_setup_packages") return [];
+        if (command === "list_shell_sessions")
+          return { sessions: [first, second], next_cursor: null };
+        if (command !== "read_shell_session") return null;
+        // On reconnect the bridge returns a reply for the wrong shell.
+        const mismatch =
+          args.sessionId === second.id &&
+          args.afterSequence === 0 &&
+          ++secondReads === 2;
+        const session =
+          args.sessionId === first.id || mismatch ? first : second;
+        const finished = session === first && !reported;
+        if (finished) reported = true;
+        return {
+          session: finished
+            ? { ...session, status: "exited", exit_code: 0 }
+            : session,
+          chunks:
+            args.afterSequence === 0
+              ? [
+                  {
+                    sequence: 1,
+                    stdout: finished ? "done" : session.id,
+                    stderr: "",
+                  },
+                ]
+              : [],
+          next_sequence: 1,
+          gap: false,
+        };
+      },
+    };
+  }, runningSession());
+  await page.goto("/?fixture=operations-studio");
+  await page.evaluate(async () => {
+    const path = "/src/dev/active-shells-harness.tsx";
+    const module = await import(/* @vite-ignore */ path);
+    module.mountLive("test-target");
+  });
+  const panel = page.getByRole("region", {
+    name: "Active shells",
+    exact: true,
+  });
+  const first = panel.getByRole("button", { name: /python3/ });
+  const output = panel.getByLabel("Released shell output");
+  const count = panel.getByText("Active shells · 1", { exact: true });
+  await first.click();
+  await expect(output).toHaveText("done");
+  await expect(count).toBeVisible();
+  await panel.getByRole("button", { name: /other command/ }).click();
+  await expect(output).toHaveText("shell-2");
+  await expect(first).toContainText("exited");
+  await panel.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("Could not read");
+  await expect(
+    panel.getByRole("button", { name: /other command/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(output).not.toContainText("shell-1");
+  await first.click();
+  await expect(output).toHaveText("shell-1");
+  await expect(panel.locator(".shells-detail strong")).toHaveText(
+    "exited · exit 0",
+  );
+  await expect(panel.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+  await expect(count).toBeVisible();
 });
 
 test("unsupported runtimes do not poll and removing support cancels polling", async ({
