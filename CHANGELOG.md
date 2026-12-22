@@ -8,6 +8,44 @@ include breaking changes while the public API is still settling.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-22
+
+### Terminal, Desktop and runtime
+
+- Idle terminals use less CPU. The runtime reads less session history on long
+  conversations, and Desktop avoids redrawing unchanged thread summaries as you type.
+- Use `/tools` to see the tool interface for the current model. The terminal
+  checks Workspace-only support before it creates a session.
+- Follow a subagent in a read-only terminal view. Colossus can resume eligible
+  runs after an oversized tool result using verified evidence from the journal.
+- Run `colossus config export-runtime-installer DIRECTORY` to save the matching
+  Node.js and Python installer in an existing trusted directory. The command
+  leaves existing files intact and does not run the installer.
+- The CLI and Desktop now use `git2` 0.22.0, which fixes how the library handles
+  binary diffs that omit file data ([RUSTSEC-2026-0706](https://rustsec.org/advisories/RUSTSEC-2026-0706.html)).
+- Web, Desktop and VS Code now use `parse5` 8.1.1 to fix a denial of service
+  when parsing malformed input ([GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)).
+
+<!-- colossus:release-notes base=v0.18.0 -->
+
+### Merged changes
+
+#### Fixed
+
+- **cli:** validate workspace-only before opening a TUI session ([#469](https://github.com/obscuritylabs/Colossus/pull/469))
+- **agents:** recover bounded subagent runs and follow them in the TUI ([#470](https://github.com/obscuritylabs/Colossus/pull/470))
+- **cli:** show the selected tool interface in /tools ([#471](https://github.com/obscuritylabs/Colossus/pull/471))
+
+#### Changed
+
+- **runtime:** reduce TUI, Desktop and Code Mode overhead ([#472](https://github.com/obscuritylabs/Colossus/pull/472))
+
+**Source:** [b3985a8](https://github.com/obscuritylabs/Colossus/commit/b3985a81900ade893b357e0409a695c0fb8a4db6)
+
+**Full changelog:** [v0.18.0...v0.18.1](https://github.com/obscuritylabs/Colossus/compare/v0.18.0...v0.18.1)
+
+<!-- /colossus:release-notes -->
+
 ## [0.18.0] - 2026-12-18
 
 ### VS Code 0.3.0

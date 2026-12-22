@@ -51,6 +51,21 @@ impl Fixture {
 }
 
 #[test]
+fn rejects_unsupported_object_format_before_managing_worktrees() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("repository");
+    let mut options = git2::RepositoryInitOptions::new();
+    options.object_format(git2::ObjectFormat::Sha256);
+    Repository::init_opts(&root, &options).unwrap();
+    let binding = crate::repository::Binding::discover(&root).unwrap();
+    let result = crate::repository::SafeRepository::open(&binding, directory.path());
+    assert_eq!(
+        result.err().expect("unsupported format").code,
+        WorktreeErrorCode::UnsupportedRepository
+    );
+}
+
+#[test]
 fn creates_separate_checkout_and_preserves_primary_head_and_branch() {
     let fixture = Fixture::new();
     let before = Repository::open(&fixture.repository)

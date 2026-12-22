@@ -201,12 +201,19 @@ impl SafeRepository {
     pub fn open(binding: &Binding, private_root: &Path) -> Result<Self> {
         binding.revalidate()?;
         binding.inspect_metadata()?;
-        let repo = Repository::open_ext(
+        let mut repo = Repository::open_ext(
             binding.workspace.canonical_path(),
             RepositoryOpenFlags::NO_SEARCH,
             std::iter::empty::<&Path>(),
         )
         .map_err(|_| unsupported())?;
+        // The base selector and stored worktree metadata use SHA-1 object IDs.
+        if repo.object_format() != git2::ObjectFormat::Sha1 {
+            return Err(WorktreeError::new(
+                WorktreeErrorCode::UnsupportedRepository,
+                "Managed worktrees require a SHA-1 repository.",
+            ));
+        }
         if repo.is_bare()
             || fs::canonicalize(repo.path()).map_err(|_| unsupported())?
                 != binding.git.canonical_path()

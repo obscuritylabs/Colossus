@@ -54,6 +54,17 @@ impl Fixture {
 }
 
 #[test]
+fn rejects_unsupported_object_format_before_reading_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(directory.path()).unwrap();
+    let mut options = git2::RepositoryInitOptions::new();
+    options.object_format(git2::ObjectFormat::Sha256);
+    Repository::init_opts(&root, &options).unwrap();
+    let binding = discover(&root).unwrap().unwrap();
+    assert!(Reader::open(&binding).is_err());
+}
+
+#[test]
 fn non_git_and_unborn_branch_have_distinct_states() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
