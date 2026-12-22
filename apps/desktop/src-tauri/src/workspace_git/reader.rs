@@ -27,12 +27,16 @@ impl Reader {
     pub fn open(binding: &RepositoryBinding) -> Result<Self, CommandErrorDto> {
         binding.revalidate()?;
         inspect_metadata(binding)?;
-        let repo = Repository::open_ext(
+        let mut repo = Repository::open_ext(
             &binding.root.path,
             RepositoryOpenFlags::NO_SEARCH,
             std::iter::empty::<&Path>(),
         )
         .map_err(failed)?;
+        // History and diff requests still use 40-character commit IDs.
+        if repo.object_format() != git2::ObjectFormat::Sha1 {
+            return Err(error("Git inspection requires a SHA-1 repository."));
+        }
         if repo.is_bare()
             || fs::canonicalize(repo.path())
                 .map_err(|_| error("The Git directory is unavailable."))?
@@ -128,7 +132,10 @@ impl Reader {
         if let Ok(scope) = binding.workspace.strip_prefix(&binding.root.path)
             && !scope.as_os_str().is_empty()
         {
-            options.disable_pathspec_match(true).pathspec(scope);
+            options
+                .disable_pathspec_match(true)
+                .pathspec(scope)
+                .map_err(failed)?;
         }
         let entries = self.repo.statuses(Some(&mut options)).map_err(failed)?;
         let mut files = Vec::new();
@@ -371,7 +378,10 @@ impl Reader {
         if let Ok(scope) = binding.workspace.strip_prefix(&binding.root.path)
             && !scope.as_os_str().is_empty()
         {
-            options.disable_pathspec_match(true).pathspec(scope);
+            options
+                .disable_pathspec_match(true)
+                .pathspec(scope)
+                .map_err(failed)?;
         }
         let mut diff = self
             .repo
