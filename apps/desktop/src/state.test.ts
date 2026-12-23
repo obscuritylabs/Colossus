@@ -1220,7 +1220,9 @@ describe("clampMaxTurns", () => {
     expect(clampMaxTurns(-1)).toBe(1);
     expect(clampMaxTurns(24)).toBe(24);
     expect(clampMaxTurns(8.7)).toBe(8);
-    expect(clampMaxTurns(128)).toBe(100);
+    expect(clampMaxTurns(128)).toBe(128);
+    expect(clampMaxTurns(500)).toBe(500);
+    expect(clampMaxTurns(501)).toBe(500);
     expect(clampMaxTurns(Number.NaN)).toBe(1);
   });
 });

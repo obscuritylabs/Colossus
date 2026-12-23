@@ -147,7 +147,7 @@ ceiling to authorize an otherwise denied effect.
 
 The generated configuration omits the agent and child-scheduler blocks so defaults can
 evolve without pinning old generated values. Omitting either block currently selects
-`agent.maxTurns: 100` and `subagents.maxConcurrent: 10`.
+`agent.maxTurns: 500` and `subagents.maxConcurrent: 10`.
 
 `config show` states both limits even when the file omits them, so the resolved turn and
 concurrency bounds stay inspectable.
@@ -172,8 +172,8 @@ final settings.
 
 | Property | Value |
 | --- | --- |
-| Default | `100` |
-| Valid range | `1..=100` |
+| Default | `500` |
+| Valid range | `1..=500` |
 | Scope | Model/provider rounds in one agent run |
 | Exhaustion result | Terminal `agent.max_turns` error and durable `run.max_turns.v1` event |
 
@@ -196,13 +196,17 @@ colossus --config .colossus/config.yaml run --max-turns 8 \
   "Inspect the failure and return a bounded diagnosis"
 ```
 
-The override must still be in `1..=100`; it can be higher or lower than the configured
-value. Durable child-agent jobs use the configured `agent.maxTurns`, not the parent's
-one-off CLI override.
+The override can be higher or lower than the configured value within `1..=500`.
+Durable child-agent jobs use the configured `agent.maxTurns` independently of a
+parent's one-off CLI override.
 
 The create-run API reserves zero as a transport sentinel for the configured positive
-default, and Desktop uses that sentinel while its override field is blank. Zero is not
-an unlimited mode and is not valid for `agent.maxTurns` in YAML.
+default. Web Chat uses that default for new runs and branches. Desktop uses it
+when the override field is blank. YAML requires a positive `agent.maxTurns`.
+
+The budget resets for each new run in the conversation. If a configuration
+explicitly sets `maxTurns: 100`, that value still applies. Remove the setting to
+inherit the current default or choose a positive limit up to 500.
 
 Increasing this value can multiply provider usage because each turn may make another
 generation request. Raise it when runs genuinely need more model/tool continuations,
@@ -405,7 +409,7 @@ for adapter-specific limits.
 
 | Field | Valid value | Default |
 | --- | --- | ---: |
-| `agent.maxTurns` | `1..=100` | `100` |
+| `agent.maxTurns` | `1..=500` | `500` |
 | `subagents.maxConcurrent` | At least `1` | `10` |
 | `models.profiles.*.contextWindowTokens` | At least `1024` | Profile-specific |
 | `models.profiles.*.maxOutputTokens` | Positive with remaining input budget | Profile-specific |

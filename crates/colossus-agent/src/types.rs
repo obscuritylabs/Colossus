@@ -1,9 +1,8 @@
 use super::*;
 
-/// Default model turns per run when no caller or configuration override is present.
-pub const DEFAULT_MAX_TURNS: u16 = 100;
-/// Absolute bound preventing unbounded model/tool loops.
-pub const MAX_TURNS: u16 = 100;
+pub use colossus_contracts::{
+    DEFAULT_MODEL_TURNS_PER_RUN as DEFAULT_MAX_TURNS, MAX_MODEL_TURNS_PER_RUN as MAX_TURNS,
+};
 pub(super) const TOOL_ARGUMENT_RECOVERY_LIMIT: u8 = 2;
 pub(super) const INVALID_TOOL_ARGUMENTS_CODE: &str = "provider.invalid_tool_arguments";
 

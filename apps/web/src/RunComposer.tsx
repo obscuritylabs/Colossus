@@ -403,7 +403,7 @@ export function RunComposer({
           research_sources: mode === "research" ? sources : [],
           plan_action: planContinuation ? planAction(planContinuation) : null,
           branch: null,
-          max_turns: 24,
+          max_turns: 0,
           idempotency_key: crypto.randomUUID(),
         },
       };
