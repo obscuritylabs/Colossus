@@ -279,7 +279,7 @@ fn config_show_reports_resolved_runtime_limits_omitted_from_the_document() {
     let resolved: Value = serde_saphyr::from_str(&rendered).expect("rendered configuration");
     assert_eq!(
         resolved["agent"]["maxTurns"].as_u64(),
-        Some(100),
+        Some(500),
         "{rendered}"
     );
     assert_eq!(

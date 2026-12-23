@@ -38,7 +38,7 @@ function branchComposerRequest(source: Task): RunRequest {
     research_sources: [],
     plan_action: null,
     branch: null,
-    max_turns: 24,
+    max_turns: 0,
     idempotency_key: "",
   };
 }

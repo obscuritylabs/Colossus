@@ -1997,9 +1997,9 @@ fn field_descriptors() -> Vec<FieldDescriptorDto> {
             "medium",
             "number",
             false,
-            json!(50),
+            json!(colossus_contracts::DEFAULT_MODEL_TURNS_PER_RUN),
             Some(1),
-            Some(1000),
+            Some(u64::from(colossus_contracts::MAX_MODEL_TURNS_PER_RUN)),
             vec![],
         ),
         descriptor(
@@ -2561,6 +2561,16 @@ fn unix_time_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_field_matches_the_run_budget() {
+        let field = field_descriptors()
+            .into_iter()
+            .find(|field| field.id == "agent.maxTurns")
+            .expect("turn field");
+        assert_eq!(field.default_value, json!(500));
+        assert_eq!((field.minimum, field.maximum), (Some(1), Some(500)));
+    }
 
     #[test]
     fn every_editable_field_has_exactly_one_descriptor() {

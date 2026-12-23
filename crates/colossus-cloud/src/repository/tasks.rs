@@ -78,7 +78,7 @@ impl CloudRepository {
             || !request.plugin_skill_ids.is_empty()
             || request.input.is_empty()
             || request.input.len() > 128
-            || request.max_turns > 100
+            || request.max_turns > u32::from(colossus_contracts::MAX_MODEL_TURNS_PER_RUN)
             || request.input.iter().any(|part| match part {
                 InputContentPart::Text(_) => false,
                 InputContentPart::Artifact(id) => {

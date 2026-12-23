@@ -18,7 +18,9 @@ impl PeerProfile {
         role: String,
         max_turns: u32,
     ) -> Result<Self, &'static str> {
-        if !crate::wire::token(&role) || !(1..=100).contains(&max_turns) {
+        if !crate::wire::token(&role)
+            || !(1..=u32::from(colossus_sdk::MAX_MODEL_TURNS_PER_RUN)).contains(&max_turns)
+        {
             return Err("invalid A2A execution profile");
         }
         Ok(Self {

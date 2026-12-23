@@ -3376,11 +3376,16 @@ fn approved_plan_goal_objective_preserves_contract_and_mutation_labels() {
 #[test]
 fn agent_config_rejects_unbounded_turns_and_invalid_runtime_limits() {
     let mut config = RuntimeConfig::offline_template("state.redb");
-    config.agent.max_turns = 101;
-    assert!(
-        RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_err(),
-        "unbounded model turn count was accepted"
-    );
+    assert_eq!(config.agent.max_turns, 500);
+    for turns in [1, 100, 101, 500] {
+        config.agent.max_turns = turns;
+        let parsed = RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).unwrap();
+        assert_eq!(parsed.agent.max_turns, turns);
+    }
+    for turns in [0, 501] {
+        config.agent.max_turns = turns;
+        assert!(RuntimeConfig::from_yaml(&config.to_yaml().expect("YAML")).is_err());
+    }
 
     config.agent.max_turns = super::DEFAULT_MAX_TURNS;
     config.memory.retrieval_limit = 0;

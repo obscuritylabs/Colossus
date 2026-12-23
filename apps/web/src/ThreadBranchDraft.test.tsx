@@ -10,26 +10,26 @@ import {
 import type { Task, Thread } from "./api";
 import type { RunRequest } from "./RunComposer";
 
-const submitted: RunRequest = {
-  input: [{ text: "Explain this" }],
-  plugin_skill_ids: [],
-  session_id: null,
-  end_user_id: null,
-  role: "primary",
-  mode: "execute",
-  research_depth: null,
-  research_sources: [],
-  plan_action: null,
-  branch: null,
-  max_turns: 24,
-  idempotency_key: "human-request",
-};
 vi.mock("./RunComposer", () => ({
   RunComposer: ({
+    initialRequest,
     onSubmit,
   }: {
+    initialRequest: RunRequest;
     onSubmit: (value: RunRequest) => Promise<boolean>;
-  }) => <button onClick={() => void onSubmit(submitted)}>Send branch</button>,
+  }) => (
+    <button
+      onClick={() =>
+        void onSubmit({
+          ...initialRequest,
+          input: [{ text: "Explain this" }],
+          idempotency_key: "human-request",
+        })
+      }
+    >
+      Send branch
+    </button>
+  ),
 }));
 const parent: Thread = {
   thread_id: "parent",
@@ -159,6 +159,7 @@ it("refreshes the pinned source before Send and reconciles an unknown outcome wi
       branch: null,
       session_id: null,
       idempotency_key: "human-request",
+      max_turns: 0,
       input: [
         { text: "Selected text (quoted context):\nSelected\nanswer" },
         { text: "Explain this" },

@@ -173,14 +173,15 @@ test("workspace fields support compact keyboard navigation, resets and qualified
   await page.setViewportSize({ width: 290, height: 850 });
   await open(page, "Runtime");
   const turns = page.getByLabel("Maximum turns");
-  await expect(turns).toHaveValue("100");
+  await expect(turns).toHaveValue("500");
+  await expect(turns).toHaveAttribute("max", "500");
   await page.screenshot({
     path: "artifacts/runtime-compact.png",
     fullPage: true,
   });
   await turns.fill("15");
   await page.getByRole("button", { name: "Discard", exact: true }).click();
-  await expect(turns).toHaveValue("100");
+  await expect(turns).toHaveValue("500");
   await page.getByRole("button", { name: "Plugins", exact: true }).click();
   const discovery = page.getByRole("switch", {
     name: "Workspace plugin discovery",

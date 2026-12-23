@@ -14,7 +14,7 @@ import { USE_CONFIGURED_MAX_TURNS, isTerminalStatus } from "./types";
 export const MAX_FEED_ITEMS = 200;
 export const MAX_FEED_TEXT_CHARACTERS = 65_536;
 export const MAX_OUTPUT_CHARACTERS = 2_000_000;
-export const MAX_TURNS = 100;
+export const MAX_TURNS = 500;
 export const MAX_PROMPT_BYTES = 65_536;
 export const MAX_CACHED_RUN_VIEWS = 12;
 export const MAX_CONVERSATION_RUNS = MAX_CACHED_RUN_VIEWS;

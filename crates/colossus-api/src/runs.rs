@@ -1247,11 +1247,12 @@ impl CreateRunRequest {
                 ));
             }
         }
-        if self.max_turns > 100 {
+        let limit = u32::from(crate::MAX_MODEL_TURNS_PER_RUN);
+        if self.max_turns > limit {
             return Err(ApiError::invalid(
                 ApiErrorReason::InvalidArgument,
                 "max_turns",
-                "max_turns must be at most 100",
+                format!("max_turns must be at most {limit}"),
             ));
         }
         Ok(())
