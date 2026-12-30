@@ -39,7 +39,7 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.12.1",
-    "@grpc/grpc-js": "1.14.5"
+    "@grpc/grpc-js": "1.14.6"
   },
   "devDependencies": {
     "@types/node": "22.18.0",
