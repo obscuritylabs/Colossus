@@ -1254,8 +1254,14 @@ test("managed settings expose complete catalog editors without horizontal overfl
     }),
   ).toBeVisible();
   await expect(
-    page.getByText("Stop a run after this many agent turns.", { exact: true }),
+    page.getByText(
+      "Stop a run after this many model rounds, including tool follow-ups.",
+      { exact: true },
+    ),
   ).toBeVisible();
+  const turns = page.getByRole("spinbutton", { name: "Maximum turns" });
+  await expect(turns).toHaveValue("500");
+  await expect(turns).toHaveAttribute("max", "500");
   await page.getByText("Advanced defaults", { exact: true }).click();
   const policy = page.getByRole("textbox", { name: "Decision policy" });
   await expect(policy).toBeVisible();
