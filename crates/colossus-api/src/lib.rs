@@ -82,8 +82,8 @@ pub use runs::{
     WatchRunRequest, validate_public_approval_display, validate_public_command_context,
 };
 
-/// Safe automatic provider recovery progress.
-pub use colossus_contracts::{ProviderRetry, ProviderRetryState};
+/// Model turn ceiling and automatic provider recovery progress.
+pub use colossus_contracts::{MAX_MODEL_TURNS_PER_RUN, ProviderRetry, ProviderRetryState};
 
 #[cfg(test)]
 mod tests;

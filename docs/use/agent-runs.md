@@ -32,7 +32,9 @@ colossus -w /absolute/path/to/repository run --max-turns 12 \
   "Fix the failing parser test, then run the focused test"
 ```
 
-`--max-turns` limits the model's turns. It does not grant tools or override the
+Each run can use up to 500 model rounds by default, including follow-ups after
+tool calls. A new message can start another run in the same conversation.
+`--max-turns` sets the budget for one run. It does not grant tools or override the
 configured [access and approval rules](../admin/access-and-approvals.md). If a run
 needs interactive approval, use the [Terminal UI](terminal-ui.md). Noninteractive
 runs deny outstanding approval requests by default.

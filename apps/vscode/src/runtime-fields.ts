@@ -10,7 +10,7 @@ function toggle(label: string) {
 // Only ordinary Managed Local fields may cross this boundary. Match the sidecar's
 // RuntimeConfig defaults and bounds, including when a workspace omits a value.
 export const runtimeFields = {
-  "agent.maxTurns": integer("Maximum turns", 100, 1, 100),
+  "agent.maxTurns": integer("Maximum turns", 500, 1, 500),
   "memory.indexEnabled": toggle("Memory index"),
   "memory.retrievalLimit": integer("Retrieval limit", 6, 1, 100),
   "context.autoCompaction": toggle("Automatic compaction"),

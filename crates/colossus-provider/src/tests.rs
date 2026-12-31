@@ -596,6 +596,64 @@ fn model_request() -> ModelRequest {
 }
 
 #[test]
+fn provider_accepts_the_final_round_after_a_tool_call_per_turn() {
+    let mut request = model_request_with_tools(&["echo"]);
+    for turn in 1..colossus_contracts::MAX_MODEL_TURNS_PER_RUN {
+        let call_id = format!("call-{turn}");
+        request.messages.extend([
+            ModelMessage {
+                agent_message_origin: None,
+                role: ModelMessageRole::Assistant,
+                content: String::new().into(),
+                tool_call_id: None,
+                tool_calls: vec![ModelToolCall {
+                    call_id: call_id.clone(),
+                    name: "echo".into(),
+                    arguments: json!({}),
+                }],
+            },
+            ModelMessage {
+                agent_message_origin: None,
+                role: ModelMessageRole::Tool,
+                content: "result".into(),
+                tool_call_id: Some(call_id),
+                tool_calls: Vec::new(),
+            },
+        ]);
+    }
+    validate_model_request(&request, 4_096).expect("last model round");
+    let names = ProviderToolNames::from_request(&request).expect("provider tool names");
+    let chat = chat_payload(
+        &request,
+        "unit-model",
+        4_096,
+        ChatCompletionsOutputTokenParameter::MaxTokens,
+        None,
+        true,
+        &names,
+    )
+    .expect("chat payload");
+    let messages = chat["messages"].as_array().expect("chat messages");
+    assert_eq!(messages.len(), request.messages.len() + 1);
+    assert_eq!(messages.last().unwrap()["tool_call_id"], "call-499");
+}
+
+#[test]
+fn provider_request_message_count_remains_bounded() {
+    let mut request = model_request();
+    let user = request.messages[0].clone();
+    request
+        .messages
+        .resize(MAX_PROVIDER_REQUEST_MESSAGES, user.clone());
+    validate_model_request(&request, 4_096).expect("at the message limit");
+    request.messages.push(user);
+    assert!(matches!(
+        validate_model_request(&request, 4_096),
+        Err(ProviderError::Configuration(message)) if message.contains("messages")
+    ));
+}
+
+#[test]
 fn request_output_ceiling_must_match_the_resolved_model_limit() {
     let mut request = model_request();
     assert!(validate_model_request(&request, 4_096).is_ok());
@@ -2761,7 +2819,7 @@ async fn compatible_sse_stream_releases_ordered_deltas_usage_and_completion() {
 
 #[tokio::test]
 async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
-    let chunks = vec![
+    let mut chunks = vec![
         r#"data: {"id":"chat-paced","choices":[{"index":0,"delta":{"content":"pro"},"finish_reason":null}]}
 
 "#,
@@ -2771,18 +2829,23 @@ async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
         r#"data: {"id":"chat-paced","choices":[{"index":0,"delta":{"content":"-ready"},"finish_reason":"stop"}]}
 
 "#,
-        "data: [DONE]\n\n",
     ];
-    let (base_url, server) = one_paced_sse_server(chunks.clone(), Duration::from_millis(70)).await;
+    // Keep the connection active well past the last text delta. The short
+    // deadline must expire during keepalives, before the protocol completes.
+    chunks.extend(std::iter::repeat_n(": keepalive\n\n", 12));
+    chunks.push("data: [DONE]\n\n");
+    let interval = Duration::from_millis(100);
+    let inactivity_ms = 500;
+    let (base_url, server) = one_paced_sse_server(chunks.clone(), interval).await;
     let profile = ProviderProfile::new(
         "paced",
         ProviderKind::OpenAiCompatible,
         Some(base_url),
         None,
-        100,
+        inactivity_ms,
     )
     .expect("profile")
-    .with_generation_timeout_ms(500)
+    .with_generation_timeout_ms(5_000)
     .expect("generation timeout");
     let origin = profile
         .network_origin()
@@ -2813,16 +2876,16 @@ async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
     )));
     server.await.expect("paced server");
 
-    let (base_url, server) = one_paced_sse_server(chunks, Duration::from_millis(70)).await;
+    let (base_url, server) = one_paced_sse_server(chunks, interval).await;
     let profile = ProviderProfile::new(
         "paced-hard",
         ProviderKind::OpenAiCompatible,
         Some(base_url),
         None,
-        100,
+        inactivity_ms,
     )
     .expect("profile")
-    .with_generation_timeout_ms(170)
+    .with_generation_timeout_ms(1_000)
     .expect("generation timeout");
     let origin = profile
         .network_origin()
@@ -2845,7 +2908,10 @@ async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
         .execute_stream(provider_request(&profile), &executor, &mut released)
         .await
         .expect_err("hard generation deadline");
-    assert!(matches!(error, GatewayError::OutcomeUnknown(_)));
+    assert!(matches!(
+        error,
+        GatewayError::OutcomeUnknown(message) if message.contains("hard deadline")
+    ));
     let released_text = released
         .0
         .iter()

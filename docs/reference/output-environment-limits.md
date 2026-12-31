@@ -43,7 +43,7 @@ and never interpreted as terminal control input.
 
 | Bound | Baseline |
 | --- | ---: |
-| Agent turns | `100` |
+| Model rounds per agent run | `500` |
 | Concurrent subagents | `10` |
 | Sandbox timeout | `30000 ms` |
 | Sandbox output | `4194304 bytes` |

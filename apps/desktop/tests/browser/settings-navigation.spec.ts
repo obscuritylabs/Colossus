@@ -178,7 +178,8 @@ for (const width of [1586, 880, 700]) {
     };
     const workspaceStyle = await pageStyle();
     const turns = page.getByRole("spinbutton", { name: "Maximum turns" });
-    await turns.fill("75");
+    await expect(turns).toHaveAttribute("max", "500");
+    await turns.fill("450");
     await sidebar.getByRole("button", { name: "Global", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(
@@ -254,12 +255,12 @@ for (const width of [1586, 880, 700]) {
     await sidebar
       .getByRole("button", { name: "Workspace", exact: true })
       .click();
-    await expect(turns).toHaveValue("75");
+    await expect(turns).toHaveValue("450");
     await expect(
       page.getByRole("button", { name: "Apply Workspace changes" }),
     ).toBeEnabled();
     await page.getByRole("button", { name: "Discard", exact: true }).click();
-    await expect(turns).toHaveValue("50");
+    await expect(turns).toHaveValue("500");
 
     const workspace = sidebar.getByRole("combobox", {
       name: "Workspace",

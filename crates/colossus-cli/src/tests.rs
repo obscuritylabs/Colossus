@@ -1238,7 +1238,7 @@ fn config_init_omits_default_runtime_limits() {
     assert!(!root.contains_key("subagents"));
 
     let generated = RuntimeConfig::from_path(destination).expect("strict config");
-    assert_eq!(generated.agent.max_turns, 100);
+    assert_eq!(generated.agent.max_turns, 500);
     assert_eq!(generated.subagents.max_concurrent, 10);
 }
 

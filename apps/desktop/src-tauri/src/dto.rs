@@ -1680,10 +1680,11 @@ impl CreateRunInput {
         if !self.role.is_empty() {
             validate_identifier(&self.role, "role")?;
         }
-        if self.max_turns > 100 {
+        let limit = u32::from(colossus_contracts::MAX_MODEL_TURNS_PER_RUN);
+        if self.max_turns > limit {
             return Err(CommandErrorDto::invalid(
                 "maxTurns",
-                "maxTurns must be at most 100.",
+                &format!("maxTurns must be at most {limit}."),
             ));
         }
         if (matches!(self.mode, RunModeInput::Goal)
@@ -2318,6 +2319,19 @@ mod tests {
                 ResearchSourceKind::Mcp,
             ]
         );
+    }
+
+    #[test]
+    fn create_input_checks_the_server_turn_ceiling() {
+        for turns in [101, 500, 501] {
+            let input: CreateRunInput = serde_json::from_value(json!({
+                "prompt": "Continue this conversation", "sessionId": null,
+                "role": "primary", "mode": "execute", "maxTurns": turns,
+                "idempotencyKey": "turn-limit",
+            }))
+            .unwrap();
+            assert_eq!(input.into_sdk().is_ok(), turns <= 500);
+        }
     }
 
     #[test]

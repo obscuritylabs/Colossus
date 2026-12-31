@@ -398,7 +398,11 @@ fn application_limits(config: &RunAdmissionConfig) -> Vec<ApiLimit> {
         ("run.nonterminal_sequence_ceiling", 4_096, "sequence"),
         ("run.stream_events", 4_099, "events/run"),
         ("run.released_bytes", 16 * 1_048_576, "bytes"),
-        ("run.max_turns", 100, "turns"),
+        (
+            "run.max_turns",
+            u64::from(colossus_contracts::MAX_MODEL_TURNS_PER_RUN),
+            "turns",
+        ),
         (
             "run.active_global",
             as_u64(config.max_active_global()),

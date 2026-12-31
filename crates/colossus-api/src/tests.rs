@@ -927,6 +927,20 @@ fn create_request_accepts_opaque_artifact_input_and_rejects_path_like_ids() {
 }
 
 #[test]
+fn create_request_accepts_configured_default_and_bounded_turn_overrides() {
+    let mut request = create_request("turn-budget", "Keep working");
+    for turns in [0, 1, 100, 101, 500] {
+        request.max_turns = turns;
+        request.validate().expect("valid run budget");
+    }
+    for turns in [501, u32::MAX] {
+        request.max_turns = turns;
+        let error = request.validate().expect_err("over the run limit");
+        assert_eq!(error.violations[0].field, "max_turns");
+    }
+}
+
+#[test]
 fn create_request_accepts_only_distinct_qualified_plugin_skill_selections() {
     let mut request = create_request("plugin-selection", "Use the selected instructions");
     request.skill_ids = vec!["colossus/coding".into(), "colossus/plugin-authoring".into()];

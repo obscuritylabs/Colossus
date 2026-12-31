@@ -62,7 +62,9 @@ mod stream;
 mod threads;
 #[cfg(any(feature = "daemon", feature = "embedded"))]
 mod timestamp;
-pub use colossus_api::{THREAD_SUMMARIES_CAPABILITY, thread_summaries_unavailable};
+pub use colossus_api::{
+    MAX_MODEL_TURNS_PER_RUN, THREAD_SUMMARIES_CAPABILITY, thread_summaries_unavailable,
+};
 pub use threads::{ListThreadsRequest, ListThreadsResponse, ThreadSummary};
 mod types;
 pub use sharing::{ListVisibleRunsResponse, VisibleRun};

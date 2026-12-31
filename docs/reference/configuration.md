@@ -223,7 +223,7 @@ agent:
   toolInterface: direct
   allowedToolInterfaces: [direct, hybrid, code_only]
   roleToolInterfaces: {}
-  maxTurns: 100
+  maxTurns: 500
 subagents:
   maxConcurrent: 10
 ```

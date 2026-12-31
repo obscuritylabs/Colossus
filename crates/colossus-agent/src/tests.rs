@@ -3008,6 +3008,37 @@ async fn schema_invalid_tool_call_returns_error_without_reaching_executor() {
 }
 
 #[tokio::test]
+async fn default_budget_allows_a_tool_run_to_finish_after_one_hundred_rounds() {
+    let mut turns: Vec<_> = (1..=100)
+        .map(|round| {
+            turn(vec![ProviderEvent::ToolCallRequested {
+                call_id: format!("call-{round}"),
+                name: "echo".into(),
+                arguments: json!({"text": format!("step {round}")}),
+            }])
+        })
+        .collect();
+    turns.push(turn(vec![ProviderEvent::FinalOutput {
+        text: "finished".into(),
+    }]));
+    let provider = Arc::new(ScriptedProvider::new(turns));
+    let journal: Arc<dyn EventJournal> = Arc::new(InMemoryEventJournal::default());
+    let service = AgentService::new(
+        Arc::clone(&journal),
+        provider.clone(),
+        Arc::new(StaticToolRegistry::builtins(&["echo".into()]).expect("catalog")),
+        Arc::new(EchoTools),
+        Arc::new(EventSourcedSessionRepository::new(journal)),
+    );
+    let result = service
+        .run("primary", "test", "long run", DEFAULT_MAX_TURNS)
+        .await
+        .expect("final response on round 101");
+    assert_eq!(result.output, "finished");
+    assert_eq!(provider.requests.lock().expect("requests").len(), 101);
+}
+
+#[tokio::test]
 async fn max_turns_is_a_distinct_terminal_event() {
     let provider = Arc::new(ScriptedProvider::new(vec![turn(vec![
         ProviderEvent::ToolCallRequested {

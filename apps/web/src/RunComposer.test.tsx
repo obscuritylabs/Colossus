@@ -208,6 +208,7 @@ it("keeps a strict override through capability loss and sends it only to a compa
     f.onSubmit.mockResolvedValueOnce(false);
     await send();
     expect(f.onSubmit.mock.calls[0]![0].tool_interface).toBe("code_only");
+    expect(f.onSubmit.mock.calls[0]![0].max_turns).toBe(0);
     await f.render(target);
     expect(f.container.textContent).toContain(
       "reconciles its original settings",

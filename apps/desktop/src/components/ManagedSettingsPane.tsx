@@ -3,6 +3,7 @@ import { CloudConnectionPane } from "./CloudConnectionPane";
 import { ControlPlaneSettingsPane } from "./ControlPlaneSettingsPane";
 import { ModelSettingsEditor } from "@colossus/ui/components/ModelSettingsEditor";
 import type { ModelFeatureMode, ManagedModelCapabilities } from "../types";
+import { MAX_TURNS } from "../state";
 import { RememberedCommands } from "./RememberedCommands";
 import { SetupPackagesPanel } from "./setup/SetupPackagesPanel";
 import { useSetupPackages } from "./setup/useSetupPackages";
@@ -817,11 +818,11 @@ const FIELD_DESCRIPTORS: ManagedFieldDescriptor[] = [
     "agent.maxTurns",
     "Agent",
     "Maximum turns",
-    "Stop a run after this many agent turns.",
-    50,
+    "Stop a run after this many model rounds, including tool follow-ups.",
+    MAX_TURNS,
     false,
     1,
-    1000,
+    MAX_TURNS,
   ),
   field(
     "subagents.maxConcurrent",

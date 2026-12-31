@@ -1,5 +1,10 @@
 use super::*;
 
+// Preserve the existing history allowance and fit a call/result pair for
+// each round, even when the transcript is too small to trigger compaction.
+pub(super) const MAX_PROVIDER_REQUEST_MESSAGES: usize =
+    512 + 2 * colossus_contracts::MAX_MODEL_TURNS_PER_RUN as usize;
+
 #[derive(Default)]
 pub(super) struct ProviderResolvedImages {
     by_artifact: BTreeMap<String, (ModelImageReference, String)>,
@@ -143,8 +148,12 @@ pub(super) fn validate_model_request(
     request: &ModelRequest,
     resolved_max_output_tokens: u64,
 ) -> Result<(), ProviderError> {
+    if request.messages.len() > MAX_PROVIDER_REQUEST_MESSAGES {
+        return Err(ProviderError::Configuration(format!(
+            "provider request exceeds the limit of {MAX_PROVIDER_REQUEST_MESSAGES} messages"
+        )));
+    }
     if request.messages.is_empty()
-        || request.messages.len() > 512
         || request.tools.len() > 128
         || resolved_max_output_tokens == 0
         || request

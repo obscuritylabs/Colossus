@@ -162,7 +162,8 @@ impl RuntimeCommunicationApi {
             || request.context_id.as_ref().is_some_and(|id| !token(id))
             || request.text.is_empty()
             || request.text.len() > MAX_AGENT_MESSAGE_BYTES
-            || !(1..=100).contains(&request.max_turns)
+            || !(1..=u32::from(colossus_contracts::MAX_MODEL_TURNS_PER_RUN))
+                .contains(&request.max_turns)
         {
             return Err(ApiError::invalid(
                 ApiErrorReason::InvalidArgument,

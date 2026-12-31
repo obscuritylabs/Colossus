@@ -1,5 +1,10 @@
 use super::*;
 
+/// Maximum model rounds in one run, including continuations after tool calls.
+pub const MAX_MODEL_TURNS_PER_RUN: u16 = 500;
+/// Turn budget when the operator has not configured a smaller default.
+pub const DEFAULT_MODEL_TURNS_PER_RUN: u16 = MAX_MODEL_TURNS_PER_RUN;
+
 /// Provider-neutral assistant tool call preserved between turns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
