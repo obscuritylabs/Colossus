@@ -10,6 +10,7 @@ pub(super) struct ProviderRecovery {
     session_id: String,
     pub(super) model: Option<RecoverySendModel>,
     pub(super) tools_paused: bool,
+    interrupted: bool,
     ready: bool,
     focused: Option<ProviderRecoveryAction>,
     retry_area: Rect,
@@ -29,8 +30,8 @@ pub(super) enum ProviderRecoveryKey {
     Action(ProviderRecoveryAction),
 }
 
-/// Offer ordinary conversation input only after a categorical, known provider failure.
-/// Generic failures without an HTTP response can also represent policy or binding errors.
+/// An interrupted reply may only offer a new, operator-initiated turn. Its
+/// provider outcome stays unknown. Never infer a retry from error message text.
 pub(super) fn observe_provider_failure(state: &mut TuiState, envelope: &RunEventEnvelope) {
     state.provider_recovery = match &envelope.event {
         RunEvent::Error {
@@ -48,12 +49,17 @@ pub(super) fn observe_provider_failure(state: &mut TuiState, envelope: &RunEvent
                     | "provider.unavailable"
                     | "provider.temporarily_unavailable"
                     | "provider.invalid_tool_arguments"
-            ) || (code == "provider.failed" && http_status.is_some())) =>
+            ) || (code == "provider.failed" && http_status.is_some())
+                || (code == "provider.outcome_unknown"
+                    && http_status.is_none()
+                    && state.active_calls.is_empty()
+                    && state.assistant_output.has_partial_reply(&envelope.run_id))) =>
         {
             Some(ProviderRecovery {
                 session_id: envelope.session_id.clone(),
                 model: state.run_recovery_model.clone(),
                 tools_paused: state.control.as_ref().is_some_and(RunControl::tools_paused),
+                interrupted: code == "provider.outcome_unknown",
                 ready: false,
                 focused: None,
                 retry_area: Rect::default(),
@@ -65,15 +71,20 @@ pub(super) fn observe_provider_failure(state: &mut TuiState, envelope: &RunEvent
 }
 
 pub(super) fn finish_provider_failure(state: &mut TuiState, failed_run: bool) {
-    if failed_run {
-        if let Some(recovery) = &mut state.provider_recovery {
-            recovery.ready = true;
-            // A provider error proves this input reached the run. Its images are
-            // already canonical; a Continue submission must not attach them twice.
-            state.pending_images.clear();
-        }
-    } else {
+    if !failed_run {
         state.provider_recovery = None;
+        return;
+    }
+    let Some(recovery) = &mut state.provider_recovery else {
+        return;
+    };
+    // A provider error proves this input reached the run. Its images are
+    // already canonical, even if the operator stopped while the run settled.
+    state.pending_images.clear();
+    if state.control.as_ref().is_some_and(RunControl::is_cancelled) {
+        state.provider_recovery = None;
+    } else {
+        recovery.ready = true;
     }
 }
 
@@ -173,6 +184,20 @@ pub(super) fn render_provider_recovery(frame: &mut Frame<'_>, state: &mut TuiSta
     let palette = TerminalPalette::for_preferences(&state.preferences);
     let metadata = ratatui_style(palette.meta_style());
     let button = ratatui_style(palette.user_style()).add_modifier(Modifier::BOLD);
+    let (title, hint, primary) = if recovery.interrupted {
+        (
+            " Provider outcome unknown. Review work.",
+            " Continue sends a new request.",
+            "[ Continue ]",
+        )
+    } else {
+        (
+            " Provider request failed.",
+            " Retry continues this conversation.",
+            "[ Retry ]",
+        )
+    };
+    let primary_width = primary.len() as u16;
     let action_style = |action| {
         if recovery.focused == Some(action) {
             button.add_modifier(Modifier::REVERSED)
@@ -182,24 +207,18 @@ pub(super) fn render_provider_recovery(frame: &mut Frame<'_>, state: &mut TuiSta
     };
     frame.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled(
-                " Provider request failed.",
-                ratatui_style(palette.warning_style()),
-            )),
-            Line::from(Span::styled(
-                " Retry continues this conversation.",
-                metadata,
-            )),
+            Line::from(Span::styled(title, ratatui_style(palette.warning_style()))),
+            Line::from(Span::styled(hint, metadata)),
             Line::from(vec![
                 Span::raw(" "),
-                Span::styled("[ Retry ]", action_style(ProviderRecoveryAction::Retry)),
+                Span::styled(primary, action_style(ProviderRecoveryAction::Retry)),
                 Span::raw("  "),
                 Span::styled("[ Dismiss ]", action_style(ProviderRecoveryAction::Dismiss)),
-                Span::styled("  Tab to choose", metadata),
+                Span::styled("  Tab to move", metadata),
             ]),
         ]),
         area,
     );
-    recovery.retry_area = Rect::new(area.x + 1, area.y + 2, 9, 1);
-    recovery.dismiss_area = Rect::new(area.x + 12, area.y + 2, 11, 1);
+    recovery.retry_area = Rect::new(area.x + 1, area.y + 2, primary_width, 1);
+    recovery.dismiss_area = Rect::new(area.x + 3 + primary_width, area.y + 2, 11, 1);
 }

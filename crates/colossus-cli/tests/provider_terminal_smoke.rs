@@ -2473,6 +2473,60 @@ fn protected_provider_process(
 }
 
 #[test]
+fn tui_continues_from_saved_results_after_an_interrupted_chat_reply() {
+    let binary = Path::new(env!("CARGO_BIN_EXE_colossus"));
+    let directory = tempdir().expect("workspace");
+    let home = process_support::isolated_user_home(directory.path());
+    let (origin, server) = sse_server(vec![
+        concat!(
+            r#"data: {"id":"first","choices":[{"delta":{"tool_calls":[{"index":0,"id":"saved","type":"function","function":{"name":"echo","arguments":"{\"text\":\"saved-value\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n\ndata: [DONE]\n\n",
+        ),
+        concat!(
+            r#"data: {"id":"second","choices":[{"delta":{"content":"Partial reply"}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"incomplete","function":{"name":"echo","arguments":"{\"text\":"}}]}}]}"#,
+            "\n\n",
+        ),
+        concat!(
+            r#"data: {"id":"third","choices":[{"delta":{"content":"Resumed successfully"},"finish_reason":"stop"}]}"#,
+            "\n\ndata: [DONE]\n\n",
+        ),
+    ]);
+    let config = write_failure_config(directory.path(), &origin, "echo");
+    let process = protected_provider_process(binary, &config, &home);
+    let mut command = portable_pty::CommandBuilder::new(process.get_program());
+    command.cwd(directory.path());
+    command.args(process.get_args());
+    for (key, value) in process.get_envs() {
+        command.env(key, value.expect("fixture environment entry"));
+    }
+    command.args(["--alt-screen", "tui"]);
+    let mut terminal = terminal_support::Terminal::start(command);
+    terminal.wait("Enter sends");
+    let screen = terminal.command("Echo a value and report it.", "[ Continue ]");
+    assert!(screen.contains("provider.outcome_unknown"), "{screen}");
+    assert!(screen.contains("Partial reply"), "{screen}");
+    terminal.send(b"\t\r");
+    terminal.wait("Resumed successfully");
+    terminal.wait("ok · approval");
+    terminal.send(b"/exit\r");
+    assert!(terminal.wait_for_exit().success());
+
+    let requests = server.join().expect("provider server");
+    let resumed = request_body(&requests[2]);
+    let messages = resumed["messages"].as_array().expect("chat messages");
+    assert_eq!(messages.last().unwrap()["content"], "Continue");
+    let mut results = messages.iter().filter(|m| m["role"] == "tool");
+    let saved = results.next().expect("committed echo result");
+    assert_eq!(saved["tool_call_id"], "saved");
+    assert!(saved["content"].as_str().unwrap().contains("saved-value"));
+    assert!(results.next().is_none());
+    assert!(!requests[2].contains("Partial reply"));
+    assert!(!requests[2].contains(r#""id":"incomplete""#));
+}
+
+#[test]
 fn tui_goal_usage_reports_only_the_final_iteration_in_both_hosts() {
     const FIRST: &str = r#"data: {"id":"goal-first","choices":[{"index":0,"delta":{"content":"First bounded step finished."},"finish_reason":"stop"}]}
 

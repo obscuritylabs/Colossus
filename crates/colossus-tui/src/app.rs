@@ -2467,7 +2467,7 @@ pub(super) fn handle_run_event(state: &mut TuiState, envelope: RunEventEnvelope)
         }
         RunEvent::Provider {
             event: ProviderEvent::ModelDelta { text },
-        } if state.preferences.stream_mode != colossus_contracts::StreamDisplayMode::Off => {
+        } => {
             bind_assistant_output(state, &envelope.run_id);
             update_streaming_assistant(state, text);
             return;

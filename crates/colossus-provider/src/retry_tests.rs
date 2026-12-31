@@ -5,6 +5,7 @@ enum Reply {
     Status(u16, Option<&'static str>),
     Json(Value),
     Stream(&'static str),
+    TruncatedStream(&'static str),
     Disconnect,
 }
 
@@ -59,6 +60,7 @@ async fn sequence_server(replies: Vec<Reply>) -> SequenceServer {
                 received: tokio::time::Instant::now(),
                 body,
             });
+            let truncated = matches!(reply, Reply::TruncatedStream(_));
             let (status, content_type, retry_after, body) = match reply {
                 Reply::Status(500, retry_after) => (
                     500,
@@ -73,7 +75,9 @@ async fn sequence_server(replies: Vec<Reply>) -> SequenceServer {
                     format!(r#"{{"error":"upstream HTTP {status}"}}"#),
                 ),
                 Reply::Json(body) => (200, "application/json", None, body.to_string()),
-                Reply::Stream(body) => (200, "text/event-stream", None, body.into()),
+                Reply::Stream(body) | Reply::TruncatedStream(body) => {
+                    (200, "text/event-stream", None, body.into())
+                }
                 Reply::Disconnect => continue,
             };
             let retry_after = retry_after
@@ -81,7 +85,7 @@ async fn sequence_server(replies: Vec<Reply>) -> SequenceServer {
                 .unwrap_or_default();
             let headers = format!(
                 "HTTP/1.1 {status} Response\r\ncontent-type: {content_type}\r\n{retry_after}content-length: {}\r\nconnection: close\r\n\r\n",
-                body.len()
+                body.len() + usize::from(truncated)
             );
             stream.write_all(headers.as_bytes()).await.expect("headers");
             stream.write_all(body.as_bytes()).await.expect("body");
@@ -305,6 +309,91 @@ async fn non_retryable_status_and_uncertain_transport_failures_are_not_replayed(
         server.task.await.expect("server");
         assert_eq!(server.requests.lock().expect("requests").len(), 1);
     }
+}
+
+#[tokio::test]
+async fn chat_stream_interruption_before_completion_never_releases_or_replays_a_tool_call() {
+    let body = concat!(
+        "data: {\"id\":\"chat-1\",\"choices\":[{\"delta\":{\"content\":\"Working\"}}]}\n\n",
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"echo","arguments":"{\"message\":\"private"}}]}}]}"#,
+        "\n\n",
+    );
+    let server = sequence_server(vec![Reply::TruncatedStream(body)]).await;
+    let profile = retry_profile(server.base_url, ProviderKind::OpenAiCompatible);
+    let mut released = ReleasedItems::default();
+    let error = retry_gateway(&profile)
+        .execute_stream(
+            provider_request(&profile),
+            &ProviderExecutor::new(profile),
+            &mut released,
+        )
+        .await
+        .expect_err("incomplete response");
+    server.task.await.expect("server");
+    assert_eq!(server.requests.lock().expect("requests").len(), 1);
+    assert!(matches!(
+        released.0.as_slice(),
+        [ProviderStreamItem::Event { event: ProviderEvent::ModelDelta { text } }] if text == "Working"
+    ));
+    let GatewayError::OutcomeUnknown(message) = error else {
+        panic!("unexpected outcome: {error}");
+    };
+    assert!(message.contains("stream interrupted"), "{message}");
+    assert!(message.contains(&format!("{} bytes", body.len())));
+    assert!(!message.contains("private"));
+}
+
+#[tokio::test]
+async fn chat_stream_interruption_after_done_preserves_the_validated_tool_call_once() {
+    let body = concat!(
+        r#"data: {"id":"chat-1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"echo","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+        "\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
+        "data: [DONE]\n\n: incomplete trailing keepalive",
+    );
+    let server = sequence_server(vec![Reply::TruncatedStream(body)]).await;
+    let profile = retry_profile(server.base_url, ProviderKind::OpenAiCompatible);
+    let mut released = ReleasedItems::default();
+    retry_gateway(&profile)
+        .execute_stream(
+            provider_request(&profile),
+            &ProviderExecutor::new(profile),
+            &mut released,
+        )
+        .await
+        .expect("the chat protocol finished before the HTTP body failed");
+    server.task.await.expect("server");
+    assert_eq!(server.requests.lock().expect("requests").len(), 1);
+    assert!(matches!(
+        released.0.as_slice(),
+        [
+            ProviderStreamItem::Event { event: ProviderEvent::Usage { usage } },
+            ProviderStreamItem::Event { event: ProviderEvent::ToolCallRequested { call_id, name, arguments } },
+            ProviderStreamItem::Completed { response_id: Some(id), .. },
+        ] if usage.total_tokens == 3 && call_id == "call-1" && name == "echo" && arguments == &json!({}) && id == "chat-1"
+    ));
+}
+
+#[tokio::test]
+async fn chat_done_without_a_terminal_choice_cannot_authorize_a_call() {
+    let body = concat!(
+        r#"data: {"id":"chat-1","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"echo","arguments":"{}"}}]}}]}"#,
+        "\n\ndata: [DONE]\n\n",
+    );
+    let server = sequence_server(vec![Reply::Stream(body)]).await;
+    let profile = retry_profile(server.base_url, ProviderKind::OpenAiCompatible);
+    let mut released = ReleasedItems::default();
+    let error = retry_gateway(&profile)
+        .execute_stream(
+            provider_request(&profile),
+            &ProviderExecutor::new(profile),
+            &mut released,
+        )
+        .await
+        .expect_err("no terminal choice");
+    assert!(matches!(error, GatewayError::OutcomeUnknown(_)));
+    assert!(released.0.is_empty());
+    server.task.await.expect("server");
 }
 
 #[tokio::test]

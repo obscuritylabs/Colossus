@@ -266,6 +266,13 @@ your draft. You can also type your own continuation with additional guidance.
 Completed tools keep their recorded results. A retry does not repeat their effects.
 Uncertain tool outcomes require reconciliation and do not offer this action.
 
+If a provider stream breaks after returning text, the TUI can show **Provider
+outcome unknown** with **Continue** and **Dismiss**. Review the last completed
+tools first. **Continue** starts a new request in the same session and keeps your
+draft. The provider may charge for both requests. Colossus keeps the partial
+reply visible when streaming is on and excludes it from the next request.
+It never runs a tool from the interrupted reply.
+
 Use Ctrl-R to open full-screen prompt history. Type to filter, use Up/Down to
 choose, and press Enter to place a prompt in your draft. Esc keeps the draft you
 had before opening history. When danger full access still needs acknowledgement,
