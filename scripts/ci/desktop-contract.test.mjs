@@ -1455,6 +1455,27 @@ test("portable Desktop validation owns formatting and canonical line endings", (
   );
 });
 
+test("Mac Chromium jobs provision an available Apple silicon Python before packaging", () => {
+  // The Ubuntu release-contract pin lacks a darwin-arm64 build. Check the
+  // actions/python-versions manifest for this target when updating the pin.
+  for (const [workflow, name, consumer] of [
+    ["cache-warm", "macos-desktop-bundle", "./scripts/package-desktop-macos build"],
+    ["premerge", "macos-desktop-bundle", "npm run tauri:bundle:macos -- build"],
+    ["release", "desktop_macos_build", "./scripts/package-desktop-macos build"],
+    ["release", "desktop_macos_smoke", "bash scripts/ci/verify-macos-desktop.sh"],
+  ]) {
+    const source = read(".github/workflows/" + workflow + ".yml");
+    const job = source.split("\n  " + name + ":\n")[1]?.split(/^  [\w-]+:$/mu)[0];
+    assert.ok(job, workflow + " needs " + name);
+    assert.match(job, /^    runs-on: macos-15$/mu);
+    const setup = job.split(/(?=^      - )/mu).filter(step => step.includes("uses: actions/setup-python@"));
+    assert.equal(setup.length, 1);
+    assert.match(setup[0], /^          python-version: 3\.13\.17$/mu);
+    assert.doesNotMatch(setup[0], /continue-on-error:|^        if:/mu);
+    assert.ok(job.indexOf(consumer) > job.indexOf(setup[0]));
+  }
+});
+
 test("pre-merge desktop packaging declares its non-runnable trust channel", () => {
   const workflow = read(".github/workflows/premerge.yml");
   const acceptanceStart = workflow.indexOf("  macos-desktop-acceptance:");
