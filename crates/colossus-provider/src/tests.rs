@@ -2819,7 +2819,7 @@ async fn compatible_sse_stream_releases_ordered_deltas_usage_and_completion() {
 
 #[tokio::test]
 async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
-    let chunks = vec![
+    let mut chunks = vec![
         r#"data: {"id":"chat-paced","choices":[{"index":0,"delta":{"content":"pro"},"finish_reason":null}]}
 
 "#,
@@ -2829,18 +2829,23 @@ async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
         r#"data: {"id":"chat-paced","choices":[{"index":0,"delta":{"content":"-ready"},"finish_reason":"stop"}]}
 
 "#,
-        "data: [DONE]\n\n",
     ];
-    let (base_url, server) = one_paced_sse_server(chunks.clone(), Duration::from_millis(70)).await;
+    // Keep the connection active well past the last text delta. The short
+    // deadline must expire during keepalives, before the protocol completes.
+    chunks.extend(std::iter::repeat_n(": keepalive\n\n", 12));
+    chunks.push("data: [DONE]\n\n");
+    let interval = Duration::from_millis(100);
+    let inactivity_ms = 500;
+    let (base_url, server) = one_paced_sse_server(chunks.clone(), interval).await;
     let profile = ProviderProfile::new(
         "paced",
         ProviderKind::OpenAiCompatible,
         Some(base_url),
         None,
-        100,
+        inactivity_ms,
     )
     .expect("profile")
-    .with_generation_timeout_ms(500)
+    .with_generation_timeout_ms(5_000)
     .expect("generation timeout");
     let origin = profile
         .network_origin()
@@ -2871,16 +2876,16 @@ async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
     )));
     server.await.expect("paced server");
 
-    let (base_url, server) = one_paced_sse_server(chunks, Duration::from_millis(70)).await;
+    let (base_url, server) = one_paced_sse_server(chunks, interval).await;
     let profile = ProviderProfile::new(
         "paced-hard",
         ProviderKind::OpenAiCompatible,
         Some(base_url),
         None,
-        100,
+        inactivity_ms,
     )
     .expect("profile")
-    .with_generation_timeout_ms(170)
+    .with_generation_timeout_ms(1_000)
     .expect("generation timeout");
     let origin = profile
         .network_origin()
@@ -2903,7 +2908,10 @@ async fn paced_stream_resets_inactivity_timeout_but_retains_hard_deadline() {
         .execute_stream(provider_request(&profile), &executor, &mut released)
         .await
         .expect_err("hard generation deadline");
-    assert!(matches!(error, GatewayError::OutcomeUnknown(_)));
+    assert!(matches!(
+        error,
+        GatewayError::OutcomeUnknown(message) if message.contains("hard deadline")
+    ));
     let released_text = released
         .0
         .iter()
