@@ -6,13 +6,10 @@ use std::path::PathBuf;
     windows,
     not(any(
         feature = "embedded-chromium-preview",
-        any(
-            feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
-        )
+        feature = "macos-contained-browser-diagnostic",
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     ))
 ))]
 use colossus_native_browser::BrowserEvent;
@@ -22,13 +19,10 @@ use tauri::{AppHandle, Manager as _, Webview};
     windows,
     not(any(
         feature = "embedded-chromium-preview",
-        any(
-            feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
-        )
+        feature = "macos-contained-browser-diagnostic",
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     ))
 ))]
 use tauri::{
@@ -77,6 +71,7 @@ pub(super) async fn create(
         feature = "embedded-chromium-preview",
         feature = "macos-contained-browser-diagnostic",
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))]
     let window = app
@@ -90,10 +85,9 @@ pub(super) async fn create(
     let _ = &human;
     #[cfg(any(
         feature = "macos-contained-browser-diagnostic",
-        any(
-            feature = "windows-browser-development",
-            feature = "windows-browser-functional-preview"
-        )
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     ))]
     {
         let _ = (directory, source);
@@ -159,13 +153,10 @@ pub(super) async fn create(
     }
     #[cfg(not(any(
         feature = "embedded-chromium-preview",
-        any(
-            feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
-        )
+        feature = "macos-contained-browser-diagnostic",
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     )))]
     {
         let _ = (generation, scope, initial_url, conversation_id);
@@ -179,6 +170,7 @@ pub(super) async fn create(
         feature = "embedded-chromium-preview",
         feature = "macos-contained-browser-diagnostic",
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))
 ))]

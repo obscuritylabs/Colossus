@@ -40,8 +40,11 @@ impl Runtime {
             })
             .cloned()
             .ok_or(RuntimeNativeBrowserError::Denied)?;
-        #[cfg(windows)]
-        if let Some(session) = super::windows_watch::resume(browser, role, &run).await? {
+        #[cfg(any(
+            windows,
+            all(target_os = "macos", feature = "macos-browser-functional-preview")
+        ))]
+        if let Some(session) = super::resume_watch::resume(browser, role, &run).await? {
             return Ok(session);
         }
         let original = {

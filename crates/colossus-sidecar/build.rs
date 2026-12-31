@@ -10,6 +10,13 @@ mod windows_browser_preview;
 mod manifest;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if env::var_os("CARGO_FEATURE_MACOS_BROWSER_FUNCTIONAL_PREVIEW").is_some()
+        && (env::var("TARGET")? != "aarch64-apple-darwin"
+            || env::var_os("CARGO_FEATURE_MACOS_BROWSER_HOST_ACCEPTANCE").is_some()
+            || env::var_os("COLOSSUS_SIDECAR_BROWSER_MANIFEST").is_some())
+    {
+        return Err("Mac Desktop browser requires a separate Apple Silicon worker without diagnostic adapters".into());
+    }
     if env::var("TARGET")? == "x86_64-apple-darwin" {
         println!("cargo:rustc-link-arg-bins=-Wl,-adhoc_codesign");
     }

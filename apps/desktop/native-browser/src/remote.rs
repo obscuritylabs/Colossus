@@ -87,7 +87,7 @@ struct Owner {
         debug_assertions
     ))]
     diagnostic_failures: std::sync::atomic::AtomicU8,
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     completed: Arc<crate::presentation::CompletedCache>,
 }
 
@@ -409,9 +409,9 @@ impl RemoteSurface {
                 BrowserError::Closed
             })?;
         let (events, receiver) = mpsc::channel(input_queue::CAPACITY);
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         let completed = Arc::new(crate::presentation::CompletedCache::default());
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         if read_only {
             completed.activate(lease);
         }
@@ -422,7 +422,7 @@ impl RemoteSurface {
             lease,
             digest,
             !read_only,
-            #[cfg(windows)]
+            #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
             &completed,
         )
         .await
@@ -462,7 +462,7 @@ impl RemoteSurface {
                 debug_assertions
             ))]
             diagnostic_failures: std::sync::atomic::AtomicU8::new(0),
-            #[cfg(windows)]
+            #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
             completed,
         });
         actor::start(&owner, receiver);
@@ -591,7 +591,7 @@ impl RemoteSurface {
         !self.0.read_only.load(Ordering::Acquire)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(crate) async fn completed_snapshot(
         &self,
     ) -> Result<Option<crate::presentation::CompletedSurface>, BrowserError> {

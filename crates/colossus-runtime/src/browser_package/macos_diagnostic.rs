@@ -14,13 +14,7 @@ use colossus_sandbox::{
     MacosBrowserSupervisor,
 };
 use serde::Deserialize;
-use std::{
-    collections::VecDeque,
-    path::PathBuf,
-    sync::{Mutex, OnceLock},
-    thread,
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,7 +165,7 @@ async fn settle_direct_child(
 impl Drop for MacosDiagnosticBrowserOwner {
     fn drop(&mut self) {
         if !self.direct_child_shutdown.load(Ordering::Acquire) {
-            retain(Arc::clone(&self.supervisor));
+            Arc::clone(&self.supervisor).retain_cleanup();
         }
     }
 }
@@ -263,7 +257,7 @@ pub(super) async fn install_metadata(
     });
     let (host, _retained) =
         RuntimeBrowserHost::macos_supervised_for_acceptance(fixture).map_err(|_| {
-            retain(Arc::clone(&supervisor));
+            Arc::clone(&supervisor).retain_cleanup();
             BrowserPackageError::CleanupUnknown
         })?;
     let protected_custody = supervisor
@@ -278,83 +272,13 @@ pub(super) async fn install_metadata(
     }))
 }
 
-struct Keeper {
-    owners: Mutex<VecDeque<Arc<MacosBrowserSupervisor>>>,
-    running: AtomicBool,
-}
-static KEEPER: OnceLock<Keeper> = OnceLock::new();
-
-fn keeper() -> &'static Keeper {
-    KEEPER.get_or_init(|| Keeper {
-        owners: Mutex::new(VecDeque::new()),
-        running: AtomicBool::new(false),
-    })
-}
-
-fn retain(owner: Arc<MacosBrowserSupervisor>) {
-    let keeper = keeper();
-    keeper
-        .owners
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push_back(owner);
-    if keeper
-        .running
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return;
+#[async_trait::async_trait]
+impl MacosBrowserCleanupOwner for MacosBrowserSupervisor {
+    async fn shutdown(&self) -> Result<(), BrowserDriverError> {
+        settle_direct_child(self).await.map(|_| ())
     }
-    if thread::Builder::new()
-        .name("colossus-mac-browser-diagnostic-cleanup".into())
-        .spawn(move || retry(keeper))
-        .is_err()
-    {
-        // A failed thread spawn never drops the process-static owner.
-        keeper.running.store(false, Ordering::Release);
-    }
-}
-
-fn retry(keeper: &'static Keeper) {
-    let runtime = loop {
-        match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => break runtime,
-            Err(_) => thread::sleep(Duration::from_secs(1)),
-        }
-    };
-    loop {
-        let owner = keeper
-            .owners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop_front();
-        if let Some(owner) = owner {
-            if runtime.block_on(settle_direct_child(&owner)).is_err() {
-                keeper
-                    .owners
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push_back(owner);
-                thread::sleep(Duration::from_secs(1));
-            }
-            continue;
-        }
-        keeper.running.store(false, Ordering::Release);
-        if keeper
-            .owners
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
-            || keeper
-                .running
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-        {
-            return;
-        }
+    fn retain_cleanup(self: Arc<Self>) {
+        super::macos_cleanup::retain(self);
     }
 }
 

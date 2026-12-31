@@ -75,7 +75,7 @@ mod tests;
 
 pub(super) async fn close(owner: &Arc<Owner>) -> Result<(), BrowserError> {
     owner.closing.store(true, Ordering::Release);
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     owner.completed.clear();
     hide(owner)?;
     let _operation = owner.operation.lock().await;

@@ -485,6 +485,14 @@ pub fn run() -> Result<(), BrowserDriverError> {
         serde_json::from_slice(&configuration_bytes).map_err(|_| BrowserDriverError::Denied)?;
     drop(bootstrap);
     configuration.enrollment.validate()?;
+    #[cfg(feature = "macos-browser-functional-preview")]
+    if configuration.persistent_profile.is_some()
+        || configuration.broker_tls.is_some()
+        || configuration.pki.is_some()
+        || configuration.enrollment.capabilities.restrictive_egress
+    {
+        return Err(BrowserDriverError::Unsupported);
+    }
     #[cfg(all(target_os = "macos", feature = "macos-synthetic-profile-diagnostic"))]
     synthetic_diagnostic_admission(&configuration)?;
     let selected_profile = configuration.persistent_profile.as_ref().map_or(

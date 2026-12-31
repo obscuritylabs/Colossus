@@ -53,10 +53,9 @@ pub(crate) async fn browser_context(
     }
     #[cfg(any(
         feature = "macos-contained-browser-diagnostic",
-        any(
-            feature = "windows-browser-development",
-            feature = "windows-browser-functional-preview"
-        )
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     ))]
     if let (Some(scope), Some(run), Some(conversation)) =
         (selected.clone(), run_id, conversation_id)
@@ -68,10 +67,9 @@ pub(crate) async fn browser_context(
     }
     #[cfg(not(any(
         feature = "macos-contained-browser-diagnostic",
-        any(
-            feature = "windows-browser-development",
-            feature = "windows-browser-functional-preview"
-        )
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     )))]
     let _ = (app, run_id, conversation_id);
     state.browser.snapshot().await

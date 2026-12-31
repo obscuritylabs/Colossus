@@ -66,19 +66,34 @@ pub(super) async fn owned(
     {
         let mut entries = sessions.lock().await;
         validate_request(&request, &installation, &control, &stopped)?;
-        if !entries.is_empty()
-            || entries
-                .insert(request.session_id.clone(), Arc::clone(&resource))
-                .is_some()
+        #[cfg(feature = "macos-browser-functional-preview")]
+        if installation.session.is_some() {
+            entries.retain(|_, entry| !entry.try_lock().is_ok_and(|resource| resource.closed));
+        }
+        #[cfg(feature = "macos-browser-functional-preview")]
+        let single = installation.session.is_none();
+        #[cfg(not(feature = "macos-browser-functional-preview"))]
+        let single = true;
+        if (single && !entries.is_empty())
+            || entries.contains_key(&request.session_id)
+            || entries.len() >= usize::from(installation.capabilities.limits.max_sessions)
         {
             return Err(BrowserDriverError::Denied);
         }
+        entries.insert(request.session_id.clone(), Arc::clone(&resource));
     }
     let startup = Startup::new(&control, &stopped);
     let result = startup.wait(start(&resource, &enrollment, &startup)).await;
     match result {
         Ok(bridge) if !control.is_cancelled() && !stopped.load(Ordering::Acquire) => {
-            Ok(Arc::new(Driver::new(bridge, resource, request, fenced)))
+            Ok(Arc::new(Driver::new(
+                bridge,
+                resource,
+                request,
+                fenced,
+                #[cfg(feature = "macos-browser-functional-preview")]
+                installation.session.is_some(),
+            )))
         }
         result => {
             resource.lock().await.cleanup().await?;
@@ -98,8 +113,14 @@ fn validate_request(
     }
     if request.options.mode != BrowserMode::Embedded
         || !matches!(request.options.profile, BrowserProfileSelection::Temporary)
-        || request.options.allowed_origins.len() != 1
     {
+        return Err(BrowserDriverError::Unsupported);
+    }
+    #[cfg(feature = "macos-browser-functional-preview")]
+    if installation.session.is_some() {
+        return Ok(());
+    }
+    if request.options.allowed_origins.len() != 1 {
         return Err(BrowserDriverError::Unsupported);
     }
     let value = request.options.allowed_origins[0].as_str();
@@ -176,17 +197,32 @@ async fn start(
     };
     if resource.installation.tls_config.is_none() {
         startup.check()?;
-        resource.egress = Some(
-            BrowserEgressLease::start_at_port_with_public_web(
+        #[cfg(feature = "macos-browser-functional-preview")]
+        if let Some(session) = &resource.installation.session {
+            let lease = BrowserEgressLease::start_with_public_web(
                 resource.request.session_id.clone(),
                 resource.request.options.allowed_origins.clone(),
                 resource.installation.egress,
-                resource.installation.proxy_port,
                 resource.request.options.public_web,
             )
             .await
-            .map_err(|_| BrowserDriverError::Unavailable)?,
-        );
+            .map_err(|_| BrowserDriverError::Unavailable)?;
+            session.seal(&resource.installation, lease.address().port())?;
+            resource.egress = Some(lease);
+        }
+        if resource.egress.is_none() {
+            resource.egress = Some(
+                BrowserEgressLease::start_at_port_with_public_web(
+                    resource.request.session_id.clone(),
+                    resource.request.options.allowed_origins.clone(),
+                    resource.installation.egress,
+                    resource.installation.proxy_port,
+                    resource.request.options.public_web,
+                )
+                .await
+                .map_err(|_| BrowserDriverError::Unavailable)?,
+            );
+        }
     }
     startup.check()?;
     let streams = spawn(
@@ -196,6 +232,13 @@ async fn start(
         startup,
     )?;
     for (index, output) in streams.output.into_iter().enumerate() {
+        #[cfg(feature = "macos-browser-functional-preview")]
+        if resource.installation.session.is_some() {
+            resource.drains.push(tokio::task::spawn_blocking(move || {
+                std::io::copy(&mut { output }, &mut std::io::sink())
+            }));
+            continue;
+        }
         let name = match index {
             0 => "native-stdout.log".into(),
             1 => "native-stderr.log".into(),
@@ -485,18 +528,22 @@ async fn receipt_phase(
     tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut record))
         .await
         .map_err(|_| {
-            eprintln!("Mac diagnostic startup: phase {expected} timed out");
+            #[cfg(debug_assertions)]
+            eprintln!("Mac browser startup: phase {expected} timed out");
             BrowserDriverError::OutcomeUnknown
         })?
         .map_err(|_| {
-            eprintln!("Mac diagnostic startup: phase {expected} disconnected");
+            #[cfg(debug_assertions)]
+            eprintln!("Mac browser startup: phase {expected} disconnected");
             BrowserDriverError::OutcomeUnknown
         })?;
     if record != [b'C', b'B', b'H', 1, expected] {
-        eprintln!("Mac diagnostic startup: phase {expected} rejected");
+        #[cfg(debug_assertions)]
+        eprintln!("Mac browser startup: phase {expected} rejected");
         return Err(BrowserDriverError::Denied);
     }
-    eprintln!("Mac diagnostic startup: phase {expected} completed");
+    #[cfg(debug_assertions)]
+    eprintln!("Mac browser startup: phase {expected} completed");
     Ok(())
 }
 

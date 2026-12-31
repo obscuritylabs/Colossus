@@ -439,19 +439,23 @@ macOS code signing changes executable bytes, so a digest captured by the Rust bu
 script cannot authenticate the final signed sidecar. Release packaging therefore uses
 a two-phase contract:
 
-1. A credential-free runner creates and archives the unsigned `.app` with both
-   `externalBin` entries.
-2. A fresh signing runner verifies and extracts those exact bytes, then imports the
-   Developer ID and notarization authority.
-3. Packaging signs the nested sidecar and CLI individually.
+1. A credential-free runner archives the unsigned `.app` with the CLI, worker,
+   ripgrep, and Apple silicon browser host. Framework aliases are removed for the
+   link-free handoff.
+2. A fresh signing runner verifies the archive and extraction. It restores only
+   the four expected CEF links. Stable signing uses the protected Developer ID and
+   notarization credentials.
+3. Packaging signs the browser libraries, framework, helpers and host. It binds the
+   final inventory digest and two host code hashes into the worker before signing
+   the worker, CLI and ripgrep individually.
 4. It hashes those final bytes into
    `Contents/Resources/colossus-bundle-manifest.json`.
 5. It patches the exact manifest SHA-256 into the one fixed binding record in the
    already-built desktop executable, then signs that executable and the outer app
    without `--deep`.
 6. It verifies every nested signature, the outer seal, the embedded manifest binding,
-   and both nested-binary hashes before
-   optional notarization and stapling.
+   and all three executable hashes. Stable releases require notarization, stapling
+   and an independent [installed archive check](testing.md#installed-macos-browser).
 
 The signed running desktop executable is the manifest trust anchor. Release native code
 ignores the compile-time `unsealed_release` marker, opens the resource once with

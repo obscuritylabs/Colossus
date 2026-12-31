@@ -1,15 +1,15 @@
 //! Trusted owned native pixel views for a separately contained offscreen host.
 //! This adapter does not grant browser authority or enable production automation.
 mod callbacks;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 mod completed;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 mod completed_cache;
 mod ffi;
 mod lifecycle;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 pub use completed::CompletedSurface;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 pub(crate) use completed_cache::CompletedCache;
 #[cfg(all(windows, feature = "native-test-driver"))]
 mod windows_acceptance;
@@ -42,7 +42,7 @@ struct Owner {
     focus: Box<dyn Fn(Lease, bool) + Send + Sync>,
     frames: Mutex<LatestFrames>,
     scheduled: AtomicBool,
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     completed: Mutex<Option<Arc<CompletedCache>>>,
     #[cfg(feature = "native-test-driver")]
     accepted_frame: Mutex<Option<AcceptedNativeFrame>>,
@@ -131,7 +131,7 @@ pub struct PresentationSurface {
     codec: Mutex<FrameCodec>,
 }
 impl PresentationSurface {
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(crate) fn retain_completed_in(
         &self,
         cache: Arc<CompletedCache>,
@@ -166,7 +166,7 @@ impl PresentationSurface {
             focus: Box::new(focus),
             frames: Mutex::new(frames),
             scheduled: AtomicBool::new(false),
-            #[cfg(windows)]
+            #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
             completed: Mutex::new(None),
             #[cfg(feature = "native-test-driver")]
             accepted_frame: Mutex::new(None),
@@ -497,14 +497,18 @@ fn schedule(window: &Window, owner: &Arc<Owner>, handle: usize) -> Result<(), Br
                             count,
                         });
                     }
-                    #[cfg(windows)]
+                    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                     if shown
                         && let Ok(cache) = owner.completed.lock()
                         && let Some(cache) = cache.as_ref()
                     {
                         cache.accepted(frame);
                     }
-                    #[cfg(not(any(windows, feature = "native-test-driver")))]
+                    #[cfg(not(any(
+                        windows,
+                        feature = "macos-browser-functional-preview",
+                        feature = "native-test-driver"
+                    )))]
                     let _ = shown;
                 }
             } else {

@@ -82,6 +82,7 @@ legacy_python_sources=$(git ls-files -- '*.py' ':(exclude)sdk/python/**' \
     ':(exclude)native/browser/scripts/test_renderer_custody_probe.py' \
     ':(exclude)native/browser/scripts/pki_fixture_proxy.py' \
     ':(exclude)native/browser/scripts/stage_macos.py' \
+    ':(exclude)scripts/desktop-browser-macos.py' \
     ':(exclude)native/browser/scripts/stage_host_macos.py' \
     ':(exclude)native/browser/scripts/test_stage_macos.py' \
     ':(exclude)native/browser/scripts/test_launcher_macos.py' \

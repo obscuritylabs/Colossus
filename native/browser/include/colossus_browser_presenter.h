@@ -6,17 +6,20 @@ extern "C" {
 #endif
 /* Trusted native presenter owns monotonic opaque identities and borrows callbacks
  * until destruction acknowledgement; OS handle/pointer reuse cannot redirect them.
- * Neither renderer nor model supplies the parent, owner, callback or pixelskey.
+ * Neither renderer nor model supplies the parent, owner, callback or pixels.
  * Every API requires the create thread; presented BGRA bytes are copied.
+ * For Mac KEY_DOWN/KEY_UP only, the high byte of key_code holds NSEvent.keyCode
+ * plus one (0 is reserved for legacy virtual-key-only input). The low byte is
+ * the Windows virtual key. Printable text and IME commits travel separately.
  */
 typedef void (*colossus_presenter_input_fn)(void* owner, const colossus_cef_input* input);
 typedef void (*colossus_presenter_focus_fn)(void* owner, int32_t focused);
 uintptr_t colossus_presenter_create(uintptr_t parent, void* owner,
   colossus_presenter_input_fn input, colossus_presenter_focus_fn focus);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 /* Static completed image: hidden at creation, never focusable and has no input
  * callbacks or browser host. The monotonic epoch below is only a local display
- * heartbeat, bounded to1500ms; it cannot renew any Core/browser authority.
+ * heartbeat, bounded to 1500 ms. It cannot renew any Core/browser authority.
  */
 uintptr_t colossus_presenter_snapshot_create(uintptr_t parent);
 int32_t colossus_presenter_snapshot_show(uintptr_t view, uint64_t epoch, uint32_t display_ms,

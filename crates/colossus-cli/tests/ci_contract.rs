@@ -698,8 +698,8 @@ fn premerge_requires_an_authorized_label_and_representative_platforms() {
     );
     assert_eq!(
         field(job(jobs, "macos-desktop-bundle"), "timeout-minutes").as_u64(),
-        Some(75),
-        "macOS Desktop packaging must allow a cold optimized build to finish"
+        Some(120),
+        "macOS packaging includes the Chromium build and installed browser test"
     );
     assert_eq!(
         field(job(jobs, "windows-runtime"), "runs-on").as_str(),
@@ -959,6 +959,8 @@ fn premerge_requires_an_authorized_label_and_representative_platforms() {
     assert!(!desktop_acceptance.contains("npm run tauri:build"));
     assert!(!desktop_bundle.contains("npm run tauri:build"));
     assert!(desktop_bundle.contains("npm run tauri:bundle:macos"));
+    assert!(desktop_bundle.contains("scripts/ci/prepare-macos-signing.sh"));
+    assert!(desktop_bundle.contains("scripts/ci/verify-macos-desktop.sh"));
     assert!(desktop_bundle.contains("CARGO_TARGET_DIR"));
     assert!(!desktop_bundle.contains("npm run test:browser-native"));
 
@@ -970,7 +972,7 @@ fn premerge_requires_an_authorized_label_and_representative_platforms() {
 }
 
 #[test]
-fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
+fn release_gates_installed_desktop_artifacts_for_stable_and_preview_tags() {
     let workflow = workflow("release.yml");
     let release_jobs = jobs(&workflow);
     assert_eq!(
@@ -1017,6 +1019,8 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
     }
     let desktop_build = job(release_jobs, "desktop_macos_build");
     let desktop = job(release_jobs, "desktop_macos");
+    let stable_desktop = job(release_jobs, "desktop_macos_signed");
+    let installed = job(release_jobs, "desktop_macos_smoke");
     let sdk = job(release_jobs, "sdk_release");
     assert_eq!(field(sdk, "runs-on").as_str(), Some("ubuntu-24.04"));
     assert_eq!(field(sdk, "needs").as_str(), Some("validate"));
@@ -1026,18 +1030,37 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
     );
     assert_eq!(field(desktop_build, "runs-on").as_str(), Some("macos-15"));
     assert_eq!(field(desktop_build, "needs").as_str(), Some("validate"));
-    assert_eq!(
-        field(desktop_build, "if").as_str(),
-        Some("needs.validate.outputs.target_channel != 'stable'")
-    );
-    assert_eq!(field(desktop, "runs-on").as_str(), Some("macos-15"));
+    assert!(!desktop_build.contains_key("if"));
     assert_eq!(
         field(desktop, "if").as_str(),
-        Some("needs.validate.outputs.target_channel != 'stable'")
+        Some("needs.validate.outputs.release_channel != 'stable'")
+    );
+    assert!(!desktop.contains_key("environment"));
+    assert_eq!(
+        field(stable_desktop, "environment").as_str(),
+        Some("release-signing")
     );
     assert_eq!(
-        strings(field(desktop, "needs"), "Desktop signing needs"),
-        ["desktop_macos_build", "validate"]
+        field(stable_desktop, "if").as_str(),
+        Some(
+            "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.validate.outputs.publish_draft == 'true' && needs.validate.outputs.release_channel == 'stable'"
+        )
+    );
+    for signer in [desktop, stable_desktop] {
+        assert_eq!(field(signer, "runs-on").as_str(), Some("macos-15"));
+        assert_eq!(
+            strings(field(signer, "needs"), "Desktop signing needs"),
+            ["desktop_macos_build", "validate"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+    }
+    assert_eq!(field(installed, "runs-on").as_str(), Some("macos-15"));
+    assert!(!installed.contains_key("environment"));
+    assert_eq!(
+        strings(field(installed, "needs"), "installed Desktop test needs"),
+        ["desktop_macos", "desktop_macos_signed", "validate"]
             .into_iter()
             .map(str::to_owned)
             .collect()
@@ -1053,6 +1076,8 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
             "control_plane",
             "desktop_macos",
             "desktop_macos_build",
+            "desktop_macos_signed",
+            "desktop_macos_smoke",
             "desktop_windows_preview",
             "desktop_windows_signed",
             "sdk_release",
@@ -1071,7 +1096,7 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
         "target_channel: ${{ steps.request.outputs.target_channel }}",
         "printf 'target_channel=%s\\n' \"$tag_channel\"",
         "if: needs.validate.outputs.target_channel == 'stable'",
-        "if: needs.validate.outputs.target_channel != 'stable'",
+        "if: needs.validate.outputs.release_channel != 'stable'",
         "sdk_base_tag: ${{ steps.request.outputs.sdk_base_tag }}",
         "source_date_epoch: ${{ steps.request.outputs.source_date_epoch }}",
         "git tag --merged \"$source_commit\"",
@@ -1082,8 +1107,12 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
         "node scripts/ci/verify-sdk-release.mjs",
         "name: colossus-sdk-release",
         "sdk_release=\"$SDK_RELEASE_RESULT\"",
-        "test \"$MACOS_DESKTOP_BUILD_RESULT\" = skipped",
+        "desktop_macos_build=\"$MACOS_DESKTOP_BUILD_RESULT\"",
+        "desktop_macos_smoke=\"$MACOS_SMOKE_RESULT\"",
+        "desktop_macos_signed=\"$MACOS_SIGNED_RESULT\"",
+        "desktop_macos=\"$MACOS_DESKTOP_RESULT\"",
         "test \"$MACOS_DESKTOP_RESULT\" = skipped",
+        "test \"$MACOS_SIGNED_RESULT\" = skipped",
         "test \"$WINDOWS_DESKTOP_RESULT\" = skipped",
         "windows_cli_sign=\"$WINDOWS_CLI_SIGN_RESULT\"",
         "desktop_windows_signed=\"$WINDOWS_SIGNED_DESKTOP_RESULT\"",
@@ -1095,18 +1124,18 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
         "obscuritylabs_colossus_sdk-${RELEASE_VERSION}.tar.gz",
         "colossus-sdk-${RELEASE_TAG}-manifest.json",
         "colossus-sdk-${RELEASE_TAG}-SHA256SUMS",
-        "COLOSSUS_DESKTOP_SIGNING_IDENTITY=-",
-        "COLOSSUS_DESKTOP_TEAM_ID=ADHOC",
+        "COLOSSUS_DESKTOP_SIGNING_IDENTITY: \"-\"",
+        "macos_team=ADHOC",
+        "COLOSSUS_DESKTOP_TEAM_ID: ${{ needs.validate.outputs.macos_team }}",
         "COLOSSUS_DESKTOP_RELEASE_VERSION: ${{ needs.validate.outputs.version }}",
         "./scripts/package-desktop-macos build",
         "./scripts/package-desktop-macos sign \"$COLOSSUS_DESKTOP_UNSIGNED_APP\"",
         "Colossus Desktop.unsigned.zip",
         "desktop-macos-unsigned-aarch64-apple-darwin",
-        "/usr/bin/ditto -x -k",
-        "verify-desktop-unsigned-archive.mjs",
-        "--extracted-root \"$destination\"",
-        "protected_hashes=()",
-        "realpathSync(process.execPath)",
+        "bash scripts/ci/prepare-macos-signing.sh",
+        "bash scripts/ci/sign-macos-desktop.sh",
+        "bash scripts/ci/verify-macos-desktop.sh",
+        "Colossus-Desktop-STABLE-${RELEASE_TAG}-aarch64-apple-darwin.zip",
         "Colossus-Desktop-DEVELOPER-PREVIEW-${RELEASE_TAG}-aarch64-apple-darwin.zip",
         "Colossus-Desktop-VALIDATION-ONLY-ADHOC-${RELEASE_TAG}-aarch64-apple-darwin.zip",
         "colossus-desktop-validation-only-adhoc-aarch64-apple-darwin",
@@ -1119,7 +1148,7 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
         "codeSigning = 'azure_artifact_signing'",
         "Colossus-Desktop-STABLE-${RELEASE_TAG}-x86_64-pc-windows-msvc-setup.exe",
         "Colossus-Desktop-DEVELOPER-PREVIEW-${RELEASE_TAG}-x86_64-pc-windows-msvc-setup.exe",
-        "-eq 45",
+        "-eq 47",
         "expected_assets=42",
         "expected_assets=38",
     ] {
@@ -1151,7 +1180,8 @@ fn release_signs_windows_artifacts_for_stable_and_preview_tags() {
         .map(|offset| signed_windows_start + offset)
         .expect("Control Plane job");
     let build_job = &source[build_start..sign_start];
-    let sign_job = &source[sign_start..windows_start];
+    let smoke_start = source.find("  desktop_macos_smoke:").expect("smoke job");
+    let sign_job = &source[sign_start..smoke_start];
     let windows_job = &source[windows_start..signed_windows_start];
     let signed_windows_job = &source[signed_windows_start..control_plane_start];
     for forbidden in [

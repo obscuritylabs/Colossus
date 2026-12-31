@@ -52,6 +52,16 @@ unavailable; use **Open in system browser** for flows that need them.
 Under **Settings → Global → Browser**, set an optional HTTP or HTTPS new-tab address.
 The default is an empty tab. Tabs are not restored when Desktop restarts.
 
+### Browse with the agent on Apple silicon
+
+On macOS 14 or later, Apple silicon releases with Chromium include a supervised
+browser for Managed Local conversations. Ask the agent to open an allowed page,
+inspect a form, interact with it or take a screenshot. The agent uses a temporary
+profile and the conversation's browser permissions. You can watch the page in
+Desktop. A later run needs fresh authorization before continuing a suspended page.
+The session does not import Safari cookies or personal sign-ins. Private CA trust
+and client certificate selection are unavailable in this edition.
+
 ### Remember a website sign-in on Windows
 
 Open **Workspace browser profile** on that settings page and enable **Remember

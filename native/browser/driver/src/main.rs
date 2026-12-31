@@ -1,6 +1,17 @@
 //! Private supervised CEF host. This is never a general CDP server.
 
 #[cfg(all(
+    feature = "macos-browser-functional-preview",
+    any(
+        not(target_os = "macos"),
+        feature = "macos-synthetic-profile-diagnostic",
+        feature = "macos-owned-profile-development",
+        feature = "macos-owned-process-development"
+    )
+))]
+compile_error!("Mac Desktop requires a separate host without diagnostic profile adapters");
+
+#[cfg(all(
     feature = "windows-browser-functional-preview",
     any(not(windows), not(target_arch = "x86_64"))
 ))]

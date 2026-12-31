@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 windows-browser-functional-preview = ["colossus-windows-process/windows-browser-functional-preview"]
 native-custody-test = []
 macos-owned-profile-development = []
+macos-browser-functional-preview = []
 macos-synthetic-profile-diagnostic = []
 macos-owned-process-development = []
 

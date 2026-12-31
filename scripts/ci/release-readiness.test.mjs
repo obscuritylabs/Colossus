@@ -102,6 +102,7 @@ test("release readiness permits maintained SDK, build, and plugin Python sources
     "native/browser/scripts/test_renderer_custody_probe.py",
     "native/browser/scripts/pki_fixture_proxy.py",
     "native/browser/scripts/stage_macos.py",
+    "scripts/desktop-browser-macos.py",
     "native/browser/scripts/stage_host_macos.py",
     "native/browser/scripts/test_stage_macos.py",
     "native/browser/scripts/test_launcher_macos.py",

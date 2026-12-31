@@ -34,9 +34,9 @@ pub(super) struct WindowsScreen {
     pub center_bgra: [u8; 4],
 }
 unsafe extern "C" {
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(super) fn colossus_presenter_snapshot_create(parent: usize) -> usize;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(super) fn colossus_presenter_snapshot_show(
         view: usize,
         epoch: u64,

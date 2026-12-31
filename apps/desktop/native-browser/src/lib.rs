@@ -15,10 +15,22 @@
 ))]
 compile_error!("functional browser presentation supports Windows x64 without CEF or test bridges");
 
+#[cfg(all(
+    feature = "macos-browser-functional-preview",
+    any(
+        not(target_os = "macos"),
+        not(target_arch = "aarch64"),
+        feature = "cef-preview",
+        feature = "native-test-driver"
+    )
+))]
+compile_error!("functional Mac presentation requires Apple Silicon without CEF or test bridges");
+
 #[cfg(feature = "cef-preview")]
 pub mod chromium;
 #[cfg(any(
     feature = "cef-preview",
+    feature = "macos-browser-functional-preview",
     feature = "windows-browser-functional-preview"
 ))]
 pub mod contained;

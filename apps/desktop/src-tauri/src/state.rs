@@ -1014,13 +1014,10 @@ impl AppState {
 
     #[cfg(any(
         feature = "embedded-chromium-preview",
-        any(
-            feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
-        )
+        feature = "macos-contained-browser-diagnostic",
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     ))]
     pub(crate) async fn managed_browser_for(&self, space_id: &str) -> Option<NativeBrowserClient> {
         self.existing_managed_space_runtime(space_id)

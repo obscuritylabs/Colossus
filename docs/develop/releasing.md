@@ -10,12 +10,13 @@ type: how-to
 ## Goal
 
 Publish one stable Colossus version as six GitHub CLI archives, a signed Windows x64
-Desktop installer, Linux Control Plane bundles and images, six VS Code packages,
+Desktop installer, a notarized Apple silicon Desktop archive, Linux Control Plane bundles and images, six VS Code packages,
 two reviewed bootstrap installers,
 `@obscuritylabs/colossus-sdk` on npm, `obscuritylabs-colossus-sdk` on PyPI, and
 `sdk/go/vX.Y.Z` from the same immutable source commit. Stable releases require Azure
-Artifact Signing for the Windows executables and installer. They do not include a
-macOS Desktop artifact until Apple signing and notarization are configured.
+Artifact Signing for the Windows executables and installer, and
+[Apple signing and notarization](#macos-signing-and-browser-verification) for Desktop.
+Missing credentials block the stable release.
 
 ## Prerequisites
 
@@ -143,7 +144,8 @@ gh workflow run release.yml --ref BRANCH -f version=vX.Y.Z
 
 For a stable target this proves release readiness, all six native CLI jobs, SDK
 generation and tests, package construction, intrinsic package metadata, the candidate
-manifest, and checksums. Signed Windows jobs are skipped because manual dispatch cannot
+manifest, checksums and a validation-only macOS browser bundle. Signed Mac and
+Windows jobs are skipped because manual dispatch cannot
 enter the tag-scoped `release-signing` environment. Download the
 `colossus-sdk-release` Actions artifact if manual package inspection is needed.
 Manual validation uses the GitHub compiler cache. After tag validation, the six CLI
@@ -162,8 +164,8 @@ git push origin vX.Y.Z
 ```
 
 The tag workflow creates a draft only after the six CLI archives, signed Windows x64
-Desktop installer, and immutable SDK
-candidate pass. Before publishing the draft, verify that it contains exactly:
+Desktop installer, notarized Apple silicon Desktop ZIP, installed browser smoke test
+and immutable SDK candidate pass. Before publishing the draft, verify that it contains exactly:
 
 - six CLI archives and six adjacent `.sha256` files;
 - `colossus-install.sh` and `colossus-install.ps1`, each with an adjacent `.sha256`;
@@ -171,6 +173,7 @@ candidate pass. Before publishing the draft, verify that it contains exactly:
 - one Python wheel and one source distribution;
 - `colossus-sdk-vX.Y.Z-manifest.json`; and
 - `colossus-sdk-vX.Y.Z-SHA256SUMS`;
+- `Colossus-Desktop-STABLE-vX.Y.Z-aarch64-apple-darwin.zip` and its `.sha256`
 - a signed `Colossus-Desktop-STABLE-vX.Y.Z-x86_64-pc-windows-msvc-setup.exe`,
   its `.sha256`, sealed bundle manifest, and provenance JSON.
 - two `Colossus-Control-Plane-TAG-TARGET.tar.gz` server/web/deployment bundles and
@@ -179,7 +182,7 @@ candidate pass. Before publishing the draft, verify that it contains exactly:
 - six `Colossus-VSCode-TAG-PLATFORM.vsix` packages with checksums, for Linux,
   macOS, and Windows x64/arm64.
 
-The complete stable release has 45 assets. Ordinary previews have 42; previews built
+The complete stable release has 47 assets. Ordinary previews have 42. Previews built
 from an unchanged stable source version have 38 because they omit bootstrap installers.
 Control Plane and VSIX jobs are required by the release gate for every channel. The
 extension retains its independently versioned package metadata; release filenames
@@ -200,7 +203,8 @@ the core tag's commit.
 
 The stable GitHub Release contains the six CLI archives and checksums, the two
 repository-owned bootstrap installers and checksums, the five immutable SDK candidate
-files, four signed Windows Desktop assets, Linux Control Plane bundles and offline
+files, four signed Windows Desktop assets, a notarized Mac ZIP with its checksum,
+Linux Control Plane bundles and offline
 images, and six platform-specific VSIX packages with checksums. The Windows CLI
 archives contain signed executables. Publishing also starts the separate Control
 Plane image publisher. When `publish-sdks` is true, the protected publisher releases the same
@@ -439,6 +443,31 @@ rm -r "$documentation_auth"
 See [documentation hosting](../cloud/deployment/documentation.md) for the portable `/docs/`
 mount, Kubernetes deployment, and browser/agent search. The canonical GitHub Pages
 publication continues independently.
+
+### macOS signing and browser verification
+
+Set the repository variable `MACOS_TEAM_ID` to the public 10-character Apple team ID.
+In the protected `release-signing` environment, provision the Developer ID Application
+identity and private key as `MACOS_DEVELOPER_ID_P12_BASE64` and its password as
+`MACOS_DEVELOPER_ID_P12_PASSWORD`. Apple notarization uses
+`MACOS_NOTARY_API_KEY_BASE64` (the encoded .p8), `MACOS_NOTARY_ISSUER_ID` and
+`MACOS_NOTARY_KEY_ID`. Keep these values out of build jobs, logs and release notes.
+
+Stable and Developer Preview builds for Apple silicon select
+`macos-browser-functional-preview`. The supervised temporary Chromium edition requires macOS 14 or newer.
+It has no persistent profile, private CA or automated client certificate support.
+The unsigned build stages the pinned framework, five helpers, native host and notices.
+The stable signer checks the source and archive before importing credentials into a
+temporary keychain. It signs from the inner libraries out, binds the signed browser
+inventory and host code hashes into the worker, then signs the app, notarizes it
+and staples the ticket. Stable downloads use the ZIP and checksum. Automatic
+updates require separate authorization.
+
+Before publishing, confirm that the independent Mac job verified the downloaded
+archive's checksum, nested signatures, worker binding, stapled ticket and Gatekeeper
+assessment. It launches Desktop and runs [installed browser acceptance](testing.md#installed-macos-browser).
+Manual validation runs the browser test against an ad-hoc bundle without enabling
+Managed Local. A preview or validation run cannot supply the stable signing receipt.
 
 ### Windows Artifact Signing authority
 

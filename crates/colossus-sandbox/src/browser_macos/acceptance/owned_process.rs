@@ -1,5 +1,6 @@
 //! Native package composition for the independently deployed creator and keeper.
 
+#[cfg(debug_assertions)]
 use super::{Entry, MacosBrowserOwnedProcessConfig, decode_hash};
 use colossus_mac_browser_process_broker::{
     CoreProcessOwner, DeploymentImage, DeploymentLaunch, DeploymentSetup,
@@ -18,6 +19,7 @@ pub(super) struct Installation {
 }
 
 impl Installation {
+    #[cfg(debug_assertions)]
     pub(super) fn bind(
         app: &Path,
         config: MacosBrowserOwnedProcessConfig,
@@ -93,6 +95,7 @@ impl Installation {
     }
 }
 
+#[cfg(debug_assertions)]
 fn file_digest(entries: &[Entry], path: &str) -> Result<[u8; 32], BrowserDriverError> {
     let entry = entries
         .iter()

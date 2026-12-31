@@ -5,11 +5,14 @@ mod expiry;
 mod handoff;
 mod identity;
 pub(super) mod lifecycle;
+#[cfg(any(
+    windows,
+    all(target_os = "macos", feature = "macos-browser-functional-preview")
+))]
+mod resume_watch;
 pub(super) mod selection;
 mod types;
 mod watch;
-#[cfg(windows)]
-mod windows_watch;
 
 pub(super) use types::NativeState;
 pub use types::{

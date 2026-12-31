@@ -52,6 +52,14 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as 
 mod logging;
 #[cfg(all(
     target_os = "macos",
+    any(
+        feature = "macos-browser-functional-preview",
+        all(debug_assertions, feature = "macos-browser-host-acceptance")
+    )
+))]
+mod macos_profile_budget;
+#[cfg(all(
+    target_os = "macos",
     debug_assertions,
     feature = "macos-browser-host-acceptance"
 ))]
@@ -410,12 +418,26 @@ async fn run_with_browser_owner(
     if config.browser.enabled {
         // Independent executable seal and fixed adjacent inventory; inherited app
         // configuration cannot select a browser, image, transport or private profile.
-        *browser = colossus_runtime::browser_package::discover(
-            include_bytes!(concat!(env!("OUT_DIR"), "/browser-manifest.json")),
-            &instance_dir,
-        )
-        .await
-        .map_err(|_| FailureCode::InvalidConfiguration)?;
+        #[cfg(feature = "macos-browser-functional-preview")]
+        #[used]
+        static MAC_BROWSER: &str = concat!(
+            "COLOSSUS_MAC_BROWSER_V1=",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0000000000000000000000000000000000000000",
+            "0000000000000000000000000000000000000000",
+            ":END_COLOSSUS_MAC_BROWSER"
+        );
+        #[cfg(feature = "macos-browser-functional-preview")]
+        let manifest = std::hint::black_box(&MAC_BROWSER).as_bytes();
+        #[cfg(not(feature = "macos-browser-functional-preview"))]
+        let manifest = include_bytes!(concat!(env!("OUT_DIR"), "/browser-manifest.json"));
+        *browser = colossus_runtime::browser_package::discover(manifest, &instance_dir)
+            .await
+            .map_err(|_| FailureCode::InvalidConfiguration)?;
+        #[cfg(all(target_os = "macos", feature = "macos-browser-functional-preview"))]
+        if browser.is_some() {
+            macos_profile_budget::prepare().map_err(|_| FailureCode::InvalidConfiguration)?;
+        }
         #[cfg(all(windows, feature = "windows-browser-functional-preview"))]
         {
             if browser.is_some() {

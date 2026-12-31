@@ -25,7 +25,7 @@ struct Tab {
   CefRefPtr<CefRegistration> observer_registration;
   bool closing = false;
   bool visible = false;
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   bool automation_focus = false;
 #endif
   bool acceptance_probe_pending = false;

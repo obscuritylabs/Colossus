@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
 #include "agent_indicator_win.h"
 #include "annotation_win.h"
 #endif
@@ -20,7 +20,7 @@ struct Presentation {
   bool visible = false, focused = false;
   std::chrono::steady_clock::time_point deadline{};
   std::vector<uint8_t> frame;
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   AgentIndicator indicator;
   AnnotationOverlay annotations;
 #endif
@@ -96,7 +96,7 @@ void PresentationPaint(colossus_cef_tab tab, uint64_t generation,
   }
   state.frame.assign(static_cast<const uint8_t*>(pixels),
                      static_cast<const uint8_t*>(pixels) + size);
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   state.indicator.Paint(state.frame, width, height, state.scale, std::chrono::steady_clock::now());
   state.annotations.Paint(state.frame, width, height, state.scale, std::chrono::steady_clock::now());
 #endif
@@ -107,7 +107,7 @@ void PresentationPaint(colossus_cef_tab tab, uint64_t generation,
 void PresentationExpire() {
   for (auto& [tab, state] : presentations) {
     const auto browser = tabs.find(tab);
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
     if (state.indicator.Expire(std::chrono::steady_clock::now()) && Lease(state) &&
         browser != tabs.end() && browser->second.browser)
       browser->second.browser->GetHost()->Invalidate(PET_VIEW);
@@ -122,7 +122,7 @@ void PresentationExpire() {
         host->SetFocus(false); host->ImeCancelComposition(); host->WasHidden(true);
       }
       state.visible = false; state.focused = false; Clear(state);
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
       state.indicator.Clear();
       state.annotations.Clear();
 #endif
@@ -137,7 +137,7 @@ void PresentationDocument(colossus_cef_tab tab, uint64_t generation) {
   if (found != presentations.end()) {
     auto& state = found->second;
     state.visible = false; state.focused = false; Clear(state);
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
     state.indicator.Clear();
     state.annotations.Clear();
 #endif
@@ -187,7 +187,7 @@ extern "C" int32_t colossus_cef_presentation_configure(colossus_cef_tab tab,
   auto& state = presentations[tab];
   if (state.generation == generation && viewport <= state.viewport) return COLOSSUS_CEF_DENIED;
   Clear(state);
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   state.indicator.Clear();
   state.annotations.Clear();
 #endif
@@ -198,7 +198,7 @@ extern "C" int32_t colossus_cef_presentation_configure(colossus_cef_tab tab,
   auto host = browser->browser->GetHost();
   host->SetFocus(false); host->ImeCancelComposition(); host->WasHidden(false);
   host->NotifyScreenInfoChanged(); host->WasResized();
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   // A viewer may attach after the page has already painted for automation or
   // screenshot capture. An unchanged offscreen size need not schedule another
   // OnPaint; explicitly request fresh pixels for this newly admitted lease.
@@ -225,7 +225,7 @@ extern "C" int32_t colossus_cef_presentation_visible(colossus_cef_tab tab,
   state->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(lease_ms);
   auto host = browser->browser->GetHost();
   if (!visible) { state->focused = false; host->SetFocus(false); host->ImeCancelComposition(); Clear(*state); }
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   if (!visible) { state->indicator.Clear(); state->annotations.Clear(); }
 #endif
   host->WasHidden(!visible);
@@ -259,7 +259,7 @@ extern "C" int32_t colossus_cef_presentation_frame(colossus_cef_tab tab,
   std::memcpy(bytes, state->frame.data(), state->frame.size()); Clear(*state);
   return COLOSSUS_CEF_OK;
 }
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
 extern "C" int32_t colossus_cef_presentation_annotations(colossus_cef_tab tab,
     uint64_t generation, uint64_t document, const colossus_cef_annotation* marks,
     size_t count, uint32_t ttl_ms) {
@@ -349,6 +349,28 @@ extern "C" int32_t colossus_cef_presentation_input(colossus_cef_tab tab,
       input->kind == COLOSSUS_CEF_KEY_UP ? KEYEVENT_KEYUP : KEYEVENT_CHAR;
   key.windows_key_code = input->key_code; key.character = input->key_code;
   key.unmodified_character = input->key_code; key.modifiers = input->modifiers;
+#if defined(OS_MAC)
+  if (input->kind != COLOSSUS_CEF_CHARACTER && input->key_code > 255) {
+    // The presenter packs keyCode + 1 above the virtual key, so the Mac A
+    // key (0) is distinct from the older virtual-key-only events.
+    const int native = (input->key_code >> 8) - 1;
+    const int vk = input->key_code & 255;
+    if (native > 127 || !vk) return COLOSSUS_CEF_INVALID;
+    key.windows_key_code = vk;
+    key.native_key_code = native;
+    // Printable text is delivered by ImeCommitText, never twice.
+    key.character = key.unmodified_character = 0;
+    if (vk == 8 || vk == 9 || vk == 13 || vk == 27) {
+      key.character = key.unmodified_character = vk == 8 ? 0x7f : vk;
+    } else if ((input->modifiers & EVENTFLAG_COMMAND_DOWN) && vk >= 'A' && vk <= 'Z') {
+      key.character = key.unmodified_character = vk + ('a' - 'A');
+      if (vk == 'A' && input->kind == COLOSSUS_CEF_KEY_DOWN) {
+        if (auto frame = browser->browser->GetFocusedFrame()) frame->SelectAll();
+        return COLOSSUS_CEF_OK;
+      }
+    }
+  }
+#endif
   host->SendKeyEvent(key);
   return COLOSSUS_CEF_OK;
 }

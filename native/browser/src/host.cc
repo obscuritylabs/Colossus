@@ -407,6 +407,19 @@ extern "C" int32_t colossus_cef_bootstrap(const colossus_cef_bootstrap_options* 
   settings.command_line_args_disabled = true;
   settings.remote_debugging_port = 0;
   settings.log_severity = LOGSEVERITY_DISABLE;
+#if defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
+  // Chromium defaults to the outermost .app. Desktop deliberately links no
+  // CEF, so resolve both paths from the dedicated host's fixed helper entry.
+  if (!o->browser_subprocess_path) return COLOSSUS_CEF_INVALID;
+  const auto helper = std::filesystem::path(o->browser_subprocess_path);
+  const auto frameworks = helper.parent_path().parent_path().parent_path().parent_path();
+  const auto bundle = frameworks.parent_path().parent_path();
+  if (frameworks.filename() != "Frameworks" || bundle.extension() != ".app")
+    return COLOSSUS_CEF_INVALID;
+  CefString(&settings.main_bundle_path) = bundle.string();
+  CefString(&settings.framework_dir_path) =
+      (frameworks / "Chromium Embedded Framework.framework").string();
+#endif
 #if defined(OS_WIN)
   if (windows_startup_diagnostic) {
     settings.log_severity = LOGSEVERITY_ERROR;

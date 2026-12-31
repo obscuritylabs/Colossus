@@ -267,6 +267,7 @@ def stage_app(cef_root: Path, native_build: Path, executable: Path, app: Path,
               dictation_resources: Path | None = None, *, host: bool = False,
               profile_crypto_development: bool = False,
               synthetic_profile_diagnostic: bool = False,
+              functional_preview: bool = False,
               network_envelope_policy: Path | None = None,
               owned_process_development: bool = False,
               process_broker: Path | None = None,
@@ -285,6 +286,13 @@ def stage_app(cef_root: Path, native_build: Path, executable: Path, app: Path,
     if profile_crypto_development and not host:
         raise component.ComponentError("unsupported profile crypto is restricted to the explicit native development host")
     network_envelope_development = network_envelope_policy is not None
+    marker = native_build / "macos-functional-preview"
+    if functional_preview != marker.exists() or (functional_preview and (
+            marker.is_symlink() or marker.read_bytes() != b"temporary-v1\n" or not host
+            or platform != "macosarm64" or network_envelope_development
+            or profile_crypto_development or synthetic_profile_diagnostic or owned_process_development)):
+        raise component.ComponentError("Mac Desktop requires a standalone temporary-session Release build")
+    separate_fronts = network_envelope_development or functional_preview
     if owned_process_development:
         if not host or not network_envelope_development:
             raise component.ComponentError("owned process staging requires the dedicated host and fixed network envelope")
@@ -340,6 +348,7 @@ def stage_app(cef_root: Path, native_build: Path, executable: Path, app: Path,
     if network_envelope_development:
         if component.load_json(native_build / NETWORK_ENVELOPE_BUILD) != NETWORK_ENVELOPE_METADATA:
             raise component.ComponentError("network envelope requires the explicit Debug front build")
+    if separate_fronts:
         regular_executable(front)
     parent = component.directory(app.parent, create=True)
     helper_root = component.directory(native_build / "helpers")
@@ -348,7 +357,7 @@ def stage_app(cef_root: Path, native_build: Path, executable: Path, app: Path,
         name = HELPER + suffix
         helper = helper_root / (name + ".app")
         regular_executable(helper / "Contents/MacOS" / name)
-        if network_envelope_development:
+        if separate_fronts:
             body = helper / "Contents/MacOS" / (name + (" Body.dylib" if owned_process_development else " Body"))
             regular_executable(body)
             if owned_process_development:
@@ -374,17 +383,18 @@ def stage_app(cef_root: Path, native_build: Path, executable: Path, app: Path,
             dictation.mkdir()
             for name in DICTATION_RESOURCES:
                 shutil.copy2(dictation_resources / name, dictation / name)
-        if network_envelope_development:
+        if separate_fronts:
             shutil.copy2(front, macos / executable_name)
             shutil.copy2(executable, macos / (executable_name + (" Body.dylib" if owned_process_development else " Body")))
+        else:
+            shutil.copy2(executable, macos / executable_name)
+        if policy_bytes is not None:
             policy = resources / NETWORK_ENVELOPE_RESOURCE
             with policy.open("xb") as output:
                 output.write(policy_bytes)
                 output.flush()
                 os.fsync(output.fileno())
             policy.chmod(0o400)
-        else:
-            shutil.copy2(executable, macos / executable_name)
         framework = frameworks / FRAMEWORK
         version = framework / "Versions/A"
         shutil.copytree(cef_root / "Release" / FRAMEWORK, version, symlinks=True)
@@ -454,7 +464,7 @@ def stage_app(cef_root: Path, native_build: Path, executable: Path, app: Path,
         component.inventory_files(staged, component.MANIFEST)
         sign_app(staged, helpers, platform, host=host,
                  profile_crypto_development=profile_crypto_development,
-                 network_envelope_development=network_envelope_development,
+                 network_envelope_development=separate_fronts,
                  owned_process_development=owned_process_development)
         # This developer consistency receipt lives beside the signed app.
         # It does not establish publisher identity or promote release modes.

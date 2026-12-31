@@ -15,6 +15,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+#include "functional_session.h"
+#endif
 
 extern char **environ;
 extern int sandbox_init_with_parameters(const char *, uint64_t,
@@ -85,9 +88,18 @@ static int fixed_environment(const struct colossus_mac_network_binding *binding)
 static int read_binding(const char *bundle, char storage[POLICY_LIMIT + 1],
                         struct colossus_mac_network_binding *binding) {
   char path[PATH_MAX];
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  char root[PATH_MAX];
+  if (!session_root(root) || !joined(path, root, "session.policy")) return 0;
+  (void)bundle;
+#else
   if (!joined(path, bundle, RESOURCE)) return 0;
+#endif
   int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) return 0;
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if (!hold_session(fd, path)) return 0;
+#endif
   struct stat before, after;
   int ok = fstat(fd, &before) == 0 && S_ISREG(before.st_mode) &&
            before.st_uid == geteuid() && before.st_nlink == 1 &&
@@ -108,11 +120,20 @@ static int read_binding(const char *bundle, char storage[POLICY_LIMIT + 1],
          before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
          before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec;
   }
+#ifndef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
   if (close(fd) != 0) ok = 0;
+#endif
   if (!ok) return 0;
   storage[before.st_size] = '\0';
   return colossus_mac_network_binding_parse(storage, (size_t)before.st_size,
                                              binding);
+}
+
+static int trusted_body_owner(uid_t owner) {
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if (owner == 0) return 1; /* A system-wide installation in /Applications. */
+#endif
+  return owner == geteuid();
 }
 
 int main(int argc, char **argv) {
@@ -149,7 +170,7 @@ int main(int argc, char **argv) {
       !canonical(body)) return 74;
   struct stat image;
   if (lstat(body, &image) != 0 || !S_ISREG(image.st_mode) ||
-      image.st_uid != geteuid() || image.st_nlink != 1 ||
+      !trusted_body_owner(image.st_uid) || image.st_nlink != 1 ||
       (image.st_mode & 0022)) return 74;
   static const char *const suffixes[] = {
       "", " (Alerts)", " (GPU)", " (Plugin)", " (Renderer)"};
@@ -169,6 +190,9 @@ int main(int argc, char **argv) {
   free(source);
   if (error) sandbox_free_error(error);
   if (result != 0) return 77;
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if (!isolated_profile()) return 77;
+#endif
   memset(storage, 0, sizeof(storage));
   argv[0] = body;
   execve(body, argv, environ);

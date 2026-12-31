@@ -23,9 +23,9 @@ pub(super) struct State {
     pub(super) control_generation: u64,
     pub(super) handoff: crate::handoff::Cache,
     pub(super) selected_tab: Option<BrowserTabId>,
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(super) agent_indicator: Option<super::agent_indicator_windows::Pending>,
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(super) annotations: Option<super::annotation_windows::Pending>,
     active: Option<(Configure, LeaseGuard)>,
     #[cfg(all(windows, debug_assertions))]
@@ -41,7 +41,7 @@ fn status(status: i32) -> Result<(), PresentationError> {
     }
 }
 impl State {
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub(super) fn geometry(&self) -> (u32, u32, u32) {
         self.active
             .as_ref()
@@ -183,7 +183,7 @@ impl Host {
             .map_err(|_| PresentationError::OutcomeUnknown)?
             .2
             != tab.revision;
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         let metadata_changed = metadata_changed && configuration.control_generation == 0;
         if tab.summary.document_id != configuration.target.document_id || metadata_changed {
             return Err(PresentationError::Stale);
@@ -225,9 +225,9 @@ impl Host {
             Duration::from_millis(u64::from(configuration.lease_ms)),
         )?;
         self.presentation.active = Some((configuration, guard));
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         self.replay_agent_indicator(lease);
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         self.replay_annotations(lease);
         Ok(lease)
     }

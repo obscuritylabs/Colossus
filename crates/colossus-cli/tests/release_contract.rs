@@ -111,7 +111,9 @@ fn tag_validation_and_draft_publication_fail_closed() {
         "release_channel=validation_only",
         "--draft --verify-tag --notes-file \"$RELEASE_NOTES_FILE\"",
         "refusing to retain unexpected draft asset",
-        "test \"$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')\" -eq 45",
+        "test \"$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')\" -eq 47",
+        "Colossus-Desktop-STABLE-${RELEASE_TAG}-aarch64-apple-darwin.zip",
+        "test ! -e \"dist/stable.json\"",
         "expected_assets=42",
         "expected_assets=38",
         "test \"$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')\" -eq \"$expected_assets\"",
@@ -155,31 +157,72 @@ fn tag_validation_and_draft_publication_fail_closed() {
 }
 
 #[test]
-fn unsigned_desktop_builds_do_not_receive_updater_configuration() {
+fn desktop_signing_secrets_are_exclusive_to_the_protected_mac_signing_step() {
+    let workflow = workflow("release.yml");
+    let release_jobs = jobs(&workflow);
     let source = fs::read_to_string(repository_root().join(".github/workflows/release.yml"))
         .expect("read release workflow");
-    for required in [
-        "COLOSSUS_DESKTOP_UPDATE_ENDPOINT: \"\"",
-        "COLOSSUS_DESKTOP_UPDATE_PUBLIC_KEY: \"\"",
-    ] {
-        assert!(
-            source.contains(required),
-            "unsigned Desktop workflow is missing {required}"
-        );
-    }
     for forbidden in [
         "TAURI_SIGNING_PRIVATE_KEY",
         "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
         "DESKTOP_UPDATE_PRIVATE_KEY",
-        "MACOS_DEVELOPER_ID_P12",
-        "MACOS_NOTARY",
-        "secrets.MACOS",
-        "vars.MACOS",
     ] {
         assert!(
             !source.contains(forbidden),
-            "core release workflow must not require Desktop credential {forbidden}"
+            "manual update releases must not require {forbidden}"
         );
+    }
+    let unsigned = job(release_jobs, "desktop_macos_build");
+    let build_env = mapping(field(unsigned, "env"), "unsigned Desktop environment");
+    for name in [
+        "COLOSSUS_DESKTOP_UPDATE_ENDPOINT",
+        "COLOSSUS_DESKTOP_UPDATE_PUBLIC_KEY",
+    ] {
+        assert_eq!(field(build_env, name).as_str(), Some(""));
+    }
+    for name in [
+        "desktop_macos_build",
+        "desktop_macos",
+        "desktop_macos_smoke",
+    ] {
+        let unprivileged = job(release_jobs, name);
+        assert!(!unprivileged.contains_key("environment"));
+        let job_source = serde_json::to_string(unprivileged).expect("serialize job");
+        assert!(!job_source.contains("secrets."), "{name} imported a secret");
+    }
+    let validate = named_step(
+        job(release_jobs, "validate"),
+        "Validate tag, version, changelog, and ancestry",
+    );
+    let public = mapping(field(validate, "env"), "release request");
+    assert_eq!(
+        field(public, "MACOS_TEAM_ID").as_str(),
+        Some("${{ vars.MACOS_TEAM_ID }}")
+    );
+    assert_eq!(source.matches("vars.MACOS").count(), 1);
+    let signer = job(release_jobs, "desktop_macos_signed");
+    assert_eq!(
+        field(signer, "environment").as_str(),
+        Some("release-signing")
+    );
+    let signing = named_step(
+        signer,
+        "Sign nested code and notarize in a temporary keychain",
+    );
+    assert!(!signing.contains_key("if"));
+    let env = mapping(field(signing, "env"), "temporary keychain inputs");
+    let expected = [
+        "DEVELOPER_ID_P12_BASE64",
+        "DEVELOPER_ID_P12_PASSWORD",
+        "NOTARY_API_KEY_BASE64",
+        "NOTARY_ISSUER_ID",
+        "NOTARY_KEY_ID",
+    ];
+    assert_eq!(env.len(), expected.len());
+    assert_eq!(source.matches("secrets.MACOS").count(), expected.len());
+    for name in expected {
+        let reference = format!("${{{{ secrets.MACOS_{name} }}}}");
+        assert_eq!(field(env, name).as_str(), Some(reference.as_str()));
     }
 }
 
@@ -190,23 +233,31 @@ fn developer_preview_is_explicitly_ad_hoc_labeled_and_prerelease() {
     let build = job(release_jobs, "desktop_macos_build");
     let signing = job(release_jobs, "desktop_macos");
 
-    assert_eq!(
-        field(build, "if").as_str(),
-        Some("needs.validate.outputs.target_channel != 'stable'")
-    );
+    assert!(!build.contains_key("if"));
     assert_eq!(
         field(signing, "if").as_str(),
-        Some("needs.validate.outputs.target_channel != 'stable'")
+        Some("needs.validate.outputs.release_channel != 'stable'")
     );
-    assert!(
-        !named_step(build, "Configure the non-production Desktop code identity").contains_key("if")
+    for job in [build, signing] {
+        let env = mapping(field(job, "env"), "Mac Desktop environment");
+        assert_eq!(
+            field(env, "COLOSSUS_DESKTOP_TEAM_ID").as_str(),
+            Some("${{ needs.validate.outputs.macos_team }}")
+        );
+        assert_eq!(
+            field(env, "COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW").as_str(),
+            Some("1")
+        );
+    }
+    let ad_hoc = named_step(
+        signing,
+        "Ad-hoc sign and verify the Developer Preview or validation bundle",
     );
-    assert!(
-        !named_step(
-            signing,
-            "Configure Developer Preview or validation-only ad-hoc signing"
-        )
-        .contains_key("if")
+    assert!(!ad_hoc.contains_key("if"));
+    let env = mapping(field(ad_hoc, "env"), "ad hoc signing");
+    assert_eq!(
+        field(env, "COLOSSUS_DESKTOP_SIGNING_IDENTITY").as_str(),
+        Some("-")
     );
 
     let source = fs::read_to_string(repository_root().join(".github/workflows/release.yml"))
@@ -214,6 +265,8 @@ fn developer_preview_is_explicitly_ad_hoc_labeled_and_prerelease() {
     for required in [
         "-preview\\.([1-9][0-9]*)$",
         "tag_channel=developer_preview",
+        "macos_team=ADHOC",
+        "if [ \"$release_channel\" = stable ]; then",
         "COLOSSUS_DESKTOP_RELEASE_CHANNEL: ${{ needs.validate.outputs.release_channel }}",
         "Colossus-Desktop-DEVELOPER-PREVIEW-${RELEASE_TAG}-aarch64-apple-darwin.zip",
         "--draft --prerelease --verify-tag",
@@ -247,6 +300,7 @@ fn release_readiness_allows_only_approved_python_sources() {
     for required in [
         "legacy_python_sources=$(git ls-files -- '*.py' ':(exclude)sdk/python/**' \\",
         "':(exclude)scripts/ci/normalize_python_sdist.py' \\",
+        "':(exclude)scripts/desktop-browser-macos.py' \\",
         "':(exclude)examples/sdk/integration/server.py' \\",
         "':(exclude)examples/sdk/provider-failure/server.py')",
         "[ -e pyproject.toml ]",

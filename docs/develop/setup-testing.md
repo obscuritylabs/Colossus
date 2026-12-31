@@ -266,7 +266,10 @@ in the pre-merge lane.
 
 ## macOS release packaging
 
-Run from `apps/desktop` with the variables for the selected channel:
+For the Apple silicon distribution, set `COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW=1`
+and use Xcode command-line tools, CMake and Python 3.11 or later. The build fetches
+and verifies the pinned Chromium archive. The browser requires macOS 14 or later.
+Run from `apps/desktop` with the variables for the selected channel.
 
 | Channel (`COLOSSUS_DESKTOP_RELEASE_CHANNEL`) | `COLOSSUS_DESKTOP_TEAM_ID` | Command and signing identity |
 | --- | --- | --- |
@@ -275,7 +278,7 @@ Run from `apps/desktop` with the variables for the selected channel:
 | `stable` | Exact 10-character Apple Team ID | `npm run tauri:bundle:macos` with the matching Developer ID Application signing identity. |
 
 Set `COLOSSUS_DESKTOP_RELEASE_VERSION` to the coordinated preview version when needed.
-Stable distribution also requires notarization: set `COLOSSUS_DESKTOP_NOTARY_PROFILE`
+Stable distribution requires notarization. Set `COLOSSUS_DESKTOP_NOTARY_PROFILE`
 to a notarytool keychain profile and, for a nondefault keychain,
 `COLOSSUS_DESKTOP_NOTARY_KEYCHAIN`. Preview/validation packaging must not use a notary
 profile. Preview signatures do not establish Apple publisher identity. See

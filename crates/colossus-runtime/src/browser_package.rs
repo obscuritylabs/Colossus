@@ -44,22 +44,37 @@ use colossus_ports::BrowserDriverError;
     target_os = "linux",
     all(
         target_os = "macos",
-        debug_assertions,
-        feature = "macos-browser-host-acceptance"
+        any(
+            feature = "macos-browser-functional-preview",
+            all(debug_assertions, feature = "macos-browser-host-acceptance")
+        )
     )
 ))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{path::Path, sync::Arc};
 
-/// Explicit cleanup contract for an accepted macOS browser host.
+#[cfg(all(
+    target_os = "macos",
+    any(
+        feature = "macos-browser-functional-preview",
+        all(debug_assertions, feature = "macos-browser-host-acceptance")
+    )
+))]
+mod macos_cleanup;
+#[cfg(all(target_os = "macos", feature = "macos-browser-functional-preview"))]
+mod macos_preview;
+
+/// Cleanup contract for a retained macOS browser host.
 ///
-/// This source-only acceptance seam does not grant availability. A platform owner
+/// This seam does not grant availability. A platform owner
 /// must separately implement the host factory, private presenter, and this positive
 /// shutdown receipt before managed Core can retain it.
 #[cfg(all(
     target_os = "macos",
-    debug_assertions,
-    feature = "macos-browser-host-acceptance"
+    any(
+        feature = "macos-browser-functional-preview",
+        all(debug_assertions, feature = "macos-browser-host-acceptance")
+    )
 ))]
 #[async_trait::async_trait]
 pub trait MacosBrowserCleanupOwner: Send + Sync {
@@ -75,15 +90,19 @@ pub trait MacosBrowserCleanupOwner: Send + Sync {
 
 #[cfg(all(
     target_os = "macos",
-    debug_assertions,
-    feature = "macos-browser-host-acceptance"
+    any(
+        feature = "macos-browser-functional-preview",
+        all(debug_assertions, feature = "macos-browser-host-acceptance")
+    )
 ))]
 struct MacosStartupOwner<F: MacosBrowserCleanupOwner + 'static>(Option<Arc<F>>);
 
 #[cfg(all(
     target_os = "macos",
-    debug_assertions,
-    feature = "macos-browser-host-acceptance"
+    any(
+        feature = "macos-browser-functional-preview",
+        all(debug_assertions, feature = "macos-browser-host-acceptance")
+    )
 ))]
 impl<F: MacosBrowserCleanupOwner + 'static> Drop for MacosStartupOwner<F> {
     fn drop(&mut self) {
@@ -113,14 +132,18 @@ pub struct InstalledBrowserOwner {
     shutdown_confirmed: AtomicBool,
     #[cfg(all(
         target_os = "macos",
-        debug_assertions,
-        feature = "macos-browser-host-acceptance"
+        any(
+            feature = "macos-browser-functional-preview",
+            all(debug_assertions, feature = "macos-browser-host-acceptance")
+        )
     ))]
     macos_owner: Option<Arc<dyn MacosBrowserCleanupOwner>>,
     #[cfg(all(
         target_os = "macos",
-        debug_assertions,
-        feature = "macos-browser-host-acceptance"
+        any(
+            feature = "macos-browser-functional-preview",
+            all(debug_assertions, feature = "macos-browser-host-acceptance")
+        )
     ))]
     shutdown_confirmed: AtomicBool,
 }
@@ -173,8 +196,10 @@ impl InstalledBrowserOwner {
         }
         #[cfg(all(
             target_os = "macos",
-            debug_assertions,
-            feature = "macos-browser-host-acceptance"
+            any(
+                feature = "macos-browser-functional-preview",
+                all(debug_assertions, feature = "macos-browser-host-acceptance")
+            )
         ))]
         {
             if let Some(owner) = &self.macos_owner {
@@ -187,8 +212,10 @@ impl InstalledBrowserOwner {
             target_os = "linux",
             all(
                 target_os = "macos",
-                debug_assertions,
-                feature = "macos-browser-host-acceptance"
+                any(
+                    feature = "macos-browser-functional-preview",
+                    all(debug_assertions, feature = "macos-browser-host-acceptance")
+                )
             )
         )))]
         Ok(())
@@ -202,8 +229,10 @@ impl Drop for InstalledBrowserOwner {
         }
         #[cfg(all(
             target_os = "macos",
-            debug_assertions,
-            feature = "macos-browser-host-acceptance"
+            any(
+                feature = "macos-browser-functional-preview",
+                all(debug_assertions, feature = "macos-browser-host-acceptance")
+            )
         ))]
         if !self.shutdown_confirmed.load(Ordering::Acquire)
             && let Some(owner) = self.macos_owner.take()
@@ -224,7 +253,15 @@ pub async fn discover(
     {
         linux::discover(compiler_manifest, state_parent).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(target_os = "macos", feature = "macos-browser-functional-preview"))]
+    {
+        let _ = state_parent;
+        macos_preview::discover(compiler_manifest).await
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        all(target_os = "macos", feature = "macos-browser-functional-preview")
+    )))]
     {
         let _ = (compiler_manifest, state_parent);
         Ok(None)

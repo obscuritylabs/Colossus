@@ -33,7 +33,7 @@ pub(super) async fn transfer(owner: &Arc<Owner>, run_id: &str) -> Result<(), Bro
         .configure(configure.clone())
         .await
         .map_err(|_| BrowserError::Closed)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     owner.completed.activate(lease);
     let next = actor::create_surface(
         &owner.window,
@@ -42,7 +42,7 @@ pub(super) async fn transfer(owner: &Arc<Owner>, run_id: &str) -> Result<(), Bro
         lease,
         owner.digest,
         false,
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         &owner.completed,
     )
     .await?;

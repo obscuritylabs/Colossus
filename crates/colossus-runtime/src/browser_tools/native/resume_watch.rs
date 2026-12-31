@@ -1,4 +1,4 @@
-//! Re-admit Windows pixels through the retained browser connection after viewer loss.
+//! Re-admit native browser pixels through the retained browser connection after viewer loss.
 use super::types::*;
 use colossus_contracts::{BrowserMode, BrowserTarget};
 use std::sync::Arc;

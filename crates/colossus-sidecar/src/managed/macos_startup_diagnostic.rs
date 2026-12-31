@@ -4,18 +4,9 @@
 use colossus_home::ConfinedRoot;
 use colossus_runtime::RuntimeError;
 use colossus_worker::WorkerError;
-use rustix::process::{Resource, Rlimit};
 use std::{io::Write as _, path::Path};
 
 const FILE: &str = "mac-browser-startup-category";
-// The macOS native-profile snapshot retains one descriptor per ordinary file
-// and directory up to its 8,192-entry bound. Leave room for bootstrap, IPC,
-// directory iteration, and the runtime's other concurrently owned handles.
-const NATIVE_PROFILE_CENSUS_ENTRY_BOUND: u64 = 8_192;
-const PROCESS_DESCRIPTOR_HEADROOM: u64 = 1_024;
-const REQUIRED_NOFILE_SOFT_LIMIT: u64 =
-    NATIVE_PROFILE_CENSUS_ENTRY_BOUND + PROCESS_DESCRIPTOR_HEADROOM;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Category {
     NativeProfileFdBudget,
@@ -45,39 +36,8 @@ impl Category {
     }
 }
 
-fn limit_to_install(current: Rlimit) -> Result<Option<Rlimit>, ()> {
-    if current
-        .current
-        .is_none_or(|soft| soft >= REQUIRED_NOFILE_SOFT_LIMIT)
-    {
-        return Ok(None);
-    }
-    if current
-        .maximum
-        .is_some_and(|hard| hard < REQUIRED_NOFILE_SOFT_LIMIT)
-    {
-        return Err(());
-    }
-    Ok(Some(Rlimit {
-        current: Some(REQUIRED_NOFILE_SOFT_LIMIT),
-        maximum: current.maximum,
-    }))
-}
-
-/// Bound the process-local descriptor budget for the retained native cache
-/// census. The hard limit and all system/launchd settings remain unchanged.
 pub(super) fn prepare_native_profile_fd_budget(root: &ConfinedRoot) -> Result<(), ()> {
-    let original = rustix::process::getrlimit(Resource::Nofile);
-    let result = (|| {
-        if let Some(target) = limit_to_install(original)? {
-            rustix::process::setrlimit(Resource::Nofile, target).map_err(|_| ())?;
-        }
-        let actual = rustix::process::getrlimit(Resource::Nofile);
-        if actual.maximum != original.maximum || limit_to_install(actual)?.is_some() {
-            return Err(());
-        }
-        Ok(())
-    })();
+    let result = super::macos_profile_budget::prepare();
     if result.is_err() {
         record_category(root, Category::NativeProfileFdBudget);
     }
@@ -137,49 +97,7 @@ mod tests {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 
     #[test]
-    fn nofile_budget_never_raises_hard_and_fails_closed_when_hard_is_too_low() {
-        let enough = REQUIRED_NOFILE_SOFT_LIMIT;
-        assert_eq!(
-            limit_to_install(Rlimit {
-                current: None,
-                maximum: None
-            }),
-            Ok(None)
-        );
-        assert_eq!(
-            limit_to_install(Rlimit {
-                current: Some(enough),
-                maximum: Some(enough),
-            }),
-            Ok(None)
-        );
-        assert_eq!(
-            limit_to_install(Rlimit {
-                current: Some(256),
-                maximum: Some(enough + 1),
-            }),
-            Ok(Some(Rlimit {
-                current: Some(enough),
-                maximum: Some(enough + 1),
-            }))
-        );
-        assert_eq!(
-            limit_to_install(Rlimit {
-                current: Some(256),
-                maximum: None,
-            }),
-            Ok(Some(Rlimit {
-                current: Some(enough),
-                maximum: None,
-            }))
-        );
-        assert_eq!(
-            limit_to_install(Rlimit {
-                current: Some(256),
-                maximum: Some(enough - 1),
-            }),
-            Err(())
-        );
+    fn nofile_category_is_stable() {
         assert_eq!(
             Category::NativeProfileFdBudget.token(),
             "native_profile_fd_budget\n"

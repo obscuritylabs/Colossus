@@ -16,7 +16,7 @@ See [Contributing](contributing.md) for the local development and review sequenc
 | --- | --- | --- | --- |
 | PR validation | Open, edit, reopen, synchronize, or mark ready | Selected Linux formatting, lint, unit, SDK, Desktop, documentation and dependency jobs | `Colossus PR gate` |
 | Pre-merge acceptance | A repository writer applies `ci:full` to the reviewed final head | Representative macOS/Windows, Linux integration, native Desktop/VS Code, fuzzing, supply chain, PostgreSQL and OCI sandboxing | `Colossus pre-merge gate` |
-| Release | Annotated stable or approved prerelease tag | Six CLI targets, signed Windows packages, Control Plane/VSIX artifacts, stable SDK or macOS preview | `Colossus release gate` |
+| Release | Annotated stable or approved prerelease tag | Six CLI targets, Windows and Apple silicon Desktop, Control Plane/VSIX artifacts, stable SDKs | `Colossus release gate` |
 
 Every hosted job needs a timeout. Routine PR jobs use standard public Linux runners.
 Complete Linux integration, OCI sandbox acceptance, release readiness and x86_64 Linux
@@ -239,12 +239,12 @@ standalone bridge and checks Chromium keyboard behavior, accessibility, high con
 drawers, approvals and 880×640 layout. Packaging independently builds release sidecar/CLI/Tauri binaries
 and verifies bundle structure. The Desktop jobs have separate build trees and transfer
 no build artifacts to each other. Acceptance allows 90 minutes for cold builds and
-the later native command-approval compilation. Packaging retains its 75-minute budget.
+the later native command-approval compilation. Packaging allows 120 minutes for the pinned CEF build and installed browser test.
 
 macOS native-debug and standalone Tauri graphs remain separate on bounded disks. Bundle
 verification covers the pruned lockfile, ad-hoc two-phase signing, outer seal and final
-nested-binary hashes. Ad-hoc `ADHOC` team identity proves structure and intentionally
-refuses Managed Local startup. Distributable builds require the expected 10-character
+nested-binary hashes. The validation-only app rejects Managed Local startup. An
+external test exercises its bundled browser host on a local page. Distributable builds require the expected 10-character
 Apple Team ID, Developer ID, notarization and exact app/sidecar/CLI code identifiers.
 
 Windows runtime and Desktop jobs also run concurrently. The standard Windows 2025
@@ -327,9 +327,11 @@ CLI archives use their own release configuration.
 
 Stable releases additionally generate/test/package TypeScript, Python and Go SDKs,
 bind candidate metadata and checksums to the source commit, and require signed Windows
-x64 Desktop and x64/ARM64 CLI archives. SDK compatibility uses the latest reachable
+x64 Desktop, x64/ARM64 Windows CLI archives and a notarized Apple silicon Desktop ZIP.
+The [Mac signing job](releasing.md#macos-signing-and-browser-verification) uses the
+protected tag environment. A separate runner verifies and launches the final download. SDK compatibility uses the latest reachable
 stable tag, or the release commit's parent for the first release, so rerunning an old tag
-does not treat newer APIs as removals. Stable releases need no Apple or Tauri updater keys.
+does not treat newer APIs as removals. Stable ZIP downloads require no Tauri updater keys.
 
 ### Developer Preview channel
 
@@ -353,8 +355,8 @@ Manual validation does not publish or receive signing authority:
 gh workflow run release.yml --ref BRANCH -f version=vX.Y.Z
 ```
 
-Stable dispatches validate SDK candidates and skip Desktop; preview dispatches use the
-non-runnable `validation_only` channel. Failures block publication of partial artifacts;
+Stable dispatches validate SDK candidates. Both dispatch types run macOS bundle
+validation and installed browser checks on the `validation_only` channel. Failures block publication of partial artifacts;
 repair the source and create a new annotated tag.
 
 Only the release draft job has `contents: write`. A human reviews and publishes the
@@ -369,7 +371,7 @@ separately protected.
 Automatic updates require separately authorized stable builds, repository variable
 `DESKTOP_UPDATE_PUBLIC_KEY` (one-line base64), protected secret
 `DESKTOP_UPDATE_PRIVATE_KEY` and, when applicable, `DESKTOP_UPDATE_PRIVATE_KEY_PASSWORD`.
-Windows stable and preview channels use manual updates until that authority and feed are
+Mac and Windows stable and preview channels use manual updates until that authority and feed are
 configured. Validation builds never produce updater artifacts.
 
 macOS `.app.tar.gz` packaging requires nested/outer signing, notarization, stapling and

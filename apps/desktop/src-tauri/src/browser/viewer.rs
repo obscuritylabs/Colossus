@@ -1,4 +1,4 @@
-//! Reconcile Windows viewers through the canonical run and acknowledged native detach.
+//! Reconcile native viewers through the canonical run and acknowledged native detach.
 use super::{manager::BrowserManager, registry::CRASHED_MESSAGE};
 use crate::{dto::CommandErrorDto, state::AppState};
 use colossus_sdk::{GetRunRequest, RunStatus};
@@ -27,7 +27,7 @@ fn terminal(status: RunStatus) -> bool {
 }
 
 impl BrowserManager {
-    pub(super) async fn reconcile_windows_agent(
+    pub(super) async fn reconcile_agent_viewer(
         &self,
         app: &AppHandle,
         scope: &str,
