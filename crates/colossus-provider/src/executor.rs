@@ -1720,7 +1720,7 @@ impl ProviderExecutor {
         let generation_timeout = tokio::time::sleep_until(generation_deadline);
         tokio::pin!(generation_timeout);
         let stream_result = async {
-            loop {
+            'read: loop {
                 let chunk = tokio::select! {
                     biased;
                     _ = &mut generation_timeout => {
@@ -1733,10 +1733,17 @@ impl ProviderExecutor {
                     }
                 };
                 let Some(chunk) = chunk else {
+                    decoder.finish().map_err(provider_execution_error)?;
                     break;
                 };
                 let chunk = chunk.map_err(|error| {
-                    provider_execution_error(ProviderError::Transport(error.to_string()))
+                    // reqwest can report a broken HTTP body as a decode error. Never
+                    // include the URL, the source error chain or partial arguments.
+                    let cause = if error.is_timeout() { "timed out" } else { "interrupted" };
+                    ExecutionError::OutcomeUnknown(format!(
+                        "provider stream {cause} after {raw_bytes} bytes (HTTP {transport_status}). \
+                         Review previous results before continuing in this session."
+                    ))
                 })?;
                 if raw_bytes == 0 {
                     tracing::debug!(target: "colossus.provider", event_name = "provider.first_chunk", provider = self.profile.kind.as_str(), provider_profile = crate::logging::safe_identifier(&self.profile.name), elapsed_ms = u64::try_from(stream_started.elapsed().as_millis()).unwrap_or(u64::MAX));
@@ -1749,7 +1756,12 @@ impl ProviderExecutor {
                 }
                 for data in decoder.feed(&chunk).map_err(provider_execution_error)? {
                     if data == b"[DONE]" {
-                        state.mark_done();
+                        // Chat can send a final usage chunk after finish_reason. Once
+                        // [DONE] arrives, validate the turn below without waiting for
+                        // an HTTP trailer or EOF that can still fail independently.
+                        if self.profile.kind == ProviderKind::OpenAiCompatible {
+                            break 'read;
+                        }
                         continue;
                     }
                     let mut value: Value = serde_json::from_slice(&data).map_err(|error| {
@@ -1792,7 +1804,6 @@ impl ProviderExecutor {
                     }
                 }
             }
-            decoder.finish().map_err(provider_execution_error)?;
             for event in state.finish().map_err(provider_execution_error)? {
                 continuation_events.push(event.clone());
                 if self.profile.kind != ProviderKind::AnthropicMessages

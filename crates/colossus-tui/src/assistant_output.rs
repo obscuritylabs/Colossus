@@ -7,6 +7,7 @@ use super::*;
 pub(super) struct AssistantOutput {
     run_id: Option<String>,
     row: Option<usize>,
+    partial: bool,
 }
 
 impl AssistantOutput {
@@ -18,6 +19,10 @@ impl AssistantOutput {
 
     pub(super) fn belongs_to(&self, run_id: &str) -> bool {
         self.run_id.as_deref() == Some(run_id)
+    }
+
+    pub(super) fn has_partial_reply(&self, run_id: &str) -> bool {
+        self.partial && self.belongs_to(run_id)
     }
 }
 
@@ -46,6 +51,11 @@ fn append_output(state: &mut TuiState, block: PresentationBlock, temporary: bool
 
 pub(super) fn update_streaming_assistant(state: &mut TuiState, delta: &str) {
     if delta.is_empty() {
+        return;
+    }
+    // Track released text even when the operator hides live rendering.
+    state.assistant_output.partial = true;
+    if state.preferences.stream_mode == colossus_contracts::StreamDisplayMode::Off {
         return;
     }
     if let Some(index) = pending_row(state) {
@@ -79,6 +89,7 @@ pub(super) fn finalize_intermediate_assistant_output(state: &mut TuiState) {
 }
 
 pub(super) fn finalize_assistant(state: &mut TuiState, output: &str) {
+    state.assistant_output.partial = false;
     if output.is_empty() {
         finalize_intermediate_assistant_output(state);
         return;

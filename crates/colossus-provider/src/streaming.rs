@@ -203,14 +203,6 @@ impl ProviderStreamState {
         }
     }
 
-    pub(super) fn mark_done(&mut self) {
-        match self {
-            Self::Responses(state) => state.done_marker = true,
-            Self::Chat(state) => state.done_marker = true,
-            Self::Anthropic(_) => {}
-        }
-    }
-
     pub(super) fn ingest(&mut self, value: Value) -> Result<Vec<ProviderEvent>, ProviderError> {
         match self {
             Self::Responses(state) => state.ingest(value),
@@ -253,7 +245,6 @@ pub(super) struct ResponsesStreamState {
     text: String,
     tool_call_ids: BTreeSet<String>,
     completed: bool,
-    done_marker: bool,
 }
 
 impl ResponsesStreamState {
@@ -421,7 +412,6 @@ impl ResponsesStreamState {
                 "Responses stream ended before response.completed".into(),
             ));
         }
-        let _ = self.done_marker;
         Ok(Vec::new())
     }
 }
@@ -433,7 +423,6 @@ pub(super) struct ChatStreamState {
     text: String,
     tool_calls: BTreeMap<u64, PartialChatToolCall>,
     terminal_seen: bool,
-    done_marker: bool,
     finalized: bool,
     usage_seen: bool,
 }
@@ -563,7 +552,6 @@ impl ChatStreamState {
                 "chat stream ended before a terminal choice".into(),
             ));
         }
-        let _ = self.done_marker;
         let mut events = Vec::new();
         if self.tool_calls.is_empty() {
             if self.text.is_empty() {

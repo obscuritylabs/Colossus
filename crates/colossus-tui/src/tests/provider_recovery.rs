@@ -193,6 +193,7 @@ fn provider_failure_actions_require_known_provider_evidence_and_a_terminal_run()
         ("provider.invalid_tool_arguments", None, true),
         ("provider.failed", None, false),
         ("provider.configuration", None, false),
+        ("provider.outcome_unknown", None, false),
         ("provider.outcome_unknown", Some(503), false),
         ("tool.outcome_unknown", None, false),
         ("tool.denied", None, false),
@@ -223,6 +224,103 @@ fn provider_failure_actions_require_known_provider_evidence_and_a_terminal_run()
         HostEvent::OperationFinished(Box::new(Err("Later tool failure".into()))),
     );
     assert!(!provider_recovery_visible(&state));
+}
+
+fn partial_response(state: &mut TuiState) {
+    state.operation = Some(OperationKind::Run);
+    handle_run_event(
+        state,
+        RunEventEnvelope {
+            event: RunEvent::Provider {
+                event: ProviderEvent::ModelDelta {
+                    text: "Working".into(),
+                },
+            },
+            ..failure_event("provider.failed", None)
+        },
+    );
+}
+
+#[tokio::test]
+async fn interrupted_response_offers_an_explicit_new_turn_only_after_settlement() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    state.composer.insert("keep this draft");
+    partial_response(&mut state);
+    finish_failure(&mut state, "provider.outcome_unknown", None);
+    let host = Arc::new(RecoveryHost::default());
+    let (events, mut receiver) = mpsc::channel(16);
+    let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+    terminal
+        .draw(|frame| render(frame, &mut state, 0, ScreenMode::Alternate))
+        .unwrap();
+    let rendered = terminal.backend().to_string();
+    assert!(rendered.contains("Provider outcome unknown"), "{rendered}");
+    assert!(rendered.contains("[ Continue ]  [ Dismiss ]"), "{rendered}");
+    assert!(!rendered.contains("[ Retry ]"));
+    assert!(!provider_recovery_focused(&state));
+    let button = find_text(terminal.backend().buffer(), "[ Continue ]");
+    let action = provider_recovery_mouse(
+        &state,
+        mouse_at(
+            MouseEventKind::Down(MouseButton::Left),
+            Position::new(button.x + 11, button.y),
+        ),
+    )
+    .expect("last column of Continue is clickable");
+    assert!(host.requests.lock().unwrap().is_empty());
+    apply_provider_recovery_action(&mut state, action, host.clone(), events.clone());
+    apply_provider_recovery_action(&mut state, action, host.clone(), events);
+    tokio::time::timeout(Duration::from_secs(1), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let requests = host.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].session_id, "019f-test");
+    assert_eq!(requests[0].prompt, "Continue");
+    assert_eq!(state.draft(), "keep this draft");
+}
+
+#[test]
+fn interrupted_response_with_live_text_hidden_still_offers_a_fresh_turn() {
+    let mut state = TuiState::from_snapshot(snapshot());
+    state.preferences.stream_mode = colossus_contracts::StreamDisplayMode::Off;
+    let before = state.transcript.len();
+    partial_response(&mut state);
+    assert_eq!(state.transcript.len(), before);
+    finish_failure(&mut state, "provider.outcome_unknown", None);
+    assert!(provider_recovery_visible(&state));
+}
+
+#[test]
+fn partial_output_never_offers_continuation_for_tool_uncertainty_cancellation_or_another_run() {
+    for (code, cancelled, other_run) in [
+        ("tool.outcome_unknown", false, false),
+        ("provider.outcome_unknown", true, false),
+        ("provider.outcome_unknown", false, true),
+    ] {
+        let mut state = TuiState::from_snapshot(snapshot());
+        state.pending_images.push(image_reference(0));
+        partial_response(&mut state);
+        let mut failure = failure_event(code, None);
+        if other_run {
+            failure.run_id = "other".into();
+        }
+        handle_run_event(&mut state, failure);
+        if cancelled {
+            let control = RunControl::interruptible();
+            control.interrupt();
+            state.control = Some(control);
+        }
+        handle_host_event(
+            &mut state,
+            HostEvent::OperationFinished(Box::new(Err("Interrupted".into()))),
+        );
+        assert!(!provider_recovery_visible(&state));
+        if cancelled {
+            assert!(state.pending_images.is_empty());
+        }
+    }
 }
 
 #[test]
