@@ -182,6 +182,11 @@ the limit. When it requests tools, Colossus validates and executes authorized ca
 then another model continuation consumes another turn. Argument-repair and required
 Plan Mode recovery can also consume turns.
 
+Each provider request can include up to 1,512 messages. That leaves room for
+512 messages of prior context plus an assistant call and a tool result per
+round. Parallel calls can add several results in one round. The model context
+window and request byte limits still apply.
+
 `maxTurns` is a stopping bound, not a target. It does not directly cap:
 
 - Tool calls that may appear in a model response.

@@ -596,6 +596,64 @@ fn model_request() -> ModelRequest {
 }
 
 #[test]
+fn provider_accepts_the_final_round_after_a_tool_call_per_turn() {
+    let mut request = model_request_with_tools(&["echo"]);
+    for turn in 1..colossus_contracts::MAX_MODEL_TURNS_PER_RUN {
+        let call_id = format!("call-{turn}");
+        request.messages.extend([
+            ModelMessage {
+                agent_message_origin: None,
+                role: ModelMessageRole::Assistant,
+                content: String::new().into(),
+                tool_call_id: None,
+                tool_calls: vec![ModelToolCall {
+                    call_id: call_id.clone(),
+                    name: "echo".into(),
+                    arguments: json!({}),
+                }],
+            },
+            ModelMessage {
+                agent_message_origin: None,
+                role: ModelMessageRole::Tool,
+                content: "result".into(),
+                tool_call_id: Some(call_id),
+                tool_calls: Vec::new(),
+            },
+        ]);
+    }
+    validate_model_request(&request, 4_096).expect("last model round");
+    let names = ProviderToolNames::from_request(&request).expect("provider tool names");
+    let chat = chat_payload(
+        &request,
+        "unit-model",
+        4_096,
+        ChatCompletionsOutputTokenParameter::MaxTokens,
+        None,
+        true,
+        &names,
+    )
+    .expect("chat payload");
+    let messages = chat["messages"].as_array().expect("chat messages");
+    assert_eq!(messages.len(), request.messages.len() + 1);
+    assert_eq!(messages.last().unwrap()["tool_call_id"], "call-499");
+}
+
+#[test]
+fn provider_request_message_count_remains_bounded() {
+    let mut request = model_request();
+    let user = request.messages[0].clone();
+    request
+        .messages
+        .resize(MAX_PROVIDER_REQUEST_MESSAGES, user.clone());
+    validate_model_request(&request, 4_096).expect("at the message limit");
+    request.messages.push(user);
+    assert!(matches!(
+        validate_model_request(&request, 4_096),
+        Err(ProviderError::Configuration(message)) if message.contains("messages")
+    ));
+}
+
+#[test]
 fn request_output_ceiling_must_match_the_resolved_model_limit() {
     let mut request = model_request();
     assert!(validate_model_request(&request, 4_096).is_ok());
