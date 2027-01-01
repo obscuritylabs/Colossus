@@ -1,3 +1,4 @@
+#if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -5,6 +6,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 #include "annotation_win.h"
 #include <algorithm>
 #include <cmath>
@@ -35,12 +37,16 @@ bool AnnotationOverlay::Set(const colossus_cef_annotation* marks, size_t count,
 }
 bool AnnotationOverlay::Clear() {
   const bool changed = !marks_.empty();
-  if (changed) SecureZeroMemory(marks_.data(), marks_.size() * sizeof(marks_[0]));
+  if (changed) {
+    volatile uint8_t* bytes = reinterpret_cast<volatile uint8_t*>(marks_.data());
+    for (size_t i = 0; i < marks_.size() * sizeof(marks_[0]); ++i) bytes[i] = 0;
+  }
   marks_.clear(); deadline_ = {}; return changed;
 }
 bool AnnotationOverlay::Expire(Clock::time_point now) {
   return !marks_.empty() && now >= deadline_ ? Clear() : false;
 }
+#if defined(_WIN32)
 void AnnotationOverlay::Paint(std::vector<uint8_t>& pixels, uint32_t width,
                              uint32_t height, double scale, Clock::time_point now) const {
   if (marks_.empty() || now >= deadline_ || !width || !height || width > 4096 || height > 4096 ||
@@ -95,4 +101,5 @@ void AnnotationOverlay::Paint(std::vector<uint8_t>& pixels, uint32_t width,
   if (font) DeleteObject(font);
   SelectObject(dc, old_bitmap); DeleteObject(bitmap); DeleteDC(dc);
 }
+#endif
 }

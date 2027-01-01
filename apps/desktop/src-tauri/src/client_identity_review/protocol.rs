@@ -14,6 +14,7 @@ pub(crate) fn window_url() -> WebviewUrl {
             feature = "embedded-chromium-preview",
             feature = "macos-contained-browser-diagnostic",
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         ))
     )) {

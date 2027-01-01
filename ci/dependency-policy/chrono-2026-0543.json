@@ -164,6 +164,7 @@
         {
           "package": "colossus-runtime@0.18.1|workspace:crates/colossus-runtime/Cargo.toml",
           "features": [
+            "macos-browser-functional-preview",
             "macos-browser-host-acceptance",
             "windows-browser-development",
             "windows-browser-functional-preview"
@@ -172,6 +173,7 @@
         {
           "package": "colossus-sandbox@0.18.1|workspace:crates/colossus-sandbox/Cargo.toml",
           "features": [
+            "macos-browser-functional-preview",
             "macos-browser-tls-development",
             "windows-browser-functional-preview"
           ]
@@ -190,6 +192,7 @@
         {
           "package": "colossus-sidecar@0.18.1|workspace:crates/colossus-sidecar/Cargo.toml",
           "features": [
+            "macos-browser-functional-preview",
             "macos-browser-host-acceptance",
             "windows-browser-development",
             "windows-browser-functional-preview"
@@ -939,6 +942,7 @@
             "dictation-metal",
             "dictation-preview",
             "embedded-chromium-preview",
+            "macos-browser-functional-preview",
             "macos-contained-browser-diagnostic",
             "plugin-test-bridge",
             "windows-browser-development",
@@ -949,6 +953,7 @@
           "package": "colossus-native-browser@0.1.0|workspace:apps/desktop/native-browser/Cargo.toml",
           "features": [
             "cef-preview",
+            "macos-browser-functional-preview",
             "native-test-driver",
             "windows-browser-functional-preview"
           ]

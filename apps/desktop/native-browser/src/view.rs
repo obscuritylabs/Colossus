@@ -20,7 +20,10 @@ pub enum BrowserView {
     #[cfg(all(colossus_browser_presenter_linked, any(windows, target_os = "macos")))]
     Remote(crate::remote::RemoteSurface),
     /// Completed agent image, with no live browser, navigation or input authority.
-    #[cfg(all(windows, colossus_browser_presenter_linked))]
+    #[cfg(all(
+        colossus_browser_presenter_linked,
+        any(windows, feature = "macos-browser-functional-preview")
+    ))]
     Snapshot(crate::presentation::CompletedSurface),
 }
 
@@ -31,11 +34,17 @@ impl BrowserView {
     /// # Errors
     /// Reports native child creation failure; missing or stale frames return None.
     #[cfg_attr(
-        not(all(windows, colossus_browser_presenter_linked)),
+        not(all(
+            colossus_browser_presenter_linked,
+            any(windows, feature = "macos-browser-functional-preview")
+        )),
         allow(clippy::unused_async)
     )]
     pub async fn completed_snapshot(&self) -> Result<Option<Self>, BrowserError> {
-        #[cfg(all(windows, colossus_browser_presenter_linked))]
+        #[cfg(all(
+            colossus_browser_presenter_linked,
+            any(windows, feature = "macos-browser-functional-preview")
+        ))]
         if let Self::Remote(view) = self {
             return view
                 .completed_snapshot()
@@ -48,7 +57,10 @@ impl BrowserView {
     /// Bounded native metadata belonging to this completed image's accepted frame.
     #[must_use]
     pub fn completed_page(&self) -> Option<PageState> {
-        #[cfg(all(windows, colossus_browser_presenter_linked))]
+        #[cfg(all(
+            colossus_browser_presenter_linked,
+            any(windows, feature = "macos-browser-functional-preview")
+        ))]
         if let Self::Snapshot(view) = self {
             return view.page();
         }
@@ -94,7 +106,10 @@ impl BrowserView {
     /// Whether the native attachment admits human navigation and keyboard input.
     #[must_use]
     pub fn human_control_available(&self) -> bool {
-        #[cfg(all(windows, colossus_browser_presenter_linked))]
+        #[cfg(all(
+            colossus_browser_presenter_linked,
+            any(windows, feature = "macos-browser-functional-preview")
+        ))]
         if matches!(self, Self::Snapshot(_)) {
             return false;
         }
@@ -119,7 +134,10 @@ impl BrowserView {
     pub fn navigate(&self, url: Url) -> Result<(), BrowserError> {
         match self {
             Self::Empty => Err(BrowserError::Unavailable),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(_) => Err(BrowserError::Unavailable),
             Self::System(view) => view.navigate(url).map_err(|_| BrowserError::Closed),
             #[cfg(feature = "cef-preview")]
@@ -136,7 +154,10 @@ impl BrowserView {
     pub fn hide(&self) -> Result<(), BrowserError> {
         match self {
             Self::Empty => Ok(()),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(view) => view.hide(),
             Self::System(view) => view.hide().map_err(|_| BrowserError::Closed),
             #[cfg(feature = "cef-preview")]
@@ -153,7 +174,10 @@ impl BrowserView {
     pub fn show(&self) -> Result<(), BrowserError> {
         match self {
             Self::Empty => Ok(()),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(view) => view.show(),
             Self::System(view) => view.show().map_err(|_| BrowserError::Closed),
             #[cfg(feature = "cef-preview")]
@@ -170,7 +194,10 @@ impl BrowserView {
     pub fn set_bounds(&self, bounds: Rect) -> Result<(), BrowserError> {
         match self {
             Self::Empty => Ok(()),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(view) => view.set_bounds(bounds),
             Self::System(view) => view.set_bounds(bounds).map_err(|_| BrowserError::Closed),
             #[cfg(feature = "cef-preview")]
@@ -187,7 +214,10 @@ impl BrowserView {
     pub async fn close(&self) -> Result<(), BrowserError> {
         match self {
             Self::Empty => Ok(()),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(view) => view.close().await,
             Self::System(view) => {
                 let _ = crate::release(view).await;
@@ -207,7 +237,10 @@ impl BrowserView {
     pub async fn inspect(&self) -> Result<PageState, BrowserError> {
         match self {
             Self::Empty => Ok(PageState::default()),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(_) => Err(BrowserError::Unavailable),
             Self::System(view) => crate::inspect(view).await,
             #[cfg(feature = "cef-preview")]
@@ -224,7 +257,10 @@ impl BrowserView {
     pub async fn control(&self, action: NavigationAction) -> Result<(), BrowserError> {
         match self {
             Self::Empty => Err(BrowserError::Unavailable),
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(_) => Err(BrowserError::Unavailable),
             Self::System(view) => crate::control(view, action).await,
             #[cfg(feature = "cef-preview")]
@@ -239,7 +275,10 @@ impl BrowserView {
     pub fn system_view(&self) -> Option<&Webview> {
         match self {
             Self::Empty => None,
-            #[cfg(all(windows, colossus_browser_presenter_linked))]
+            #[cfg(all(
+                colossus_browser_presenter_linked,
+                any(windows, feature = "macos-browser-functional-preview")
+            ))]
             Self::Snapshot(_) => None,
             Self::System(view) => Some(view),
             #[cfg(feature = "cef-preview")]

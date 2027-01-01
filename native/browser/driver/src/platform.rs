@@ -68,6 +68,22 @@ unsafe extern "C" {
     ) -> libc::c_int;
 }
 
+#[cfg(all(target_os = "macos", feature = "macos-browser-functional-preview"))]
+pub fn login_store_denied() -> bool {
+    [
+        c"com.apple.securityd",
+        c"com.apple.securityd.xpc",
+        c"com.apple.secd",
+        c"com.apple.security.agent",
+        c"com.apple.SecurityAgent",
+    ]
+    .iter()
+    .all(|service| {
+        // SAFETY: SANDBOX_FILTER_GLOBAL_NAME takes one live NUL-terminated name.
+        unsafe { sandbox_check(libc::getpid(), c"mach-lookup".as_ptr(), 2, service.as_ptr()) == 1 }
+    })
+}
+
 /// All four private streams must have one OS peer identity. This checks the
 /// transport's provenance shape; enrollment authentication remains in the
 /// browser bridge and the supervisor must prove the peer is its exact child.
@@ -140,7 +156,13 @@ pub fn verify_proxy_binding(
     {
         return Err(BrowserDriverError::Denied);
     }
+    #[cfg(not(feature = "macos-browser-functional-preview"))]
     let resource = contents.join("Resources/colossus-network-envelope.policy");
+    #[cfg(feature = "macos-browser-functional-preview")]
+    let resource = profile
+        .parent()
+        .ok_or(BrowserDriverError::Denied)?
+        .join("session.policy");
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -208,12 +230,16 @@ fn proxy_matches_policy(
         .then(|| value.parse::<u32>().ok())
         .flatten()
     };
+    #[cfg(feature = "macos-browser-functional-preview")]
+    let allocation = profile.parent();
+    #[cfg(not(feature = "macos-browser-functional-preview"))]
+    let allocation = app.parent();
     fields.len() == 10
         && fields[0] == "COLOSSUS_MAC_NETWORK_ENVELOPE_V1"
         && decimal(fields[1]).is_some_and(|session| session != 0 && session != u32::MAX)
         && decimal(fields[2]) == Some(u32::from(port))
         && port != 0
-        && fields[3] == app.parent().and_then(Path::to_str).unwrap_or_default()
+        && fields[3] == allocation.and_then(Path::to_str).unwrap_or_default()
         && fields[4] == app.to_str().unwrap_or_default()
         && fields[6] == profile.to_str().unwrap_or_default()
         && fields[9].is_empty()

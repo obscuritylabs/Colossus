@@ -43,11 +43,23 @@ static int valid(const struct colossus_mac_network_binding* b) {
   for (const char* c = b->bundle_id; *c; ++c)
     if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
           (*c >= '0' && *c <= '9') || *c == '.' || *c == '-')) return 0;
+#if defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
+  if (inside(b->bundle_path,b->allocation_root) || inside(b->allocation_root,b->bundle_path) ||
+      strcmp(b->bundle_id,"com.obscuritylabs.colossus.native-browser-host.preview") ||
+      strncmp(b->allocation_root,"/private/tmp/cb.",16) ||
+      strlen(b->allocation_root)!=33 ||
+      strspn(b->allocation_root+16,"0123456789abcdef")!=10 || b->allocation_root[26]!='/' ||
+      strspn(b->allocation_root+27,"0123456789abcdef")!=6 ||
+      !inside(b->profile_root,b->allocation_root) ||
+      strcmp(b->profile_root+33,"/profile")) return 0;
+  return !strcmp(b->broker_root, "/Users") && !strcmp(b->personal_home, "/Users");
+#else
   return inside(b->bundle_path, b->allocation_root) && inside(b->profile_root, b->allocation_root) &&
       strcmp(b->bundle_path,b->allocation_root) != 0 &&
       strcmp(b->profile_root,b->allocation_root) != 0 &&
       !inside(b->bundle_path,b->profile_root) && !inside(b->profile_root,b->bundle_path) &&
       !inside(b->broker_root,b->allocation_root) && !inside(b->allocation_root,b->broker_root);
+#endif
 }
 static const char* suffix(enum colossus_mac_network_role r, int hash) {
 #define ROLE(value, name) case value: return hash ? colossus_policy_##name##_sha256 : colossus_policy_##name
@@ -89,6 +101,23 @@ static void constraint(struct builder* out, const struct colossus_mac_network_bi
     "(deny file-write* (require-not (subpath \"%s\")))\n"
     "(deny process-fork)\n(deny process-exec*)\n",
     b->broker_root,b->personal_home,b->allocation_root,b->profile_root);
+#if defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
+  /* The application may be installed in ~/Applications. Only its signed
+   * browser bundle needs to be readable. The profile is disposable and the
+   * Mach allowlist excludes the login Keychain, including at CEF startup. */
+  append(out,"(deny file-read* (require-all (regex #\"^/private/tmp/cb[.][0-9a-f]+(/|$)\")"
+    " (require-not (subpath \"%s\"))))\n"
+    "(allow file-read* (subpath \"%s\"))\n"
+    "(deny file-read* file-write* (regex #\"^/Users/[^/]+/Library/Keychains(/|$)\"))\n",
+    b->allocation_root,b->bundle_path);
+  /* realpath checks each directory before it reaches the signed host. A
+   * per-user installation crosses /Users, whose contents remain denied.
+   * Grant metadata only on the exact ancestors, without directory listings. */
+  for(const char* slash=b->bundle_path+1;*slash;++slash) {
+    if(*slash=='/') append(out,"(allow file-read-metadata (literal \"%.*s\"))\n",
+      (int)(slash-b->bundle_path),b->bundle_path);
+  }
+#endif
   /* realpath walks allocation ancestors outside the allocation itself. Permit
    * only metadata on those exact directories, never their entries or data.
    * The allocation path is already validated as quote-free absolute syntax. */
@@ -262,13 +291,15 @@ int colossus_mac_main_network_policy(const struct colossus_mac_network_binding* 
 #if !defined(__APPLE__) || defined(NDEBUG)
 #error "Darwin directory query allowance is only a macOS Debug synthetic diagnostic"
 #endif
+#endif
+#if defined(COLOSSUS_CEF_MAC_SYNTHETIC_PROFILE_DIAGNOSTIC) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
   /* A stock browser queries shared Darwin directory names when preparing its
    * helper sandbox. Names/metadata must never grant their existing contents. */
   append(&out,"(deny file-read-data file-read-xattr (require-all"
     " (require-any (subpath \"/private/var/folders\") (subpath \"/var/folders\"))"
     " (require-not (subpath \"%s\"))))\n",b->allocation_root);
   /* This service has private operations beyond the public confstr query.
-   * Only the sealed no-secret diagnostic accepts that unresolved authority. */
+   * Neither edition claims restrictive egress for general-purpose use. */
   append(&out,"(allow mach-lookup (global-name \"com.apple.bsd.dirhelper\"))\n");
 #endif
   /* posix_spawn requires process-fork. Forked children retain the full main

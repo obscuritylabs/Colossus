@@ -112,7 +112,7 @@ class Client final : public CefClient, public CefLifeSpanHandler,
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
     CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> model) override { model->Clear(); }
   bool OnSetFocus(CefRefPtr<CefBrowser>, FocusSource source) override {
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
     const auto automation = tabs.find(tab_);
     if (headless && source != FOCUS_SOURCE_NAVIGATION && automation != tabs.end() &&
         automation->second.generation == generation_ && automation->second.automation_focus)

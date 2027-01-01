@@ -13,6 +13,9 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+#include "functional_session.h"
+#endif
 
 #ifndef COLOSSUS_MAC_HELPER_KIND
 #error "A fixed sealed helper kind is required (base=0, renderer=1, gpu=2, plugin=3, alerts=4)."
@@ -111,10 +114,20 @@ static int canonical(const char* input,char output[PATH_MAX]) {
 }
 static int resource(const char* bundle,char* storage,size_t capacity,size_t* size) {
   char name[PATH_MAX];
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  char root[PATH_MAX];
+  if(!session_root(root))return 0;
+  int n=snprintf(name,sizeof(name),"%s/session.policy",root);
+  (void)bundle;
+#else
   int n=snprintf(name,sizeof(name),"%s/Contents/Resources/colossus-network-envelope.policy",bundle);
+#endif
   if(n<0||(size_t)n>=sizeof(name))return 0;
   int fd=open(name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
   if(fd<0)return 0;
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if(!hold_session(fd,name))return 0;
+#endif
   struct stat before,after;
   int ok=fstat(fd,&before)==0 && S_ISREG(before.st_mode) && before.st_uid==geteuid() &&
     before.st_nlink==1 && (before.st_mode&07777)==0400 && before.st_size>0 &&
@@ -123,7 +136,9 @@ static int resource(const char* bundle,char* storage,size_t capacity,size_t* siz
     before.st_dev==after.st_dev && before.st_ino==after.st_ino && before.st_size==after.st_size &&
     before.st_mtimespec.tv_sec==after.st_mtimespec.tv_sec && before.st_mtimespec.tv_nsec==after.st_mtimespec.tv_nsec;
   if(ok){*size=(size_t)before.st_size;storage[*size]=0;}
+#ifndef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
   if(close(fd)!=0)ok=0;
+#endif
   return ok;
 }
 static uint32_t os_version(void) {
@@ -148,6 +163,13 @@ static void clean_environment(void) {
     ++i;
   }
 }
+static int trusted_body_owner(uid_t owner) {
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if (owner == 0) return 1; /* A system-wide installation in /Applications. */
+#endif
+  return owner == geteuid();
+}
+
 int main(int argc,char** argv) {
   diagnostic(1,0,argc);
   if(signal(SIGALRM,SIG_DFL)==SIG_ERR)return failure(70);
@@ -163,6 +185,12 @@ int main(int argc,char** argv) {
   char executable[PATH_MAX],raw[PATH_MAX]; uint32_t capacity=sizeof(raw);
   if(_NSGetExecutablePath(raw,&capacity)!=0 || !realpath(raw,executable))return failure(72);
   char* nested=strstr(executable,"/Contents/Frameworks/");
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if(nested){
+    char* child;
+    while((child=strstr(nested+1,"/Contents/Frameworks/")))nested=child;
+  }
+#endif
   if(!nested)return failure(72);
   char bundle[PATH_MAX]; size_t prefix=(size_t)(nested-executable);
   if(prefix>=sizeof(bundle))return failure(72); memcpy(bundle,executable,prefix);bundle[prefix]=0;
@@ -180,7 +208,7 @@ int main(int argc,char** argv) {
   char body[PATH_MAX]; int written=snprintf(body,sizeof(body),"%s Body",executable);
   if(written<0||(size_t)written>=sizeof(body)||!canonical(body,checked))return failure(76);
   struct stat image;
-  if(lstat(body,&image)!=0 || !S_ISREG(image.st_mode) || image.st_uid!=geteuid() || image.st_nlink!=1 || (image.st_mode&0022))return failure(76);
+  if(lstat(body,&image)!=0 || !S_ISREG(image.st_mode) || !trusted_body_owner(image.st_uid) || image.st_nlink!=1 || (image.st_mode&0022))return failure(76);
   diagnostic(3,0,0);
   if(!discard_browser_policy(policy_fd))return failure(77);
   diagnostic(4,0,0);
@@ -191,6 +219,9 @@ int main(int argc,char** argv) {
   free(source);
   if(error)sandbox_free_error(error);
   if(applied!=0)return failure(79);
+#ifdef COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW
+  if(!isolated_profile())return failure(79);
+#endif
   diagnostic(5,0,0);
   int output=1;
   for(int i=1;i<argc;++i)if(strncmp(argv[i],"--seatbelt-client=",18))argv[output++]=argv[i];

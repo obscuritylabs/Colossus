@@ -49,7 +49,7 @@ int32_t colossus_cef_presentation_frame(colossus_cef_tab tab, uint64_t generatio
   uint8_t* bytes, size_t capacity);
 int32_t colossus_cef_presentation_input(colossus_cef_tab tab, uint64_t generation,
   uint64_t viewport_generation, uint64_t document_generation, const colossus_cef_input* input);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
 /* Private host decoration only: 0 clears, 1 marks a click, 2 marks focus.
  * Logical viewport coordinates; no input, DOM mutation or public endpoint.
  */

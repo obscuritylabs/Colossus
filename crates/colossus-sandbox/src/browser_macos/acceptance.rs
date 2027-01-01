@@ -1,10 +1,13 @@
-//! Explicit Debug-only macOS CEF launch and exact-origin TLS composition.
+//! Shared native launch and lifecycle. Only the Debug installer admits fixture credentials.
+
+#[cfg(feature = "macos-browser-functional-preview")]
+pub(super) mod functional;
 
 mod launch;
 mod lifecycle;
 mod owned_process;
 mod startup;
-#[cfg(test)]
+#[cfg(all(debug_assertions, test))]
 mod tests;
 #[cfg(feature = "macos-browser-tls-development")]
 mod tls;
@@ -16,18 +19,21 @@ use colossus_ports::{
     BrowserDriver, BrowserDriverControl, BrowserDriverError, BrowserDriverOpenRequest,
 };
 use sha2::{Digest as _, Sha256};
+#[cfg(debug_assertions)]
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use std::{
+    collections::BTreeSet,
     fs::OpenOptions,
     io::Read as _,
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
     path::PathBuf,
     path::{Component, Path},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
 };
+#[cfg(debug_assertions)]
 use tokio::sync::Mutex;
 
 const MAX_MANIFEST: u64 = 8 * 1024 * 1024;
@@ -73,6 +79,7 @@ struct Entry {
 }
 
 /// One fresh signed network-envelope app prepared for one diagnostic session.
+#[cfg(debug_assertions)]
 pub struct MacosBrowserAcceptanceConfig {
     /// Fresh private allocation root already bound into the signed policy resource.
     pub allocation_root: PathBuf,
@@ -173,6 +180,7 @@ pub trait MacosBrowserTlsLifetimeOwner: Send + Sync {
 
 /// Explicit Debug-only deployment of the independently supervised native creator.
 #[derive(Clone)]
+#[cfg(debug_assertions)]
 pub struct MacosBrowserOwnedProcessConfig {
     /// Independently verified code seal of the fixed sibling native broker.
     pub broker_cdhash: [u8; 20],
@@ -198,6 +206,8 @@ pub enum MacosBrowserShutdownReceipt {
 }
 
 pub(super) struct Installation {
+    #[cfg(feature = "macos-browser-functional-preview")]
+    session: Option<functional::Session>,
     allocation: PathBuf,
     executable: PathBuf,
     manifest_digest: [u8; 32],
@@ -220,12 +230,14 @@ pub(super) struct Installation {
     pki_registry: Option<super::pki::AdmittedRegistry>,
 }
 
+#[cfg(debug_assertions)]
 pub(super) struct Acceptance {
     installation: Arc<Installation>,
     sessions: Arc<Mutex<BTreeMap<BrowserSessionId, Arc<Mutex<lifecycle::Resources>>>>>,
     stopped: Arc<AtomicBool>,
 }
 
+#[cfg(debug_assertions)]
 impl Acceptance {
     pub(super) fn protected_custody_root(
         &self,
@@ -362,6 +374,7 @@ impl Acceptance {
     }
 }
 
+#[cfg(debug_assertions)]
 fn bind(config: MacosBrowserAcceptanceConfig) -> Result<Installation, BrowserDriverError> {
     #[cfg(feature = "macos-browser-tls-development")]
     let mut config = config;
@@ -488,6 +501,8 @@ fn bind(config: MacosBrowserAcceptanceConfig) -> Result<Installation, BrowserDri
         return Err(BrowserDriverError::Denied);
     }
     Ok(Installation {
+        #[cfg(feature = "macos-browser-functional-preview")]
+        session: None,
         allocation,
         executable,
         manifest_digest: config.manifest_sha256,
@@ -543,6 +558,14 @@ impl Installation {
         if Sha256::digest(&manifest).as_slice() != self.manifest_digest {
             return Err(BrowserDriverError::Denied);
         }
+        #[cfg(feature = "macos-browser-functional-preview")]
+        if let Some(session) = &self.session {
+            session
+                .root
+                .revalidate()
+                .map_err(|_| BrowserDriverError::Denied)?;
+            return verify_entries(&self.app, &self.manifest_entries);
+        }
         let policy = bounded_regular_bytes(&self.policy, MAX_POLICY)?;
         if Sha256::digest(&policy).as_slice() != self.policy_sha256 {
             return Err(BrowserDriverError::Denied);
@@ -578,7 +601,16 @@ impl Installation {
     }
 }
 
+#[cfg(debug_assertions)]
 fn validate_manifest(manifest: &Manifest, owned_process: bool) -> Result<(), BrowserDriverError> {
+    validate_inventory(manifest, owned_process, required_files(owned_process))
+}
+
+fn validate_inventory(
+    manifest: &Manifest,
+    owned_process: bool,
+    required: Vec<String>,
+) -> Result<(), BrowserDriverError> {
     if manifest.schema_version != 1
         || manifest.protocol_version != 1
         || manifest.component != "colossus-browser"
@@ -597,7 +629,6 @@ fn validate_manifest(manifest: &Manifest, owned_process: bool) -> Result<(), Bro
     {
         return Err(BrowserDriverError::Denied);
     }
-    let required = required_files(owned_process);
     let present: BTreeSet<_> = manifest
         .files
         .iter()
@@ -635,7 +666,15 @@ fn valid_source(manifest: &Manifest, owned: bool) -> bool {
         })
 }
 
+#[cfg(debug_assertions)]
 fn required_files(owned_process: bool) -> Vec<String> {
+    let mut files = host_files(owned_process);
+    files.push("Contents/Resources/colossus-network-envelope.policy".into());
+    files.push("Contents/Resources/synthetic-profile-diagnostic.json".into());
+    files
+}
+
+fn host_files(owned_process: bool) -> Vec<String> {
     let body_suffix = if owned_process {
         " Body.dylib"
     } else {
@@ -644,8 +683,6 @@ fn required_files(owned_process: bool) -> Vec<String> {
     let mut required = vec![
         "Contents/MacOS/colossus-native-browser-host".into(),
         format!("Contents/MacOS/colossus-native-browser-host{body_suffix}"),
-        "Contents/Resources/colossus-network-envelope.policy".into(),
-        "Contents/Resources/synthetic-profile-diagnostic.json".into(),
         "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Chromium Embedded Framework".into(),
         "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/libcef_sandbox.dylib".into(),
         "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/icudtl.dat".into(),
@@ -842,11 +879,13 @@ fn decode_hash(value: Option<&str>) -> Result<[u8; 32], BrowserDriverError> {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(debug_assertions)]
 struct PolicyBinding {
     audit_session: u32,
     proxy_port: u16,
     custody_root: PathBuf,
 }
+#[cfg(debug_assertions)]
 fn parse_policy(
     policy_text: &str,
     allocation: &std::path::Path,

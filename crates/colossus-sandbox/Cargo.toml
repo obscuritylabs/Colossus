@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
+macos-browser-functional-preview = []
 macos-browser-tls-development = ["dep:colossus-native-browser-tls-broker", "dep:rustls"]
 windows-browser-functional-preview = ["colossus-windows-process/windows-browser-functional-preview"]
 

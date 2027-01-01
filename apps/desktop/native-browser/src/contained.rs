@@ -84,13 +84,31 @@ pub trait RemoteHostOwner: Send + Sync {
     }
 }
 
-/// Whether this build includes the native pixel compositor, independent of host acceptance.
+/// Whether this build can present a guest on the running OS. Core still admits each host.
 #[must_use]
-pub const fn native_presentation_available() -> bool {
+pub fn native_presentation_available() -> bool {
+    // Match the packaged helper policy floor even on Macs that support Desktop alone.
+    #[cfg(all(target_os = "macos", feature = "macos-browser-functional-preview"))]
+    if !cfg!(target_arch = "aarch64") || !objc2::available!(macos = 14.0) {
+        return false;
+    }
     cfg!(all(
         colossus_browser_presenter_linked,
         any(windows, target_os = "macos")
     ))
+}
+
+#[cfg(all(
+    test,
+    target_os = "macos",
+    feature = "macos-browser-functional-preview"
+))]
+#[test]
+fn packaged_compositor_support_matches_the_helper_os_floor() {
+    assert_eq!(
+        native_presentation_available(),
+        cfg!(target_arch = "aarch64") && objc2::available!(macos = 14.0)
+    );
 }
 
 /// Attach independently admitted pixels through the platform compositor.

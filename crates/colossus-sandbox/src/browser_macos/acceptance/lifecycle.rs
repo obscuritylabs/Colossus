@@ -41,6 +41,8 @@ pub(super) struct Resources {
     pub drains: Vec<tokio::task::JoinHandle<std::io::Result<u64>>>,
     drain_failed: bool,
     pub fenced: Arc<AtomicBool>,
+    #[cfg(feature = "macos-browser-functional-preview")]
+    pub suspended: bool,
     pub closed: bool,
     pub cef_acknowledged: bool,
     pub receipt: Option<MacosBrowserShutdownReceipt>,
@@ -68,6 +70,8 @@ impl Resources {
             drains: Vec::new(),
             drain_failed: false,
             fenced,
+            #[cfg(feature = "macos-browser-functional-preview")]
+            suspended: false,
             closed: false,
             cef_acknowledged: false,
             receipt: None,
@@ -140,8 +144,9 @@ impl Resources {
         if let Some(child) = self.child.as_mut() {
             match child.terminate_and_reap(Duration::from_secs(2)) {
                 Ok(cleanup) => {
+                    #[cfg(debug_assertions)]
                     eprintln!(
-                        "Mac diagnostic cleanup: direct_child_exit={:?}, cef_acknowledged={}",
+                        "Mac browser cleanup: direct_child_exit={:?}, cef_acknowledged={}",
                         cleanup.status().code(),
                         self.cef_acknowledged
                     );
@@ -171,6 +176,10 @@ impl Resources {
         }
         if unknown {
             return Err(BrowserDriverError::OutcomeUnknown);
+        }
+        #[cfg(feature = "macos-browser-functional-preview")]
+        if let Some(session) = &self.installation.session {
+            session.retire().await?;
         }
         self.closed = true;
         let owned_graceful = self.process_owner.as_ref().is_some_and(|owner| {
@@ -225,6 +234,8 @@ async fn settle_drains(
 }
 
 pub(super) struct Driver {
+    #[cfg(feature = "macos-browser-functional-preview")]
+    supports_suspension: bool,
     bridge: Arc<BrowserBridgeDriver>,
     resources: Arc<Mutex<Resources>>,
     request: BrowserDriverOpenRequest,
@@ -237,8 +248,11 @@ impl Driver {
         resources: Arc<Mutex<Resources>>,
         request: BrowserDriverOpenRequest,
         fenced: Arc<AtomicBool>,
+        #[cfg(feature = "macos-browser-functional-preview")] supports_suspension: bool,
     ) -> Self {
         Self {
+            #[cfg(feature = "macos-browser-functional-preview")]
+            supports_suspension,
             bridge,
             resources,
             request,
@@ -259,6 +273,78 @@ impl Driver {
 
 #[async_trait]
 impl BrowserDriver for Driver {
+    #[cfg(feature = "macos-browser-functional-preview")]
+    fn supports_suspension(&self) -> bool {
+        self.supports_suspension
+    }
+    #[cfg(feature = "macos-browser-functional-preview")]
+    async fn suspend_session(
+        &self,
+        session: &BrowserSessionId,
+        generation: u64,
+    ) -> Result<(), BrowserDriverError> {
+        if session != &self.request.session_id || self.fenced.load(Ordering::Acquire) {
+            return Err(BrowserDriverError::Denied);
+        }
+        let mut resources = self.resources.lock().await;
+        if resources.closed || resources.installation.session.is_none() {
+            return Err(BrowserDriverError::Stale);
+        }
+        if resources.suspended {
+            return Ok(());
+        }
+        resources
+            .egress
+            .as_mut()
+            .ok_or(BrowserDriverError::Unavailable)?
+            .pause()
+            .await
+            .map_err(|_| BrowserDriverError::OutcomeUnknown)?;
+        self.bridge.suspend_session(session, generation).await?;
+        resources.suspended = true;
+        Ok(())
+    }
+    #[cfg(feature = "macos-browser-functional-preview")]
+    async fn resume_session(
+        &self,
+        session: &BrowserSessionId,
+        run_id: &str,
+        generation: u64,
+        control: &BrowserDriverControl,
+    ) -> Result<(), BrowserDriverError> {
+        if session != &self.request.session_id || control.is_cancelled() {
+            return Err(BrowserDriverError::Denied);
+        }
+        let mut resources = self.resources.lock().await;
+        if resources.closed || !resources.suspended {
+            return Err(BrowserDriverError::Stale);
+        }
+        let egress = resources
+            .egress
+            .as_ref()
+            .ok_or(BrowserDriverError::Unavailable)?;
+        if std::time::Instant::now() >= egress.expires_at() {
+            return Err(BrowserDriverError::Stale);
+        }
+        if self.fenced.load(Ordering::Acquire) {
+            return Err(BrowserDriverError::Denied);
+        }
+        self.bridge
+            .resume_session(session, run_id, generation, control)
+            .await?;
+        if control.is_cancelled() {
+            return Err(BrowserDriverError::OutcomeUnknown);
+        }
+        resources
+            .egress
+            .as_mut()
+            .ok_or(BrowserDriverError::Unavailable)?
+            .resume()
+            .await
+            .map_err(|_| BrowserDriverError::OutcomeUnknown)?;
+        resources.suspended = false;
+        Ok(())
+    }
     fn capabilities(&self) -> BrowserCapabilities {
         if self.fenced.load(Ordering::Acquire) {
             BrowserCapabilities::unavailable()
@@ -404,6 +490,8 @@ mod tests {
         let custody =
             colossus_home::ConfinedRoot::bind(directory.path().canonicalize().unwrap()).unwrap();
         let installation = Installation {
+            #[cfg(feature = "macos-browser-functional-preview")]
+            session: None,
             allocation: "/private/tmp/unstarted-browser-test".into(),
             executable: "/private/tmp/unstarted-browser-test/host".into(),
             manifest_digest: [1; 32],

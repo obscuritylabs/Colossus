@@ -445,15 +445,23 @@ jobs:
     if: needs.eligibility.result == 'success'
     needs: eligibility
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       COLOSSUS_DESKTOP_TEAM_ID: "ADHOC"
       COLOSSUS_DESKTOP_RELEASE_CHANNEL: "validation_only"
+      COLOSSUS_DESKTOP_TARGET: aarch64-apple-darwin
+      COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW: "1"
       CARGO_INCREMENTAL: "0"
       CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Python for pinned Chromium staging
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: 3.13.17
       - name: Install Node.js 22.18
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -477,9 +485,25 @@ jobs:
           save-if: false
       - name: Build validation-only ADHOC macOS bundle structure
         working-directory: apps/desktop
+        run: |
+          cmake --version
+          npm run tauri:bundle:macos -- build
+      - name: Exercise the unsigned Chromium archive handoff
+        run: |
+          set -euo pipefail
+          source="$CARGO_TARGET_DIR/release/bundle/macos/Colossus Desktop.unsigned.zip"
+          destination="$RUNNER_TEMP/desktop-unsigned"
+          install -d -m 0700 "$destination"
+          install -m 0600 "$source" "$destination/Colossus-Desktop-unsigned-aarch64-apple-darwin.zip"
+          printf '%s\n' "$COLOSSUS_DESKTOP_TEAM_ID" > "$destination/expected-team-id.txt"
+          digest=$(shasum -a 256 "$source")
+          UNSIGNED_SHA256="${digest%% *}" bash scripts/ci/prepare-macos-signing.sh
+      - name: Ad-hoc sign validation-only Desktop and browser
         env:
           COLOSSUS_DESKTOP_SIGNING_IDENTITY: "-"
-        run: npm run tauri:bundle:macos
+        run: ./scripts/package-desktop-macos sign "$COLOSSUS_DESKTOP_UNSIGNED_APP"
+      - name: Run the installed browser from the final validation ZIP
+        run: bash scripts/ci/verify-macos-desktop.sh "$RUNNER_TEMP/desktop-sign/Colossus Desktop.zip"
 
   windows-runtime:
     name: Representative Windows runtime and sandbox

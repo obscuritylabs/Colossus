@@ -140,6 +140,13 @@ docs_required=false
 dependency_required=false
 sdk_required=false
 desktop_required=true' scripts/browser-native-host-windows.ps1
+for path in scripts/desktop-browser-macos.py scripts/desktop-browser-macos.entitlements.plist; do
+    expect_classification 'rust_required=true
+docs_required=false
+dependency_required=false
+sdk_required=false
+desktop_required=true' "$path"
+done
 expect_classification 'rust_required=true
 docs_required=false
 dependency_required=false

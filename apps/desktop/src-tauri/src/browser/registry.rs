@@ -19,11 +19,13 @@ pub(super) struct Tab {
     pub(super) view: BrowserView,
     #[cfg(any(
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))]
     pub(super) pending_completed_view: Option<BrowserView>,
     #[cfg(any(
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))]
     pub(super) close_requested: bool,
@@ -48,6 +50,7 @@ pub(super) struct Registry {
     pub(super) diagnostics: HashMap<String, super::diagnostics::BrowserDiagnostics>,
     #[cfg(any(
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))]
     pub(super) viewer_recoveries: HashMap<String, u8>,
@@ -59,14 +62,13 @@ impl Registry {
         if self.tabs.iter().any(|tab| {
             Some(&tab.scope) == self.scope.as_ref() && tab.view.contained_session_id().is_some()
         }) {
-            // A source-only Mac diagnostic remains a preview even when the
-            // independently supervised native surface is actually attached.
+            // Functional previews and the Mac diagnostic keep their preview
+            // status when an independently supervised native view attaches.
             #[cfg(not(any(
                 feature = "macos-contained-browser-diagnostic",
-                any(
-                    feature = "windows-browser-development",
-                    feature = "windows-browser-functional-preview"
-                )
+                feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
+                feature = "windows-browser-functional-preview"
             )))]
             {
                 engine.preview = false;

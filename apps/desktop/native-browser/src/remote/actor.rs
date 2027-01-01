@@ -15,7 +15,9 @@ pub(super) async fn create_surface(
     lease: Lease,
     digest: [u8; 32],
     human_input: bool,
-    #[cfg(windows)] completed: &Arc<crate::presentation::CompletedCache>,
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))] completed: &Arc<
+        crate::presentation::CompletedCache,
+    >,
 ) -> Result<PresentationSurface, BrowserError> {
     let inputs = events.clone();
     let focuses = events.clone();
@@ -49,7 +51,7 @@ pub(super) async fn create_surface(
         },
     )
     .await?;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     if !human_input {
         surface.retain_completed_in(Arc::clone(completed))?;
     }
@@ -285,7 +287,7 @@ pub(super) async fn inspect(owner: &Arc<Owner>) -> Result<PageState, BrowserErro
         can_go_back: state.can_go_back,
         can_go_forward: state.can_go_forward,
     };
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     if owner.read_only.load(Ordering::Acquire)
         && let Ok(current) = owner.state.lock()
         && current.lease == lease

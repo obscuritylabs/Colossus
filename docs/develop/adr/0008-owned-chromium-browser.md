@@ -139,13 +139,10 @@ CLI and the managed sidecar share fixed installed-package verification. Each
 executable embeds its own publisher-verified manifest at build time; ordinary
 discovery verifies the adjacent payload again before injecting a browser driver
 into its runtime. The worker retains a separate supervisor and awaits shutdown
-on setup, serving and error exits. Current package discovery supports Linux
-headless placement only. The Windows supervisor and Desktop presentation adapters
-remain development components; macOS still lacks an accepted separate-host
-containment owner. These paths do not enable production Desktop attachment. No
-publisher-accepted browser payload currently ships, so ordinary CLI and worker
-discovery remain unavailable instead of choosing an ambient browser or downloading
-one.
+on setup, serving and error exits. Publisher-accepted discovery supports Linux headless placement only. The ordinary-user
+Desktop editions below use distinct worker bindings. Production containment on
+macOS still needs an independently accepted process owner. Standalone CLI archives
+never choose an ambient browser or download one.
 
 Windows also has an explicit, compiler-selected `windows-browser-development`
 Debug composition for functional automation under an ordinary user token. It
@@ -180,6 +177,24 @@ uses the existing SDK/sidecar/worker channels. This exception does not enable
 publisher release modes, private per-profile certificate custody or installed
 signed-package acceptance. Ordinary-user client-key requests use the exact native
 handshake approval described below.
+
+Apple silicon Desktop releases select `macos-browser-functional-preview` for
+both stable and Developer Preview archives. A sealed managed worker launches the
+pinned Chromium host in its own nested bundle. The immutable inventory and host
+code hashes are bound after nested signing. The worker rechecks them before launch,
+allocates a private temporary profile and provides a session proxy.
+On macOS 14 and later, native fronts apply the macOS policy before starting the host and helpers.
+A session's policy file remains locked until participating processes exit.
+Desktop renders authenticated frames and sends typed input through AppKit.
+Normal shutdown retires the private profile. An abrupt worker crash can leave a
+private directory for later cleanup. The worker pauses proxy traffic across a suspended conversation and resumption
+requires fresh run authority.
+
+The [installed test](../testing.md#installed-macos-browser) covers native control,
+presentation, annotated screenshots, resume and teardown. This ordinary-user
+edition claims neither production containment nor restrictive egress. Private
+certificate brokerage, saved sign-ins and unattended operation remain unavailable.
+The Debug diagnostics below have separate admission and evidence requirements.
 
 The separate `windows-browser-functional-preview` edition packages this same
 ordinary-user boundary for Windows x64 stable and Developer Preview installers.
@@ -312,13 +327,13 @@ and custody crash recovery remain unaccepted. Reproduction and evidence scope ar
 | Shared authority and artifacts | Typed tools, one writer, stale-reference fencing, authenticated private channels, retained cleanup, screenshot/upload/download gateway release | Native action and cleanup acceptance must match the exact installed component and image |
 | macOS human preview | Native rendering, AppKit coexistence and preview lifecycle acceptance. Separate Debug host staging signs a fixed main entry and five paired helper entries; bounded native Seatbelt checks deny unselected loopback ports for the main/network helper and all tested helper traffic for renderer, proxy-resolver and print roles | Implement the independent separate-host process owner, complete request-origin enforcement and owned certificate custody, then accept Core/Desktop native composition; preview or policy-fixture success does not enable automation |
 | macOS Core diagnostic | Signed separate-host launch, authenticated page control, decoded screenshots, native Retina frames, overlays, human-to-agent handoff, viewer detachment and verified Core/Desktop direct-host shutdown passed for a temporary HTTP loopback fixture | Independent complete helper cleanup and parent-crash recovery, authenticated HTTPS origin/TLS broker, owned certificate custody, native keyboard/IME and installed-package acceptance. Production discovery remains disabled |
-| Native Desktop attachment | Managed SDK/sidecar/worker admission, canonical conversation ownership, native human fence and atomic human-to-agent handoff, read-only native frames; ordinary-user Windows conversation completion can suspend a page and require fresh authorization on the next run | Connected Windows/macOS OS acceptance; same-page agent-to-human takeover is absent. Cancellation and unsupported completion close the owned context; human access requires a fresh session |
+| Native Desktop attachment | Managed SDK/sidecar/worker admission, canonical conversation ownership, native human fence and atomic human-to-agent handoff, read-only native frames; ordinary-user Windows and Apple silicon conversation completion can suspend a page and require fresh authorization on the next run | Connected Windows/macOS OS acceptance; same-page agent-to-human takeover is absent. Cancellation and unsupported completion close the owned context; human access requires a fresh session |
 | Linux contained host | Networkless OCI supervisor, authenticated egress relay, exact process identity and cleanup ownership; actual Core open/snapshot, read-only frames/detach, profile restart/reset and per-request PKI fixtures with graceful physical cleanup | Broker/socket denial, crash/reaping and installed-package acceptance |
 | Windows contained host | AppContainer/Job/WFP supervisor, private I/O, pinned helper/client staging and native frame/input fixtures; source checks | Actual Windows SDK/OS execution, browser/network-service/helper denial, full-tree cleanup, native input and installed signing acceptance |
 | PKI | Native exact-origin reviewed identity selection; Linux owned NSS provisioning and actual Core per-request fixtures. A signed Mac no-CEF fixture passed private Keychain import, server-observed native mTLS, socket drainage and durable exact-generation removal while default/search metadata stayed unchanged | Linux broker custody remains unaccepted. Mac Core enrollment, full-component key isolation and custody crash recovery require acceptance; Windows owned-store and broker acceptance remain incomplete. Existing OS-user stores are not isolated by a temporary browser profile |
 | Persistent profiles | Linux native store, exclusive lease, compatibility/dirty/reset behavior and independent tool filesystem denial; actual five-host cookie restart/reset/temporary-isolation proof | Encryption and disk quota, native management and Desktop controls. Production configuration remains disabled |
 | Multi-origin browsing | Runtime defaults request public HTTPS browsing; the effect gateway narrows this to the permit's network authority. The immutable native enrollment and proxy bind that grant, while private destinations still need exact admission | Native public-page acceptance on each supported platform; interactive expansion of restricted origin lists remains future work |
-| Shipping package | Shared verifier, compiler-bound publisher seal and offline Linux package builder; Windows x64 stable and preview installers explicitly select the ordinary-user functional edition | [Signed installer checks](../releasing.md#developer-previews-and-desktop) apply to releases. Independently reviewed component/image receipts and accepted distribution remain necessary for production modes; Headless and Embedded modes stay disabled until their own acceptance passes |
+| Shipping package | Shared verifier, compiler-bound publisher seal and offline Linux package builder; Windows x64 installers and Apple silicon ZIPs explicitly select the ordinary-user functional edition | [Signed installer checks](../releasing.md#developer-previews-and-desktop) apply to releases. Independently reviewed component/image receipts and accepted distribution remain necessary for production modes; Headless and Embedded modes stay disabled until their own acceptance passes |
 
 These include implementation work as well as platform tests. Enabling an inventory
 flag, running a preview, or passing a fixture cannot substitute for missing
@@ -333,7 +348,7 @@ linking runtime or policy implementation into Desktop. A later MCP facade or bro
 extension can implement the same port without creating another policy path.
 
 The implementation includes shared owned control and an explicit native functional boundary.
-Windows x64 stable and preview installers select owned Chromium for that functional
+Apple silicon ZIPs and Windows x64 installers select owned Chromium for that functional
 edition. Human WebView2 sign-in profiles retain their separate host and authority.
 Other platforms, native PKI, unattended operation, and shared-page automation each
 require their own evidence.

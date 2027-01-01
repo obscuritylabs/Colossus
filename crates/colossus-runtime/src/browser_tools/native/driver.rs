@@ -49,7 +49,10 @@ impl BrowserDriver for Registrar {
                     .lock()
                     .map_err(|_| BrowserDriverError::OutcomeUnknown)?;
                 view.agent_generation = Some(generation);
-                #[cfg(windows)]
+                #[cfg(any(
+                    windows,
+                    all(target_os = "macos", feature = "macos-browser-functional-preview")
+                ))]
                 {
                     view.viewer_detached = true;
                 }

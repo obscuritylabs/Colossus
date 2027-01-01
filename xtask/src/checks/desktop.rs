@@ -40,6 +40,23 @@ pub(super) fn prepare(
         build = build.args(["--package", package]);
     }
     build = build.args(["--bins", "--features", "colossus-cli/dictation"]);
+    if !cli_only
+        && target.ends_with("-apple-darwin")
+        && env::var_os("COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW").is_some()
+    {
+        if target != "aarch64-apple-darwin"
+            || profile != DesktopProfile::Release
+            || env::var("COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW").as_deref() != Ok("1")
+        {
+            return Err(
+                "Mac Desktop browser requires the native Apple Silicon release target".into(),
+            );
+        }
+        build = build.args([
+            "--features",
+            "colossus-sidecar/macos-browser-functional-preview",
+        ]);
+    }
     if profile == DesktopProfile::Release {
         build = build.arg("--release");
     }

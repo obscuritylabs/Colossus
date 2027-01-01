@@ -192,10 +192,9 @@ impl BrowserManager {
         not(feature = "embedded-chromium-preview"),
         not(any(
             feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
+            feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
+            feature = "windows-browser-functional-preview"
         ))
     ))]
     pub(super) fn legacy_tab(
@@ -220,10 +219,9 @@ impl BrowserManager {
             any(
                 feature = "embedded-chromium-preview",
                 feature = "macos-contained-browser-diagnostic",
-                any(
-                    feature = "windows-browser-development",
-                    feature = "windows-browser-functional-preview"
-                )
+                feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
+                feature = "windows-browser-functional-preview"
             )
         )
     ))]
@@ -577,10 +575,9 @@ impl BrowserManager {
     ) -> Result<(std::path::PathBuf, Option<Webview>), CommandErrorDto> {
         #[cfg(any(
             feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
+            feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
+            feature = "windows-browser-functional-preview"
         ))]
         {
             let state = self.lock()?;
@@ -594,10 +591,9 @@ impl BrowserManager {
         }
         #[cfg(not(any(
             feature = "macos-contained-browser-diagnostic",
-            any(
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
+            feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
+            feature = "windows-browser-functional-preview"
         )))]
         {
             let mut state = self.lock()?;
@@ -786,6 +782,7 @@ impl BrowserManager {
             || !cfg!(any(
                 feature = "macos-contained-browser-diagnostic",
                 feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
                 feature = "windows-browser-functional-preview"
             )))
             && let Some(url) = url
@@ -825,11 +822,13 @@ impl BrowserManager {
             view: view.clone(),
             #[cfg(any(
                 feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
                 feature = "windows-browser-functional-preview"
             ))]
             pending_completed_view: None,
             #[cfg(any(
                 feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
                 feature = "windows-browser-functional-preview"
             ))]
             close_requested: false,
@@ -844,10 +843,9 @@ impl BrowserManager {
 
     #[cfg(any(
         feature = "macos-contained-browser-diagnostic",
-        any(
-            feature = "windows-browser-development",
-            feature = "windows-browser-functional-preview"
-        )
+        feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
     ))]
     pub(super) async fn watch_agent(
         &self,
@@ -858,18 +856,20 @@ impl BrowserManager {
     ) -> Result<(), CommandErrorDto> {
         #[cfg(any(
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         ))]
         let replacement = match self
-            .reconcile_windows_agent(app, scope, run_id, conversation_id)
+            .reconcile_agent_viewer(app, scope, run_id, conversation_id)
             .await?
         {
-            super::windows_viewer::AgentViewerPlan::Keep => return Ok(()),
-            super::windows_viewer::AgentViewerPlan::Attach => None,
-            super::windows_viewer::AgentViewerPlan::Replace(id) => Some(id),
+            super::viewer::AgentViewerPlan::Keep => return Ok(()),
+            super::viewer::AgentViewerPlan::Attach => None,
+            super::viewer::AgentViewerPlan::Replace(id) => Some(id),
         };
         #[cfg(not(any(
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         )))]
         let replacement: Option<String> = None;
@@ -921,6 +921,7 @@ impl BrowserManager {
         };
         #[cfg(any(
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         ))]
         let admitted = if let Some(id) = &replacement {
@@ -931,6 +932,7 @@ impl BrowserManager {
         };
         #[cfg(not(any(
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         )))]
         let admitted = admission.await?;
@@ -958,6 +960,7 @@ impl BrowserManager {
     #[cfg(any(
         feature = "macos-contained-browser-diagnostic",
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))]
     fn agent_event_sink(&self, id: &str) -> EventSink {
@@ -975,6 +978,7 @@ impl BrowserManager {
     #[cfg(any(
         feature = "macos-contained-browser-diagnostic",
         feature = "windows-browser-development",
+        feature = "macos-browser-functional-preview",
         feature = "windows-browser-functional-preview"
     ))]
     fn register_agent_view(
@@ -1019,11 +1023,13 @@ impl BrowserManager {
             view,
             #[cfg(any(
                 feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
                 feature = "windows-browser-functional-preview"
             ))]
             pending_completed_view: None,
             #[cfg(any(
                 feature = "windows-browser-development",
+                feature = "macos-browser-functional-preview",
                 feature = "windows-browser-functional-preview"
             ))]
             close_requested: false,
@@ -1050,6 +1056,7 @@ impl BrowserManager {
         let (view, _) = self.tab(id, scope)?;
         #[cfg(any(
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         ))]
         if let Some(tab) = self
@@ -1068,6 +1075,7 @@ impl BrowserManager {
             .map_err(|_| error("This browser tab could not close."))?;
         #[cfg(any(
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         ))]
         {
@@ -1126,11 +1134,13 @@ mod tests {
                 view: BrowserView::Empty,
                 #[cfg(any(
                     feature = "windows-browser-development",
+                    feature = "macos-browser-functional-preview",
                     feature = "windows-browser-functional-preview"
                 ))]
                 pending_completed_view: None,
                 #[cfg(any(
                     feature = "windows-browser-development",
+                    feature = "macos-browser-functional-preview",
                     feature = "windows-browser-functional-preview"
                 ))]
                 close_requested: false,
@@ -1193,11 +1203,13 @@ mod tests {
                 view: BrowserView::Empty,
                 #[cfg(any(
                     feature = "windows-browser-development",
+                    feature = "macos-browser-functional-preview",
                     feature = "windows-browser-functional-preview"
                 ))]
                 pending_completed_view: None,
                 #[cfg(any(
                     feature = "windows-browser-development",
+                    feature = "macos-browser-functional-preview",
                     feature = "windows-browser-functional-preview"
                 ))]
                 close_requested: false,

@@ -92,9 +92,9 @@ impl Host {
             .get_mut(&identity)
             .ok_or(PresentationError::Stale)?;
         let metadata_changed = revision != tab.revision;
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         let metadata_changed = metadata_changed && self.presentation.control_generation == 0;
-        // Windows Chrome can resume subframe loading after history restoration.
+        // Chromium can resume subframe loading after history restoration.
         // A read-only viewer may report that metadata while the committed main
         // document is unchanged. Keep the agent's revision, references and opaque
         // document untouched; only its normal Snapshot can refresh those fences.

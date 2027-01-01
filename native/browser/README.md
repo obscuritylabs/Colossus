@@ -1359,8 +1359,13 @@ the complete containment and authenticated host boundary pass acceptance.
 - Linux: the fixture proves developer no-display operation, not a published CLI
   mode, release sandbox evidence, enterprise PKI, or complete egress enforcement.
 
-The macOS Desktop previews remain opt-in. Windows installed-package acceptance
-and the contained modes have independent requirements.
+The macOS Debug fixtures remain opt-in. Apple silicon Desktop ZIPs explicitly
+select `macos-browser-functional-preview` for the supervised temporary edition.
+The Release host and its five helper roles use the pinned macosarm64 framework,
+a private session policy and a separate native AppKit presenter. Each release
+checks the [installed ZIP](../../docs/develop/testing.md#installed-macos-browser)
+after signing. Production containment and native certificate custody have
+independent acceptance requirements.
 
 ## Windows interaction and annotation acceptance
 

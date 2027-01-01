@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -99,6 +100,15 @@ test(
       const executable = join(macos, "Colossus Desktop");
       writeFileSync(executable, "desktop", { mode: 0o755 });
       chmodSync(executable, 0o755);
+      const framework = join(
+        "Contents", "Frameworks", "Colossus Browser Host.app",
+        "Contents", "Frameworks", "Chromium Embedded Framework.framework",
+      );
+      const libraries = join(framework, "Versions", "A", "Libraries");
+      mkdirSync(join(app, libraries), { recursive: true });
+      const library = join(libraries, "libcef_sandbox.dylib");
+      writeFileSync(join(app, library), "library");
+      chmodSync(join(app, library), 0o755);
       const archive = join(temporary, archiveName);
       execFileSync("/usr/bin/ditto", [
         "-c",
@@ -114,9 +124,16 @@ test(
 
       const extracted = join(temporary, "extracted");
       mkdirSync(extracted, { mode: 0o700 });
-      execFileSync("/usr/bin/ditto", ["-x", "-k", archive, extracted]);
+      // Reproduce the signing runner's private umask. The inventory seals
+      // original Unix modes as well as bytes for each nested file.
+      execFileSync("/bin/bash", [
+        "-euc", 'umask 077; /usr/bin/ditto -x -k "$1" "$2"',
+        "handoff", archive, extracted,
+      ]);
       const extractionResult = verify(archive, extracted);
       assert.equal(extractionResult.status, 0, extractionResult.stderr);
+      const unpacked = join(extracted, "Colossus Desktop.app");
+      assert.equal(statSync(join(unpacked, library)).mode & 0o777, 0o755);
 
       const extractedExecutable = join(
         extracted,
@@ -130,7 +147,9 @@ test(
       assert.notEqual(verify(archive, extracted).status, 0);
       unlinkSync(hardLink);
 
-      symlinkSync("Contents", join(extracted, "Colossus Desktop.app", "link"));
+      // Even the expected framework alias is forbidden in the handoff.
+      // Trusted signing code will recreate it only after extraction checks.
+      symlinkSync("Versions/A/Libraries", join(unpacked, framework, "Libraries"));
       assert.notEqual(verify(archive, extracted).status, 0);
     } finally {
       rmSync(temporary, { recursive: true, force: true });

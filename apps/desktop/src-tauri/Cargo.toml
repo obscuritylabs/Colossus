@@ -17,6 +17,7 @@ plugin-test-bridge = []
 approval-test-bridge = []
 browser-preview = []
 windows-browser-functional-preview = ["browser-preview", "colossus-native-browser/windows-browser-functional-preview", "tauri/custom-protocol"]
+macos-browser-functional-preview = ["browser-preview", "colossus-native-browser/macos-browser-functional-preview", "tauri/custom-protocol"]
 embedded-chromium-preview = ["browser-preview", "colossus-native-browser/cef-preview"]
 browser-test-bridge = ["browser-preview", "colossus-native-browser/native-test-driver"]
 client-identity-test-bridge = ["windows-browser-functional-preview"]
@@ -50,6 +51,11 @@ required-features = ["client-identity-test-bridge"]
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# macOS dyld can reject stripped proc-macro libraries with a misaligned
+# LINKEDIT string pool. Only build-time tools keep their symbol tables.
+[profile.release.build-override]
+strip = "none"
 
 [lib]
 name = "colossus_desktop_lib"

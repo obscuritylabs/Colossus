@@ -95,6 +95,16 @@ case "$target" in
 esac
 validate_release_trust_configuration
 
+browser="${COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW:-0}"
+case "$browser:$target" in
+    1:aarch64-apple-darwin) ;;
+    0:*)
+        [ "$release_channel" != stable ] || fail "stable Mac Desktop requires the bundled browser"
+        unset COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW
+        ;;
+    *) fail "the bundled Mac Desktop browser requires Apple Silicon" ;;
+esac
+
 target_dir=${CARGO_TARGET_DIR:-$desktop/src-tauri/target}
 case "$target_dir" in
     /*) ;;
@@ -162,8 +172,24 @@ prepare_resources_directory() {
         fail "$resources must remain inside the canonical application bundle"
 }
 
+build_browser() {
+    native_build="$target_dir/desktop-browser-macos"
+    cef_root=$(python3 -B "$repository/native/browser/scripts/component.py" fetch \
+        --platform macosarm64 --cache "${COLOSSUS_CEF_CACHE:-$target_dir/cef-cache}")
+    cmake -S "$repository/native/browser" -B "$native_build" \
+        "-DCEF_ROOT=$cef_root" -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=ON \
+        -DCOLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW=ON
+    cmake --build "$native_build" --parallel 3
+    COLOSSUS_CEF_NATIVE_LIB_DIR="$native_build" COLOSSUS_CEF_ROOT="$cef_root" \
+        cargo build --locked --release --manifest-path "$repository/native/browser/driver/Cargo.toml" \
+        --bin colossus-native-browser-host --features macos-browser-functional-preview
+    export COLOSSUS_BROWSER_PRESENTER_NATIVE_LIB_DIR="$native_build"
+}
+
 build_unsigned_app() {
     if [ "$mode" = build ]; then
+        [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] ||
+            fail "build mode rejects updater signing credentials"
         [ -z "${COLOSSUS_DESKTOP_SIGNING_IDENTITY:-}" ] || fail "build mode rejects signing identity state"
         [ -z "${COLOSSUS_DESKTOP_NOTARY_PROFILE:-}" ] || fail "build mode rejects notarization state"
         [ -z "${COLOSSUS_DESKTOP_NOTARY_KEYCHAIN:-}" ] || fail "build mode rejects notarization keychain state"
@@ -184,6 +210,9 @@ build_unsigned_app() {
     fi
 
     node "$script_dir/stage-dictation-model.mjs"
+    if [ "$browser" = 1 ]; then
+        build_browser
+    fi
     COLOSSUS_DESKTOP_TARGET=$target "$script_dir/prepare-desktop-binaries" release
     node "$script_dir/stage-ripgrep.mjs" --target "$target" \
         --output "$desktop/src-tauri/binaries" --binary-name "rg-$target"
@@ -192,13 +221,21 @@ build_unsigned_app() {
     tauri_override='{"bundle":{"externalBin":["binaries/colossus-sidecar","binaries/colossus","binaries/rg"],"resources":{"dictation-assets/ggml-tiny.en.bin":"dictation/ggml-tiny.en.bin","dictation-assets/models.json":"dictation/models.json","dictation-assets/LICENSE-MIT":"dictation/LICENSE-MIT","binaries/COPYING":"ripgrep/COPYING","binaries/LICENSE-MIT":"ripgrep/LICENSE-MIT","binaries/UNLICENSE":"ripgrep/UNLICENSE"}}}'
     if [ -n "$release_version" ]; then
         tauri_override=$(printf '{"version":"%s","bundle":{"externalBin":["binaries/colossus-sidecar","binaries/colossus","binaries/rg"],"resources":{"dictation-assets/ggml-tiny.en.bin":"dictation/ggml-tiny.en.bin","dictation-assets/models.json":"dictation/models.json","dictation-assets/LICENSE-MIT":"dictation/LICENSE-MIT","binaries/COPYING":"ripgrep/COPYING","binaries/LICENSE-MIT":"ripgrep/LICENSE-MIT","binaries/UNLICENSE":"ripgrep/UNLICENSE"}}}' "$release_version")
-        "$tauri" build --config "$tauri_override" --no-sign --bundles app -- --locked
-    else
-        "$tauri" build --config "$tauri_override" --no-sign --bundles app -- --locked
     fi
+    set --
+    if [ "$browser" = 1 ]; then
+        set -- --features macos-browser-functional-preview
+    fi
+    "$tauri" build --config "$tauri_override" --no-sign --bundles app "$@" -- --locked
     cd "$repository"
 
     validate_bundle_inputs "$default_app"
+    if [ "$browser" = 1 ]; then
+        prepare_resources_directory
+        python3 -I -B "$script_dir/desktop-browser-macos.py" stage --app "$default_app" \
+            --native-build "$native_build" --cef-root "$cef_root" \
+            --executable "$target_dir/release/colossus-native-browser-host"
+    fi
     rm -f "$unsigned_archive"
     /usr/bin/ditto -c -k --keepParent --norsrc --noextattr \
         "$default_app" "$unsigned_archive"
@@ -249,6 +286,7 @@ sign_app() {
     case "$release_channel" in
         stable)
             [ "$identity" != - ] || fail "stable packaging requires a Developer ID Application identity"
+            [ -n "${COLOSSUS_DESKTOP_NOTARY_PROFILE:-}" ] || fail "stable Mac Desktop requires notarization"
             ;;
         developer_preview | validation_only)
             [ "$identity" = - ] || fail "$release_channel packaging requires the ad-hoc '-' signing identity"
@@ -265,6 +303,17 @@ sign_app() {
     # Nested binaries are finalized before their exact raw digests are sealed into the
     # outer application. Never use --deep here: it could silently replace these signatures
     # after their hashes have been recorded.
+    if [ "$browser" = 1 ]; then
+        python3 -I -B "$script_dir/desktop-browser-macos.py" sign --app "$app" --team-id "$team_id"
+    fi
+    # Replacing a larger linker signature in place can leave nonzero bytes
+    # after Apple's new signature. The SDK rejects such padding on both
+    # managed executables. Start with a fresh signature allocation instead.
+    for executable in "$sidecar" "$cli"; do
+        if codesign -d "$executable" >/dev/null 2>&1; then
+            codesign --remove-signature "$executable"
+        fi
+    done
     sign_one "$sidecar" "$sidecar_identifier"
     sign_one "$cli" "$cli_identifier"
     sign_one "$rg" "$rg_identifier"
@@ -289,6 +338,9 @@ sign_app() {
     verify_signed_code "$main" "$desktop_identifier"
     verify_signed_code "$app" "$desktop_identifier"
     codesign --verify --deep --strict --verbose=2 "$app"
+    if [ "$browser" = 1 ]; then
+        python3 -I -B "$script_dir/desktop-browser-macos.py" verify --app "$app" --team-id "$team_id"
+    fi
     node "$script_dir/verify-desktop-bundle.mjs" \
         --app "$app" --target "$target" --release-channel "$release_channel"
 
@@ -318,6 +370,7 @@ sign_app() {
                 --keychain-profile "$COLOSSUS_DESKTOP_NOTARY_PROFILE" --wait
         fi
         xcrun stapler staple "$app"
+        xcrun stapler validate "$app"
         verify_signed_code "$sidecar" "$sidecar_identifier"
         verify_signed_code "$cli" "$cli_identifier"
         verify_signed_code "$rg" "$rg_identifier"
@@ -337,9 +390,7 @@ sign_app() {
     updater_archive="$(dirname -- "$app")/Colossus Desktop.app.tar.gz"
     updater_signature="$updater_archive.sig"
     rm -f "$updater_archive" "$updater_signature"
-    if [ "$release_channel" = stable ]; then
-        [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] ||
-            fail "$release_channel packaging requires TAURI_SIGNING_PRIVATE_KEY"
+    if [ "$release_channel" = stable ] && [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
         [ -x "$tauri" ] || fail "run npm ci in apps/desktop before signing update artifacts"
         (
             cd "$(dirname -- "$app")"

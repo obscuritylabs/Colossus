@@ -1,10 +1,10 @@
 #include "host_internal.h"
 #include <cmath>
 #include <limits>
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
 #include "colossus_cef_presentation.h"
 #endif
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
 extern "C" int32_t colossus_cef_automation_pointer_reset(colossus_cef_tab tab,
     uint64_t generation, uint64_t document, double x, double y, uint32_t button) {
   colossus::Tab* browser = nullptr;
@@ -139,7 +139,7 @@ extern "C" int32_t colossus_cef_focus(colossus_cef_tab tab, uint64_t generation)
   if (!status) t->browser->GetHost()->SetFocus(true);
   return status;
 }
-#if defined(OS_WIN)
+#if defined(OS_WIN) || defined(COLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW)
 // Internal agent input remains usable after the human viewer has been fenced
 // or detached. This activates only an offscreen CEF widget; it does not renew
 // a presentation lease, expose a window, or admit any human input message.

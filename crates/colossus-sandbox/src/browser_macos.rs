@@ -1,10 +1,9 @@
-//! Fail-closed macOS composition gate for a separately owned Chromium host.
+//! Separate macOS Chromium host. Installed functional use and production acceptance are distinct.
 //!
 //! The human CEF preview and direct-child Darwin process ownership do not establish
 //! the whole-process network and cleanup boundary required by `BrowserHostFactory`.
-//! This type gives trusted composition one explicit Mac owner to retain while making
-//! the missing native acceptance visible. It cannot be constructed in an available
-//! state and never allocates a process, profile, channel, or network lease.
+//! The optional ordinary-user edition uses temporary browser profiles and makes
+//! no production containment or private Keychain custody claim.
 
 use async_trait::async_trait;
 use colossus_browser_bridge::BrowserHostFactory;
@@ -14,8 +13,10 @@ use colossus_ports::{
 };
 use std::sync::Arc;
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "macos-browser-functional-preview"))]
 mod acceptance;
+#[cfg(feature = "macos-browser-functional-preview")]
+pub use acceptance::functional::MacosFunctionalBrowser;
 #[cfg(all(debug_assertions, feature = "macos-browser-tls-development"))]
 mod pki;
 #[cfg(all(debug_assertions, feature = "macos-browser-tls-development"))]
@@ -485,6 +486,8 @@ impl BrowserHostFactory for MacosBrowserSupervisor {
         if let Some(acceptance) = &self.acceptance {
             return acceptance.launch(request, control).await;
         }
+        #[cfg(not(debug_assertions))]
+        let _ = (request, control);
         Err(BrowserDriverError::Unavailable)
     }
 
@@ -496,6 +499,8 @@ impl BrowserHostFactory for MacosBrowserSupervisor {
         if let Some(acceptance) = &self.acceptance {
             return acceptance.reap_failed_launch(request).await;
         }
+        #[cfg(not(debug_assertions))]
+        let _ = request;
         // `launch` performs no allocation before returning unavailable. There is no
         // uncertain native obligation to reconcile through this gate.
         Ok(())

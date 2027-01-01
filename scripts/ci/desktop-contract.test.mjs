@@ -1287,6 +1287,8 @@ test("provider enrollment and external trust stay behind native UI", () => {
 
 test("release packaging records hashes only after nested signing", () => {
   const source = read("scripts/package-desktop-macos");
+  const notaryGuard = source.indexOf('|| fail "stable Mac Desktop requires notarization"');
+  const browser = source.indexOf('python3 -I -B "$script_dir/desktop-browser-macos.py" sign --app "$app"');
   const sidecar = source.indexOf('sign_one "$sidecar"');
   const cli = source.indexOf('sign_one "$cli"');
   const ripgrep = source.indexOf('sign_one "$rg"');
@@ -1294,6 +1296,10 @@ test("release packaging records hashes only after nested signing", () => {
   const binding = source.indexOf("patch-desktop-manifest-binding.mjs");
   const main = source.indexOf('sign_one "$main"');
   const app = source.indexOf('sign_one "$app"');
+  const browserCheck = source.indexOf('python3 -I -B "$script_dir/desktop-browser-macos.py" verify --app "$app"');
+  const strip = source.indexOf('codesign --remove-signature "$executable"');
+  assert.ok(notaryGuard >= 0 && notaryGuard < browser && browser < strip && strip < sidecar);
+  assert.ok(source.slice(browser, strip).includes('for executable in "$sidecar" "$cli"'));
   assert.ok(sidecar >= 0 && sidecar < cli && cli < ripgrep && ripgrep < manifest);
   assert.match(source, /stage-ripgrep\.mjs/u);
   assert.match(source, /--ripgrep "\$rg"/u);
@@ -1329,6 +1335,8 @@ test("release packaging records hashes only after nested signing", () => {
   assert.match(source, /--executable "\$main"/u);
   assert.match(source, /--manifest "\$manifest"/u);
   const staple = source.indexOf('xcrun stapler staple "$app"');
+  const validate = source.indexOf('xcrun stapler validate "$app"');
+  assert.ok(app < browserCheck && browserCheck < staple && staple < validate);
   const postStapleSignature = source.indexOf(
     'codesign --verify --deep --strict --verbose=2 "$app"',
     staple,
@@ -1340,7 +1348,7 @@ test("release packaging records hashes only after nested signing", () => {
   const archive = source.lastIndexOf("/usr/bin/ditto -c -k --keepParent");
   assert.ok(
     staple >= 0 &&
-      staple < postStapleSignature &&
+      validate < postStapleSignature &&
       postStapleSignature < postStapleManifest &&
       postStapleManifest < archive,
   );
@@ -1375,6 +1383,63 @@ test("release packaging records hashes only after nested signing", () => {
   assert.match(runtime, /com\.obscuritylabs\.colossus\.desktop\.cli/u);
 });
 
+test("Mac Chromium signing restores only the pinned framework links and seals inner code first", () => {
+  const packaging = read("scripts/package-desktop-macos");
+  assert.match(packaging, /1:aarch64-apple-darwin\)/u);
+  assert.match(packaging, /0:\*\)\s+\[ "\$release_channel" != stable \] \|\| fail[^\n]*\n\s+unset COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW/u);
+  assert.match(packaging, /-DUSE_SANDBOX=ON[\s\S]+-DCOLOSSUS_CEF_MAC_FUNCTIONAL_PREVIEW=ON/u);
+  assert.match(packaging, /--bin colossus-native-browser-host --features macos-browser-functional-preview/u);
+  assert.match(packaging, /set -- --features macos-browser-functional-preview/u);
+  assert.match(packaging, /python3 -I -B "\$script_dir\/desktop-browser-macos\.py" stage --app "\$default_app"[\s\S]+ditto -c -k --keepParent --norsrc --noextattr/u);
+  const browser = read("scripts/desktop-browser-macos.py");
+  const seal = browser.slice(browser.indexOf("def seal("), browser.indexOf("def main("));
+  assert.match(browser, /sys\.path\.insert\(0, str\(NATIVE \/ "scripts"\)\)/u);
+  assert.match(browser, /SIGN = "\/usr\/bin\/codesign"/u);
+  assert.match(browser, /LINKS = \{name: "Versions\/A\/" \+ name for name in \("Chromium Embedded Framework", "Libraries", "Resources"\)\}/u);
+  assert.match(browser, /LINKS\["Versions\/Current"\] = "A"/u);
+  assert.match(browser, /os\.readlink\(link\) == target[\s\S]+link\.unlink\(\)[\s\S]+inventory\.rename\(manifest\)/u);
+  // An unsigned ZIP transports no links. The caller verifies extraction before
+  // the signer restores the known links and rechecks the pinned inventory.
+  let previous = -1;
+  for (const step of [
+    "require(not path.is_symlink()",
+    "for name, target in LINKS.items():",
+    "(framework / name).symlink_to(target)",
+    "os.readlink(framework / name) == target",
+    "initial = component.verify_installed(host, manifest)",
+    'initial["executable"] == ENTRY and initial["platform"] == "macosarm64"',
+    'entry["kind"] == "symlink" for entry in initial["files"]) == len(LINKS)',
+    'require((team == "ADHOC") == (identity == "-")',
+    "for target in [*libraries, framework, *bodies, *helpers, host]:",
+    'args = [SIGN, "--force", "--sign", identity, "--options", "runtime"',
+    "if target in bodies:",
+    'NATIVE / "mac/development.entitlements.plist" if identity == "-"',
+    'else SCRIPTS / "desktop-browser-macos.entitlements.plist"',
+    'args.extend(["--entitlements", str(entitlements)])',
+    "subprocess.run([*args, str(target)], check=True)",
+    'component.installed_inventory(host, "macosarm64", ENTRY, manifest)',
+    "component.verify_installed(host, manifest)",
+    'subprocess.run([SIGN, "--verify", "--deep", "--strict", str(host)], check=True)',
+    "inspect(path, team)",
+    "binding(sidecar, (component.digest_file(manifest) + hashes[host] + hashes[body])",
+  ]) {
+    const position = seal.indexOf(step, previous + 1);
+    assert.ok(position > previous, `missing or out-of-order Mac browser step: ${step}`);
+    previous = position;
+  }
+  assert.match(browser, /"TeamIdentifier=" \+ expected in info/u);
+  assert.match(browser, /"Authority=Developer ID Application: "[\s\S]+line\.startswith\("Timestamp="\)/u);
+  assert.match(browser, /"--timestamp=none" if identity == "-" else "--timestamp"/u);
+  assert.match(browser, /data\.count\(expected\) == 1/u);
+  const permissions = read("scripts/desktop-browser-macos.entitlements.plist");
+  assert.match(permissions, /<dict>\s*<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>\s*<\/dict>/u);
+  assert.equal(permissions.match(/<key>/gu)?.length, 1);
+  assert.doesNotMatch(browser, /shell\s*=|os\.(?:system|exec\w*|popen|spawn\w*)\(|subprocess\.(?!run\()\w+\(/u);
+  for (const invocation of browser.matchAll(/subprocess\.run\(([^\n]+)/gu)) {
+    assert.match(invocation[1], /^\[(?:SIGN, "(?:--verify|-d)"|\*args, str\(target\))/u);
+  }
+});
+
 test("portable Desktop validation owns formatting and canonical line endings", () => {
   const attributes = read(".gitattributes");
   assert.match(attributes, /^\* text=auto eol=lf$/mu);
@@ -1388,6 +1453,27 @@ test("portable Desktop validation owns formatting and canonical line endings", (
     desktop,
     /\.args\(\[\s*"fmt",\s*"--manifest-path",\s*"apps\/desktop\/src-tauri\/Cargo\.toml",\s*"--",\s*"--check",\s*\]\)/u,
   );
+});
+
+test("Mac Chromium jobs provision an available Apple silicon Python before packaging", () => {
+  // The Ubuntu release-contract pin lacks a darwin-arm64 build. Check the
+  // actions/python-versions manifest for this target when updating the pin.
+  for (const [workflow, name, consumer] of [
+    ["cache-warm", "macos-desktop-bundle", "./scripts/package-desktop-macos build"],
+    ["premerge", "macos-desktop-bundle", "npm run tauri:bundle:macos -- build"],
+    ["release", "desktop_macos_build", "./scripts/package-desktop-macos build"],
+    ["release", "desktop_macos_smoke", "bash scripts/ci/verify-macos-desktop.sh"],
+  ]) {
+    const source = read(".github/workflows/" + workflow + ".yml");
+    const job = source.split("\n  " + name + ":\n")[1]?.split(/^  [\w-]+:$/mu)[0];
+    assert.ok(job, workflow + " needs " + name);
+    assert.match(job, /^    runs-on: macos-15$/mu);
+    const setup = job.split(/(?=^      - )/mu).filter(step => step.includes("uses: actions/setup-python@"));
+    assert.equal(setup.length, 1);
+    assert.match(setup[0], /^          python-version: 3\.13\.17$/mu);
+    assert.doesNotMatch(setup[0], /continue-on-error:|^        if:/mu);
+    assert.ok(job.indexOf(consumer) > job.indexOf(setup[0]));
+  }
 });
 
 test("pre-merge desktop packaging declares its non-runnable trust channel", () => {
@@ -1411,6 +1497,10 @@ test("pre-merge desktop packaging declares its non-runnable trust channel", () =
   assert.match(bundle, /COLOSSUS_DESKTOP_TEAM_ID: "ADHOC"/u);
   assert.match(bundle, /COLOSSUS_DESKTOP_RELEASE_CHANNEL: "validation_only"/u);
   assert.match(bundle, /Build validation-only ADHOC macOS bundle structure/u);
+  assert.match(bundle, /COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW: "1"/u);
+  assert.match(bundle, /npm run tauri:bundle:macos -- build/u);
+  assert.match(bundle, /prepare-macos-signing\.sh[\s\S]+package-desktop-macos sign[\s\S]+verify-macos-desktop\.sh/u);
+  assert.doesNotMatch(bundle, /release-signing|secrets\.|continue-on-error:/u);
   assert.doesNotMatch(bundle, /npm run test:browser-native/u);
 
   const windows = workflow.slice(runtimeStart, windowsDesktopStart);
@@ -1484,10 +1574,12 @@ for (const jobName of ["desktop_windows_preview", "desktop_windows_signed"]) {
   });
 }
 
-test("Developer Preview compilation and ad-hoc signing use separate runners", () => {
+test("macOS Desktop separates compilation, signing and installed acceptance", () => {
   const workflow = read(".github/workflows/release.yml");
   const buildStart = workflow.indexOf("  desktop_macos_build:");
   const signStart = workflow.indexOf("  desktop_macos:", buildStart);
+  const stableStart = workflow.indexOf("  desktop_macos_signed:", signStart);
+  const smokeStart = workflow.indexOf("  desktop_macos_smoke:", stableStart);
   const windowsStart = workflow.indexOf(
     "  desktop_windows_preview:",
     signStart,
@@ -1497,15 +1589,20 @@ test("Developer Preview compilation and ad-hoc signing use separate runners", ()
   assert.ok(
     buildStart >= 0 &&
       buildStart < signStart &&
-      signStart < windowsStart &&
+      signStart < stableStart &&
+      stableStart < smokeStart &&
+      smokeStart < windowsStart &&
       windowsStart < signedWindowsStart &&
       windowsStart < gateStart,
   );
 
   const buildJob = workflow.slice(buildStart, signStart);
-  const signJob = workflow.slice(signStart, windowsStart);
-  const windowsJob = workflow.slice(windowsStart, signedWindowsStart);
-  const signedWindowsJob = workflow.slice(signedWindowsStart, gateStart);
+  const signJob = workflow.slice(signStart, stableStart);
+  const stableJob = workflow.slice(stableStart, smokeStart);
+  const smokeJob = workflow.slice(smokeStart, windowsStart);
+  const handoff = read("scripts/ci/prepare-macos-signing.sh");
+  const signing = read("scripts/ci/sign-macos-desktop.sh");
+  const smoke = read("scripts/ci/verify-macos-desktop.sh");
   assert.match(buildJob, /npm ci --ignore-scripts/u);
   assert.match(buildJob, /package-desktop-macos build/u);
   assert.match(buildJob, /Colossus Desktop\.unsigned\.zip/u);
@@ -1520,23 +1617,46 @@ test("Developer Preview compilation and ad-hoc signing use separate runners", ()
   assert.doesNotMatch(buildJob, /security import/u);
   assert.doesNotMatch(buildJob, /\$\{\{ secrets\./u);
   assert.doesNotMatch(buildJob, /\$\{\{ vars\./u);
-  assert.match(
-    buildJob,
-    /if: needs\.validate\.outputs\.target_channel != 'stable'/u,
-  );
+  assert.doesNotMatch(buildJob, /^    if:/mu);
+  assert.match(buildJob, /sha256: \$\{\{ steps\.archive\.outputs\.sha256 \}\}/u);
   assert.match(buildJob, /COLOSSUS_DESKTOP_UPDATE_ENDPOINT: ""/u);
   assert.match(buildJob, /COLOSSUS_DESKTOP_UPDATE_PUBLIC_KEY: ""/u);
-  assert.match(buildJob, /COLOSSUS_DESKTOP_TEAM_ID=ADHOC/u);
+  for (const job of [buildJob, signJob, stableJob, smokeJob]) {
+    assert.match(job, /COLOSSUS_DESKTOP_TEAM_ID: \$\{\{ needs\.validate\.outputs\.macos_team \}\}/u);
+    assert.match(job, /persist-credentials: false/u);
+    assert.doesNotMatch(job, /continue-on-error:|id-token: write|contents: write/u);
+  }
+  for (const job of [buildJob, signJob, stableJob]) {
+    assert.match(job, /COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW: "1"/u);
+  }
 
-  assert.match(signJob, /actions\/download-artifact@[0-9a-f]{40}/u);
-  assert.match(signJob, /\/usr\/bin\/ditto -x -k/u);
-  assert.match(signJob, /verify-desktop-unsigned-archive\.mjs/u);
-  assert.match(signJob, /--extracted-root "\$destination"/u);
-  assert.match(signJob, /test ! -e "\$destination"/u);
-  assert.match(signJob, /protected_paths=\(/u);
-  assert.match(signJob, /protected_hashes=\(\)/u);
-  assert.match(signJob, /realpathSync\(process\.execPath\)/u);
+  for (const job of [signJob, stableJob]) {
+    assert.match(job, /actions\/download-artifact@[0-9a-f]{40}/u);
+    assert.match(job, /UNSIGNED_SHA256: \$\{\{ needs\.desktop_macos_build\.outputs\.sha256 \}\}/u);
+    assert.match(job, /sha256: \$\{\{ steps\.checksum\.outputs\.sha256 \}\}/u);
+    assert.match(job, /run: bash scripts\/ci\/prepare-macos-signing\.sh/u);
+    assert.match(job, /actions\/setup-node@[0-9a-f]{40}/u);
+    assert.doesNotMatch(job, /rust-toolchain@|\bcargo\s|\btauri\s|npm ci|cache:|verify-macos-desktop\.sh/u);
+  }
+  assert.match(handoff, /git merge-base --is-ancestor "\$SOURCE_COMMIT" HEAD/u);
+  assert.match(handoff, /git diff --exit-code --no-ext-diff "\$SOURCE_COMMIT" HEAD -- "\$\{protected_paths\[@\]\}"/u);
+  assert.match(handoff, /test "\$\{digest%% \*\}" = "\$UNSIGNED_SHA256"/u);
+  assert.match(handoff, /test ! -e "\$destination"/u);
+  assert.match(handoff, /protected_paths=\(/u);
+  assert.match(handoff, /protected_hashes=\(\)/u);
+  assert.match(handoff, /realpathSync\(process\.execPath\)/u);
   for (const protectedScript of [
+    ".github/workflows/release.yml",
+    "scripts/ci/prepare-macos-signing.sh",
+    "scripts/ci/sign-macos-desktop.sh",
+    "scripts/ci/verify-macos-desktop.sh",
+    "scripts/ci/verify-macos-launch.swift",
+    "scripts/desktop-browser-macos.py",
+    "scripts/desktop-browser-macos.entitlements.plist",
+    "apps/desktop/src-tauri/dictation.entitlements.plist",
+    "native/browser/mac/development.entitlements.plist",
+    "native/browser/scripts/component.py",
+    "native/browser/component/cef.lock.json",
     "package-desktop-macos",
     "write-desktop-bundle-manifest.mjs",
     "patch-desktop-manifest-binding.mjs",
@@ -1544,7 +1664,7 @@ test("Developer Preview compilation and ad-hoc signing use separate runners", ()
     "verify-desktop-unsigned-archive.mjs",
   ]) {
     assert.match(
-      signJob,
+      handoff.slice(handoff.indexOf("protected_paths=("), handoff.indexOf("\n)")),
       new RegExp(protectedScript.replaceAll(".", "\\."), "u"),
     );
   }
@@ -1555,17 +1675,71 @@ test("Developer Preview compilation and ad-hoc signing use separate runners", ()
   );
   assert.match(
     signJob,
-    /if: needs\.validate\.outputs\.target_channel != 'stable'/u,
+    /if: needs\.validate\.outputs\.release_channel != 'stable'/u,
   );
   assert.doesNotMatch(signJob, /security import/u);
   assert.doesNotMatch(signJob, /\$\{\{ secrets\./u);
   assert.doesNotMatch(signJob, /\$\{\{ vars\./u);
   assert.doesNotMatch(signJob, /DESKTOP_UPDATE_PRIVATE_KEY/u);
   assert.match(signJob, /COLOSSUS_DESKTOP_UPDATE_PUBLIC_KEY: ""/u);
-  assert.match(signJob, /actions\/setup-node@[0-9a-f]{40}/u);
-  assert.doesNotMatch(signJob, /rust-toolchain@/u);
-  assert.doesNotMatch(signJob, /\bcargo\s/u);
-  assert.doesNotMatch(signJob, /\btauri\s/u);
+  assert.match(signJob, /COLOSSUS_DESKTOP_SIGNING_IDENTITY: "-"/u);
+  assert.match(stableJob, /environment: release-signing/u);
+  assert.match(stableJob, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/u);
+  assert.match(stableJob, /github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\).*publish_draft == 'true'.*release_channel == 'stable'/u);
+  const credentials = stableJob.indexOf("secrets.MACOS_");
+  assert.ok(credentials > stableJob.indexOf("run: bash scripts/ci/prepare-macos-signing.sh"));
+  assert.match(stableJob, /run: bash scripts\/ci\/sign-macos-desktop\.sh/u);
+  assert.match(signing, /trap cleanup EXIT/u);
+  assert.match(signing, /security delete-keychain "\$keychain"/u);
+  assert.match(signing, /security find-identity -v -p codesigning "\$keychain"/u);
+  assert.match(signing, /notarytool store-credentials[\s\S]+--keychain "\$keychain"/u);
+  assert.match(signing, /package-desktop-macos sign "\$COLOSSUS_DESKTOP_UNSIGNED_APP"/u);
+  assert.doesNotMatch(signing, /GITHUB_ENV|GITHUB_OUTPUT|--deep|\bopen -a|\bcargo\s/u);
+
+  const hashCapture = handoff.indexOf("protected_hashes=()");
+  const archiveCheck = handoff.indexOf("node ./scripts/verify-desktop-unsigned-archive.mjs");
+  const extraction = handoff.indexOf("/usr/bin/ditto -x -k");
+  const hashComparison = handoff.indexOf('for index in "${!protected_paths[@]}"');
+  const extractedCheck = handoff.indexOf("--extracted-root");
+  const exportApp = handoff.indexOf("COLOSSUS_DESKTOP_UNSIGNED_APP=");
+  assert.ok(
+    hashCapture >= 0 && hashCapture < archiveCheck && archiveCheck < extraction &&
+      extraction < hashComparison && hashComparison < extractedCheck && extractedCheck < exportApp,
+  );
+  assert.ok(signJob.indexOf("prepare-macos-signing.sh") < signJob.indexOf("package-desktop-macos sign"));
+
+  assert.doesNotMatch(smokeJob, /secrets\.|release-signing|upload-artifact/u);
+  assert.match(smokeJob, /actions\/download-artifact@[0-9a-f]{40}/u);
+  const signedDigest = "${{ needs.desktop_macos_signed.outputs.sha256 || needs.desktop_macos.outputs.sha256 }}";
+  assert.ok(smokeJob.includes("MACOS_SHA256: " + signedDigest));
+  assert.ok(workflow.slice(gateStart).includes("macos_sha256: " + signedDigest));
+  assert.match(smokeJob, /cmp - "\$archive\.sha256"[\s\S]+shasum -a 256 --check[\s\S]+verify-macos-desktop\.sh/u);
+  assert.ok(smoke.includes('user_home=$(cd "${HOME:?}" && pwd -P)'));
+  assert.ok(smoke.includes('installed=$(mktemp -d "$user_home/.colossus-verify.XXXXXXXX")'));
+  assert.match(smoke, /codesign --verify --deep --strict/u);
+  assert.match(smoke, /stapler validate "\$app"/u);
+  assert.match(smoke, /spctl --assess --type execute/u);
+  assert.match(smoke, /if \[ "\$COLOSSUS_DESKTOP_RELEASE_CHANNEL" != validation_only \]; then[\s\S]+xcrun swift scripts\/ci\/verify-macos-launch\.swift "\$app"/u);
+  const launch = read("scripts/ci/verify-macos-launch.swift");
+  assert.match(launch, /child\.environment = \[[\s\S]+"COLOSSUS_HOME":/u);
+  assert.match(launch, /candidate\.isFinishedLaunching[\s\S]+hasMainWindow\(pid\)/u);
+  assert.match(launch, /while child\.isRunning[\s\S]+child\.waitUntilExit\(\)[\s\S]+timed out/u);
+  assert.match(launch, /guard child\.isRunning else \{ fail\("startup ended with .*exitDescription\(\)/u);
+  assert.match(launch, /desktop\.terminate\(\)[\s\S]+child\.terminationStatus == 0/u);
+  assert.match(smoke, /desktop-browser-macos\.py verify --app "\$app"[\s\S]+COLOSSUS_MAC_BROWSER_TEST_APP="\$app" cargo test --locked -p colossus-sandbox/u);
+  assert.match(smoke, /--features macos-browser-functional-preview --lib installed_mac_browser/u);
+  assert.match(smoke, /COLOSSUS_MAC_BROWSER_TEST_APP="\$app" cargo test --locked -p colossus-sidecar[\s\S]+--test native_lifecycle[\s\S]+packaged_mac_sidecar_opens_browser -- --ignored --exact/u);
+  assert.match(smoke, /-- --ignored --nocapture/u);
+  assert.match(smoke, /1 passed; 0 failed; 0 ignored;/u);
+});
+
+test("Windows Desktop protects browser signing and installed acceptance", () => {
+  const workflow = read(".github/workflows/release.yml");
+  const windowsStart = workflow.indexOf("  desktop_windows_preview:");
+  const signedWindowsStart = workflow.indexOf("  desktop_windows_signed:");
+  const gateStart = workflow.indexOf("  gate:");
+  const windowsJob = workflow.slice(windowsStart, signedWindowsStart);
+  const signedWindowsJob = workflow.slice(signedWindowsStart, gateStart);
 
   assert.match(
     windowsJob,
@@ -1672,40 +1846,182 @@ test("Developer Preview compilation and ad-hoc signing use separate runners", ()
   assert.match(signedWindowsJob, /codeSigning = 'azure_artifact_signing'/u);
   assert.match(signedWindowsJob, /Start-Process -FilePath \$installed\[0\]\.FullName/u);
 
-  const archiveCheck = signJob.indexOf(
-    "node ./scripts/verify-desktop-unsigned-archive.mjs",
-  );
-  const hashCapture = signJob.indexOf("protected_hashes=()");
-  const extraction = signJob.indexOf("/usr/bin/ditto -x -k");
-  const hashComparison = signJob.indexOf(
-    'for index in "${!protected_paths[@]}"',
-    extraction,
-  );
-  const extractedCheck = signJob.indexOf("--extracted-root", extraction);
-  const adHocSign = signJob.indexOf("package-desktop-macos sign");
-  assert.ok(
-    hashCapture >= 0 &&
-      hashCapture < archiveCheck &&
-      archiveCheck < extraction &&
-      extraction < hashComparison &&
-      hashComparison < extractedCheck &&
-      extraction < extractedCheck &&
-      extractedCheck < adHocSign,
-  );
-
-  assert.match(
-    workflow,
-    /MACOS_DESKTOP_BUILD_RESULT: \$\{\{ needs\.desktop_macos_build\.result \}\}/u,
-  );
-  assert.match(
-    workflow,
-    /SDK_RELEASE_RESULT: \$\{\{ needs\.sdk_release\.result \}\}/u,
-  );
-  assert.match(
-    workflow,
-    /if \[ "\$TARGET_CHANNEL" = stable \]; then[\s\S]*test "\$MACOS_DESKTOP_RESULT" = skipped[\s\S]*test "\$WINDOWS_DESKTOP_RESULT" = skipped/u,
-  );
   assert.match(workflow, /desktop_windows_signed="\$WINDOWS_SIGNED_DESKTOP_RESULT"/u);
+});
+
+test("the release gate requires the correct Mac signer and installed smoke", {
+  skip: process.platform === "win32",
+}, () => {
+  const workflow = read(".github/workflows/release.yml");
+  const gate = workflow.split("  gate:\n")[1].split("  draft-release:\n")[0];
+  for (const [variable, job] of [
+    ["MACOS_DESKTOP_BUILD_RESULT", "desktop_macos_build"],
+    ["MACOS_DESKTOP_RESULT", "desktop_macos"],
+    ["MACOS_SIGNED_RESULT", "desktop_macos_signed"],
+    ["MACOS_SMOKE_RESULT", "desktop_macos_smoke"],
+    ["SDK_RELEASE_RESULT", "sdk_release"],
+  ]) {
+    assert.ok(gate.includes(`${variable}: \${{ needs.${job}.result }}`));
+  }
+  const commands = gate.split("        run: |\n")[1];
+  for (const target of ["stable", "developer_preview"]) {
+    for (const publish of [true, false]) {
+      const stable = target === "stable";
+      const protectedMac = publish && stable;
+      const env = {
+        PATH: process.env.PATH,
+        TEST_RELEASE: "false",
+        RELEASE_CHANNEL: publish ? target : "validation_only",
+        TARGET_CHANNEL: target,
+        MACOS_DESKTOP_BUILD_RESULT: "success",
+        MACOS_DESKTOP_RESULT: protectedMac ? "skipped" : "success",
+        MACOS_SIGNED_RESULT: protectedMac ? "success" : "skipped",
+        MACOS_SMOKE_RESULT: "success",
+        BOOTSTRAP_RESULT: "success",
+        SDK_RELEASE_RESULT: stable ? "success" : "skipped",
+        WINDOWS_DESKTOP_RESULT: !publish && !stable ? "success" : "skipped",
+        WINDOWS_SIGNED_DESKTOP_RESULT: publish ? "success" : "skipped",
+        WINDOWS_CLI_SIGN_RESULT: publish ? "success" : "skipped",
+      };
+      const script = commands
+        .replaceAll("${{ needs.validate.outputs.publish_draft }}", String(publish))
+        .replaceAll(/\$\{\{ needs\.\w+\.result \}\}/gu, "success");
+      const runGate = (override = {}) => spawnSync("bash", ["-c", script], {
+        cwd: repository, encoding: "utf8", env: { ...env, ...override },
+      });
+      const valid = runGate();
+      assert.equal(valid.status, 0, `${target} publish=${publish}: ${valid.stderr}`);
+      assert.notEqual(runGate({ RELEASE_CHANNEL: publish ? "validation_only" : target }).status, 0);
+      for (const variable of [
+        "MACOS_DESKTOP_BUILD_RESULT", "MACOS_DESKTOP_RESULT",
+        "MACOS_SIGNED_RESULT", "MACOS_SMOKE_RESULT",
+      ]) {
+        const wrong = env[variable] === "success" ? "skipped" : "success";
+        assert.notEqual(runGate({ [variable]: wrong }).status, 0, variable);
+      }
+      assert.notEqual(runGate({ MACOS_SMOKE_RESULT: "failure" }).status, 0);
+    }
+  }
+});
+
+test("stable Mac signing rejects missing credentials before keychain access", {
+  skip: process.platform === "win32",
+}, () => {
+  const workflow = read(".github/workflows/release.yml");
+  const start = workflow.indexOf("          macos_team=ADHOC");
+  const end = workflow.indexOf("          version=", start);
+  assert.ok(start > 0 && end > start);
+  const selectTeam = (channel, team = "") => spawnSync("bash", [
+    "-euc", workflow.slice(start, end) + 'printf %s "$macos_team"',
+  ], {
+    cwd: repository, env: { release_channel: channel, MACOS_TEAM_ID: team }, encoding: "utf8",
+  });
+  for (const team of ["", "ADHOC", "A12345678!", "A123456789\nB123456789"]) {
+    assert.notEqual(selectTeam("stable", team).status, 0);
+  }
+  assert.equal(selectTeam("stable", "A123456789").stdout, "A123456789");
+  for (const channel of ["developer_preview", "validation_only"]) {
+    assert.equal(selectTeam(channel).stdout, "ADHOC");
+    assert.equal(selectTeam(channel, "A123456789").stdout, "ADHOC");
+  }
+  const signing = read("scripts/ci/sign-macos-desktop.sh");
+  const prefix = signing.split("# Keep secrets out")[0];
+  assert.ok(prefix.length < signing.length && !prefix.includes("/usr/bin/security"));
+  const env = {
+    GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.2.3",
+    COLOSSUS_DESKTOP_TEAM_ID: "A123456789", COLOSSUS_DESKTOP_RELEASE_CHANNEL: "stable",
+    DEVELOPER_ID_P12_BASE64: "fixture", DEVELOPER_ID_P12_PASSWORD: "fixture",
+    NOTARY_API_KEY_BASE64: "fixture", NOTARY_ISSUER_ID: "fixture", NOTARY_KEY_ID: "fixture",
+  };
+  const check = (override = {}) => spawnSync("bash", ["-c", prefix], {
+    cwd: repository, env: { ...env, ...override }, encoding: "utf8",
+  });
+  assert.equal(check().status, 0);
+  for (const key of Object.keys(env)) {
+    assert.notEqual(check({ [key]: "" }).status, 0, key);
+    if (key.startsWith("DEVELOPER_ID_") || key.startsWith("NOTARY_")) {
+      assert.ok(workflow.includes(`${key}: \${{ secrets.MACOS_${key} }}`), key);
+    }
+  }
+  assert.notEqual(check({ GITHUB_REF: "refs/tags/v1.2.3-preview.1" }).status, 0);
+  assert.notEqual(check({ COLOSSUS_DESKTOP_TEAM_ID: "ADHOC" }).status, 0);
+  assert.notEqual(check({ GITHUB_EVENT_NAME: "workflow_dispatch" }).status, 0);
+
+  // Inspect exactly what the final command receives, without consulting a
+  // keychain, calling Apple, or invoking the package script.
+  const packageStart = signing.indexOf("/usr/bin/env -i");
+  const packageEnd = signing.indexOf("./scripts/package-desktop-macos sign", packageStart);
+  assert.ok(packageStart > 0 && packageEnd > packageStart);
+  const command = signing.slice(packageStart, packageEnd) + "/usr/bin/env";
+  const allowed = spawnSync("bash", ["-euc", command], {
+    cwd: repository, encoding: "utf8",
+    env: {
+      ...env,
+      node_path: "/node/bin/node", python_path: "/python/bin/python3",
+      HOME: "/home/runner", private: "/private/sign", keychain: "/private/sign/desktop.keychain-db",
+      COLOSSUS_DESKTOP_TARGET: "aarch64-apple-darwin", identity: "fingerprint",
+      TAURI_SIGNING_PRIVATE_KEY: "fixture", GITHUB_TOKEN: "fixture",
+    },
+  });
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.deepEqual(allowed.stdout.trim().split("\n").sort(), [
+    "PATH=/node/bin:/python/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    "HOME=/home/runner", "TMPDIR=/private/sign/",
+    "COLOSSUS_DESKTOP_TARGET=aarch64-apple-darwin",
+    "COLOSSUS_DESKTOP_RELEASE_CHANNEL=stable",
+    "COLOSSUS_DESKTOP_TEAM_ID=A123456789",
+    "COLOSSUS_DESKTOP_BROWSER_FUNCTIONAL_PREVIEW=1",
+    "COLOSSUS_DESKTOP_SIGNING_IDENTITY=fingerprint",
+    "COLOSSUS_DESKTOP_NOTARY_PROFILE=colossus-release",
+    "COLOSSUS_DESKTOP_NOTARY_KEYCHAIN=/private/sign/desktop.keychain-db",
+  ].sort());
+});
+
+test("stable drafts reject substitutions for the Mac ZIP or checksum at the same asset count", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const draft = read(".github/workflows/release.yml").split("  draft-release:\n")[1];
+  const checks = draft.split("Verify complete release asset set")[1]
+    .split("            stable)\n")[1].split("              sdk_dir=")[0];
+  assert.match(draft, /MACOS_SHA256: \$\{\{ needs\.gate\.outputs\.macos_sha256 \}\}/u);
+  const digestCheck = draft.split("\n").find((line) => line.includes('cmp - "dist/$desktop.sha256"'));
+  assert.ok(digestCheck);
+  assert.match(draft, /sha256sum --check --strict/u);
+  const root = mkdtempSync(join(tmpdir(), "macos-release-assets-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dist = join(root, "dist");
+  mkdirSync(dist);
+  const tag = "v1.2.3";
+  const mac = `Colossus-Desktop-STABLE-${tag}-aarch64-apple-darwin.zip`;
+  const windows = `Colossus-Desktop-STABLE-${tag}-x86_64-pc-windows-msvc-setup.exe`;
+  for (const name of [
+    windows, windows + ".sha256", mac, mac + ".sha256",
+    `Colossus-Desktop-${tag}-windows-bundle-manifest.json`,
+    `Colossus-Desktop-${tag}-windows-provenance.json`,
+    ...Array.from({ length: 41 }, (_, i) => `other-${i}`),
+  ]) {
+    writeFileSync(join(dist, name), "fixture");
+  }
+  const digest = createHash("sha256").update("fixture").digest("hex");
+  const checksum = join(dist, mac + ".sha256");
+  writeFileSync(checksum, `${digest}  ${mac}\n`);
+  const check = () => spawnSync("bash", ["-euc", checks + "\n" + digestCheck], {
+    cwd: root,
+    env: { PATH: process.env.PATH, RELEASE_TAG: tag, MACOS_SHA256: digest },
+    encoding: "utf8",
+  });
+  assert.equal(check().status, 0);
+  writeFileSync(checksum, `${"a".repeat(64)}  ${mac}\n`);
+  assert.notEqual(check().status, 0, "replacement checksum");
+  writeFileSync(checksum, `${digest}  ${mac}\n`);
+  const preview = join(dist, mac.replace("STABLE", "DEVELOPER-PREVIEW"));
+  writeFileSync(preview, "fixture");
+  assert.notEqual(check().status, 0, "unexpected extra asset");
+  for (const name of [mac, mac + ".sha256"]) {
+    rmSync(join(dist, name));
+    assert.notEqual(check().status, 0, name);
+    writeFileSync(join(dist, name), "fixture");
+  }
 });
 
 test("standalone Desktop release builds stay bounded before sealed packaging", () => {
@@ -1722,7 +2038,7 @@ test("standalone Desktop release builds stay bounded before sealed packaging", (
   assert.match(patcher, /MAX_EXECUTABLE_BYTES = 1024 \* 1024 \* 1024/u);
 });
 
-test("Windows signed releases use manual updates until a separate updater key is configured", () => {
+test("macOS and Windows releases use manual updates until a separate updater key is configured", () => {
   const manifest = read("apps/desktop/src-tauri/Cargo.toml");
   const build = read("apps/desktop/src-tauri/build.rs");
   const updater = read("apps/desktop/src-tauri/src/updates.rs");
@@ -1735,7 +2051,10 @@ test("Windows signed releases use manual updates until a separate updater key is
   assert.match(build, /COLOSSUS_DESKTOP_UPDATE_ENDPOINT/u);
   assert.match(build, /COLOSSUS_DESKTOP_UPDATE_PUBLIC_KEY/u);
   assert.match(build, /let updates_enabled = release_channel == "stable"/u);
-  assert.match(build, /target_os == "windows" && update_endpoint\.is_empty\(\) && update_public_key\.is_empty\(\)/u);
+  assert.match(
+    build,
+    /!\(matches!\(target_os\.as_str\(\), "windows" \| "macos"\)\s*&& update_endpoint\.is_empty\(\)\s*&& update_public_key\.is_empty\(\)\)/u,
+  );
   assert.match(
     build,
     /Desktop builds without a configured update channel must not advertise/u,
@@ -1747,7 +2066,8 @@ test("Windows signed releases use manual updates until a separate updater key is
   assert.match(updater, /schemaVersion/u);
   assert.match(updater, /attempt\.url\(\)\.scheme\(\) == "https"/u);
   assert.match(macos, /Colossus Desktop\.app\.tar\.gz/u);
-  assert.match(macos, /if \[ "\$release_channel" = stable \]; then/u);
+  assert.match(macos, /if \[ "\$release_channel" = stable \] && \[ -n "\$\{TAURI_SIGNING_PRIVATE_KEY:-\}" \]; then/u);
+  assert.doesNotMatch(macos, /packaging requires TAURI_SIGNING_PRIVATE_KEY/u);
   assert.match(macos, /signer sign "\$updater_archive"/u);
   assert.match(windows, /createUpdaterArtifacts = \$false/u);
   assert.match(

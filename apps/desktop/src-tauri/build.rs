@@ -310,10 +310,12 @@ fn export_release_trust_configuration() {
     };
     let update_endpoint = env::var(UPDATE_ENDPOINT_VARIABLE).unwrap_or_default();
     let update_public_key = env::var(UPDATE_PUBLIC_KEY_VARIABLE).unwrap_or_default();
-    // A first signed Windows release can use manual GitHub Release updates until
+    // Signed desktop releases can use manual GitHub Release updates until
     // a separate Tauri updater key and endpoint are configured.
     let updates_enabled = release_channel == "stable"
-        && !(target_os == "windows" && update_endpoint.is_empty() && update_public_key.is_empty());
+        && !(matches!(target_os.as_str(), "windows" | "macos")
+            && update_endpoint.is_empty()
+            && update_public_key.is_empty());
     if updates_enabled {
         assert!(
             valid_update_endpoint(&update_endpoint),

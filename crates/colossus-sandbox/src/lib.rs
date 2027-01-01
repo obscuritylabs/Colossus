@@ -123,6 +123,8 @@ pub use browser_profiles::{
 };
 #[cfg(target_os = "macos")]
 mod browser_macos;
+#[cfg(all(target_os = "macos", feature = "macos-browser-functional-preview"))]
+pub use browser_macos::MacosFunctionalBrowser;
 #[cfg(windows)]
 mod browser_windows;
 pub use browser_egress::{

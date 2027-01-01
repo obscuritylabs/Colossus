@@ -93,11 +93,11 @@ impl Host {
             return Err(BrowserDriverError::LimitExceeded);
         }
         let bytes = if annotated {
-            #[cfg(windows)]
+            #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
             {
                 Zeroizing::new(self.annotated_png(native, &bytes, max_bytes)?)
             }
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, feature = "macos-browser-functional-preview")))]
             return Err(BrowserDriverError::Unsupported);
         } else {
             bytes

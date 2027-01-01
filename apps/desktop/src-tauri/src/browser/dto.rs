@@ -54,12 +54,16 @@ impl BrowserEngineDto {
         #[cfg(any(
             feature = "macos-contained-browser-diagnostic",
             feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
             feature = "windows-browser-functional-preview"
         ))]
         {
             let ready = colossus_native_browser::contained::native_presentation_available();
             Self {
-                kind: if cfg!(feature = "windows-browser-functional-preview") {
+                kind: if cfg!(any(
+                    feature = "macos-browser-functional-preview",
+                    feature = "windows-browser-functional-preview"
+                )) {
                     "owned_chromium_functional_preview"
                 } else if cfg!(feature = "windows-browser-development") {
                     "owned_chromium"
@@ -68,17 +72,22 @@ impl BrowserEngineDto {
                 },
                 preview: !cfg!(feature = "windows-browser-development"),
                 ready,
-                message: (!ready).then(|| "The native pixel adapter is unavailable.".into()),
+                message: (!ready).then(|| {
+                    if cfg!(feature = "macos-browser-functional-preview") {
+                        "The built-in browser requires Apple silicon and macOS 14 or later.".into()
+                    } else {
+                        "The native pixel adapter is unavailable.".into()
+                    }
+                }),
                 agent_control_available: false,
             }
         }
         #[cfg(not(any(
             feature = "embedded-chromium-preview",
-            any(
-                feature = "macos-contained-browser-diagnostic",
-                feature = "windows-browser-development",
-                feature = "windows-browser-functional-preview"
-            )
+            feature = "macos-contained-browser-diagnostic",
+            feature = "windows-browser-development",
+            feature = "macos-browser-functional-preview",
+            feature = "windows-browser-functional-preview"
         )))]
         Self {
             kind: if cfg!(windows) {
@@ -171,7 +180,13 @@ pub(crate) struct BrowserViewportRequest {
     pub(crate) rect: Option<BrowserRect>,
 }
 
-#[cfg(all(test, feature = "windows-browser-functional-preview"))]
+#[cfg(all(
+    test,
+    any(
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
+    )
+))]
 mod functional_preview_tests {
     use super::BrowserEngineDto;
 
@@ -180,6 +195,14 @@ mod functional_preview_tests {
         let engine = BrowserEngineDto::current();
         assert_eq!(engine.kind, "owned_chromium_functional_preview");
         assert!(engine.preview);
+        let available = colossus_native_browser::contained::native_presentation_available();
+        assert_eq!(engine.ready, available);
+        assert_eq!(engine.message.is_none(), available);
+        #[cfg(feature = "windows-browser-functional-preview")]
+        assert!(available);
+        if !available && cfg!(feature = "macos-browser-functional-preview") {
+            assert!(engine.message.as_deref().unwrap().contains("macOS 14"));
+        }
         assert!(!engine.agent_control_available);
     }
 }

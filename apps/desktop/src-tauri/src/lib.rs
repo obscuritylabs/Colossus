@@ -3,10 +3,18 @@
     any(not(windows), not(target_arch = "x86_64"))
 ))]
 compile_error!("Windows browser functional preview supports Windows x64 only");
+#[cfg(all(
+    feature = "macos-browser-functional-preview",
+    any(not(target_os = "macos"), not(target_arch = "aarch64"))
+))]
+compile_error!("Mac browser functional preview supports Apple Silicon only");
 #[cfg(all(feature = "client-identity-test-bridge", not(debug_assertions)))]
 compile_error!("synthetic client identity review acceptance is Debug-only");
 #[cfg(all(
-    feature = "windows-browser-functional-preview",
+    any(
+        feature = "macos-browser-functional-preview",
+        feature = "windows-browser-functional-preview"
+    ),
     any(
         feature = "embedded-chromium-preview",
         feature = "macos-contained-browser-diagnostic",
@@ -294,6 +302,7 @@ pub fn run() {
             #[cfg(any(
                 feature = "embedded-chromium-preview",
                 feature = "macos-contained-browser-diagnostic",
+                feature = "macos-browser-functional-preview",
                 feature = "windows-browser-development",
                 feature = "windows-browser-functional-preview"
             ))]

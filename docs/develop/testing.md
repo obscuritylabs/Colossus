@@ -307,6 +307,37 @@ Combine with `--dev-credentials` for an activated private development home. Dire
 Tauri launches accept `--features browser-preview`; normal builds keep it off pending
 native release acceptance.
 
+### Installed macOS browser
+
+On Apple silicon with an unlocked graphical session, use the signed ZIP produced
+by [Desktop packaging](releasing.md#macos-signing-and-browser-verification). In
+a clean verification job with the matching team, target and channel, run
+`bash scripts/ci/verify-macos-desktop.sh "$archive"`. It extracts the archive
+into a private directory under `$HOME` to exercise the browser sandbox at a
+per-user installation path. It verifies nested signatures, the browser inventory and
+the worker binding, and checks the stable ticket and Gatekeeper decision. For
+runnable channels it starts the actual app with an isolated home and observes
+its window. Validation-only packages deny Managed Local startup.
+
+The ignored `installed_mac_browser` test then exercises the packaged host on a
+loopback page. It checks form input, a click, authenticated Retina frames,
+a PNG and its annotation, suspension, resumption, clean exit and profile
+removal. The separate `packaged_mac_sidecar_opens_browser` test starts the
+verified worker through the SDK, checks browser admission, opens a loopback page
+through Core and closes its native session. It needs the platform credential
+store and removes its own UUID-scoped fixture entries on exit.
+To exercise only the browser on a previously verified extraction, run
+
+```bash
+COLOSSUS_MAC_BROWSER_TEST_APP="/path/to/Colossus Desktop.app" \
+  cargo test --locked -p colossus-sandbox --features macos-browser-functional-preview \
+  --lib installed_mac_browser -- --ignored --nocapture
+```
+
+The separate ignored `mac_browser_public_https` test uses the same setup and
+accesses `https://example.com/` with normal certificate validation. Run it only
+when external access is available. Hosted acceptance uses the local page.
+
 ### Desktop Chromium development acceptance on macOS
 
 Prepare the pinned native component with the

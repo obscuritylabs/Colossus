@@ -18,7 +18,7 @@ On macOS 13 or later with Apple silicon, download the Desktop archive and its ad
 shasum -a 256 -c Colossus-Desktop-*.zip.sha256
 ```
 
-Expand the ZIP and move **Colossus Desktop** to Applications. Check the release notes for its signing and notarization status. A Developer Preview may need a first-launch **Control-click → Open** approval in macOS; it is a preview build, not a stable production release. A checksum detects changes relative to the published checksum, but does not authenticate the publisher by itself.
+For the signed and notarized build, choose `Colossus-Desktop-STABLE-vX.Y.Z-aarch64-apple-darwin.zip`. Expand the ZIP and move **Colossus Desktop** to Applications. The integrated browser requires macOS 14 or later. Keep the app bundle intact so the worker can verify its built-in Chromium host. Developer Previews are ad-hoc signed and unnotarized. A checksum verifies the download against the published value. Check the release notes for the signing status of older versions.
 
 ## Choose a workspace
 

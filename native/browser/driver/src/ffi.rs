@@ -191,7 +191,7 @@ pub struct PresentationInput {
     pub text_units: usize,
 }
 unsafe extern "C" {
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub fn colossus_cef_automation_pointer_reset(
         tab: u64,
         generation: u64,
@@ -200,16 +200,16 @@ unsafe extern "C" {
         y: f64,
         button: u32,
     ) -> i32;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub fn colossus_cef_automation_activate(tab: u64, generation: u64, document: u64) -> i32;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub fn colossus_cef_presentation_agent_indicator(
         tab: u64,
         generation: u64,
         document: u64,
         indicator: *const AgentIndicator,
     ) -> i32;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub fn colossus_cef_presentation_annotations(
         tab: u64,
         generation: u64,
@@ -218,7 +218,7 @@ unsafe extern "C" {
         count: usize,
         ttl_ms: u32,
     ) -> i32;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     pub fn colossus_cef_annotation_png(
         png: *const u8,
         bytes: usize,
@@ -273,7 +273,7 @@ unsafe extern "C" {
         input: *const PresentationInput,
     ) -> i32;
 }
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct AgentIndicator {
@@ -286,7 +286,7 @@ pub struct AgentIndicator {
     pub width: f64,
     pub height: f64,
 }
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 #[repr(C)]
 #[derive(Clone)]
 pub struct Annotation {

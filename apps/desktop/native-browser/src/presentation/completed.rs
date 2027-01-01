@@ -35,7 +35,7 @@ impl Drop for PendingHandle {
 
 struct Pixels {
     frame: Arc<RetainedFrame>,
-    // The Windows child copies these bytes. Keep that allocation in the same
+    // The native child copies these bytes. Keep that allocation in the same
     // process-wide budget until native destruction has been acknowledged.
     _native_copy: Reservation,
 }
@@ -127,22 +127,7 @@ impl CompletedSurface {
             .window
             .scale_factor()
             .map_err(|_| BrowserError::Closed)?;
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(BrowserError::Unavailable);
-        }
-        let position = bounds.position.to_physical::<f64>(scale);
-        let size = bounds.size.to_physical::<f64>(scale);
-        let values = [position.x, position.y, size.width, size.height];
-        if values
-            .iter()
-            .any(|value| !value.is_finite() || !(0.0..=16384.0).contains(value))
-            || size.width < 1.0
-            || size.height < 1.0
-        {
-            return Err(BrowserError::Unavailable);
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let bounds = values.map(|value| value.round() as i32);
+        let bounds = native_bounds(bounds, scale)?;
         let mut state = self.0.state.lock().map_err(|_| BrowserError::Closed)?;
         if state.closed {
             return Err(BrowserError::Closed);
@@ -234,5 +219,70 @@ impl CompletedSurface {
                 let _ = unsafe { ffi::colossus_presenter_visible(handle, 0) };
             })
             .map_err(|_| BrowserError::Closed)
+    }
+}
+
+fn native_bounds(bounds: Rect, scale: f64) -> Result<[i32; 4], BrowserError> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(BrowserError::Unavailable);
+    }
+    // The Win32 child uses physical pixels, AppKit positions an NSView in points.
+    #[cfg(windows)]
+    let (position, size) = (
+        bounds.position.to_physical::<f64>(scale),
+        bounds.size.to_physical::<f64>(scale),
+    );
+    #[cfg(target_os = "macos")]
+    let (position, size) = (
+        bounds.position.to_logical::<f64>(scale),
+        bounds.size.to_logical::<f64>(scale),
+    );
+    let values = [position.x, position.y, size.width, size.height];
+    if values
+        .iter()
+        .any(|value| !value.is_finite() || !(0.0..=16384.0).contains(value))
+        || size.width < 1.0
+        || size.height < 1.0
+    {
+        return Err(BrowserError::Unavailable);
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    Ok(values.map(|value| value.round() as i32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+
+    #[test]
+    fn completed_image_uses_the_live_presenter_coordinate_system() {
+        let logical = Rect {
+            position: LogicalPosition::new(12.0, 72.0).into(),
+            size: LogicalSize::new(640.0, 480.0).into(),
+        };
+        let physical = Rect {
+            position: PhysicalPosition::new(24, 144).into(),
+            size: PhysicalSize::new(1280, 960).into(),
+        };
+        let expected = if cfg!(windows) {
+            [24, 144, 1280, 960]
+        } else {
+            [12, 72, 640, 480]
+        };
+        assert_eq!(native_bounds(logical, 2.0).unwrap(), expected);
+        assert_eq!(native_bounds(physical, 2.0).unwrap(), expected);
+        assert!(native_bounds(logical, f64::NAN).is_err());
+        assert!(native_bounds(physical, 0.0).is_err());
+        assert!(
+            native_bounds(
+                Rect {
+                    size: LogicalSize::new(0.0, 480.0).into(),
+                    ..logical
+                },
+                2.0
+            )
+            .is_err()
+        );
     }
 }

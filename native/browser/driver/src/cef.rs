@@ -21,17 +21,17 @@ use serde_json::{Value, json};
 
 use crate::{ffi, identity, semantic};
 
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 mod agent_indicator_windows;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 mod annotation_windows;
 mod capture;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 mod developer_windows;
 mod devtools;
 #[cfg(windows)]
 mod identity_windows;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 mod interaction_windows;
 #[cfg(test)]
 mod navigation_tests;
@@ -51,9 +51,9 @@ struct State {
     addresses: HashMap<u64, String>,
     history: HashMap<u64, (bool, bool)>,
     pending: Vec<devtools::Pending>,
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     drag_data: HashMap<u64, Value>,
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     inspection_paused: HashSet<u64>,
 }
 impl State {
@@ -218,7 +218,7 @@ unsafe extern "C" fn event(
             state.created.remove(&tab);
             state.generations.remove(&tab);
             state.loading.remove(&tab);
-            #[cfg(windows)]
+            #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
             {
                 state.drag_data.remove(&tab);
                 state.inspection_paused.remove(&tab);
@@ -238,7 +238,7 @@ unsafe extern "C" fn event(
                 });
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         12 if payload.len() <= 64 * 1024 && state.generations.get(&tab) == Some(&generation) => {
             if let Ok(value) = serde_json::from_slice::<Value>(payload) {
                 match value["method"].as_str() {
@@ -818,7 +818,13 @@ impl Host {
             tab,
             "Input.dispatchKeyEvent",
             [
-                json!({"type":"keyDown","key":key,"code":code,"modifiers":modifiers,"windowsVirtualKeyCode":virtual_key,"text":text,"unmodifiedText":text}),
+                {
+                    let mut down = json!({"type":"keyDown","key":key,"code":code,"modifiers":modifiers,"windowsVirtualKeyCode":virtual_key,"text":text,"unmodifiedText":text});
+                    if cfg!(target_os = "macos") && key == "a" && modifiers == 4 {
+                        down["commands"] = json!(["selectAll"]);
+                    }
+                    down
+                },
                 json!({"type":"keyUp","key":key,"code":code,"modifiers":modifiers,"windowsVirtualKeyCode":virtual_key}),
             ],
             control,
@@ -1053,7 +1059,7 @@ impl Host {
             return Err(BrowserDriverError::Stale);
         }
         self.expected_revision = Some((native, actual_revision, actual_native_document));
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         if !matches!(
             command.action,
             BrowserAction::Annotate { .. }
@@ -1064,14 +1070,14 @@ impl Host {
             self.clear_annotations(native);
         }
         let mut snapshot = None;
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         let mut inspection = None;
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, feature = "macos-browser-functional-preview")))]
         let inspection = None;
         let mut selected = identity.clone();
         match &command.action {
             BrowserAction::Evaluate { .. } | BrowserAction::Cdp { .. } => {
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 {
                     inspection = Some(self.developer_inspection(
                         native,
@@ -1080,7 +1086,7 @@ impl Host {
                         control,
                     )?);
                 }
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, feature = "macos-browser-functional-preview")))]
                 return Err(BrowserDriverError::Unsupported);
             }
             BrowserAction::Screenshot { .. }
@@ -1095,9 +1101,9 @@ impl Host {
             | BrowserAction::DragAt { .. }
             | BrowserAction::Annotate { .. }
             | BrowserAction::AnnotationClear {} => {
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 self.rich_interaction(native, &identity, &command.action, control)?;
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, feature = "macos-browser-functional-preview")))]
                 return Err(BrowserDriverError::Unsupported);
             }
             BrowserAction::Navigate { url } => {
@@ -1187,7 +1193,7 @@ impl Host {
                     ],
                     control,
                 )?;
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 self.indicate_agent_target(native, &model, 1);
             }
             BrowserAction::Fill { element, text } => {
@@ -1206,19 +1212,20 @@ impl Host {
                 if self.focused_backend(native, control)? != Some(backend) {
                     return Err(BrowserDriverError::Denied);
                 }
-                self.key(native, "a", "KeyA", 2, control)?;
+                let select_all = if cfg!(target_os = "macos") { 4 } else { 2 };
+                self.key(native, "a", "KeyA", select_all, control)?;
                 self.editable(native, backend, control)?;
                 if self.focused_backend(native, control)? != Some(backend) {
                     return Err(BrowserDriverError::Denied);
                 }
                 self.method(native, "Input.insertText", json!({"text":text}), control)?;
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 self.indicate_agent_focus(native, backend, control);
             }
             BrowserAction::Select { element, values } => {
                 let backend = self.backend(&identity, element)?;
                 self.select(native, backend, values, control)?;
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 self.indicate_agent_focus(native, backend, control);
             }
             BrowserAction::Press { key } => {
@@ -1230,7 +1237,7 @@ impl Host {
                 }
                 let (key, code) = safe_key(*key);
                 self.key(native, key, code, 0, control)?;
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 if let Ok(Some(backend)) = self.focused_backend(native, control) {
                     self.indicate_agent_focus(native, backend, control);
                 } else {
@@ -1238,7 +1245,7 @@ impl Host {
                 }
             }
             BrowserAction::Scroll { x, y } => {
-                #[cfg(windows)]
+                #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
                 self.clear_agent_indicator(native);
                 if x.unsigned_abs() > 10_000 || y.unsigned_abs() > 10_000 {
                     return Err(BrowserDriverError::LimitExceeded);
@@ -1417,7 +1424,7 @@ impl Host {
             .lock()
             .map_err(|_| BrowserDriverError::OutcomeUnknown)?
             .finish();
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         {
             self.presentation.annotations = None;
             self.presentation.agent_indicator = None;

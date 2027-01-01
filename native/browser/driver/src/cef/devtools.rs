@@ -36,7 +36,7 @@ impl Host {
             return Err(BrowserDriverError::Cancelled);
         }
         self.check_document_fence()?;
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         if method.starts_with("Input.") || method == "DOM.focus" {
             let document = self.native_document(tab)?;
             // SAFETY: fixed agent operation admitted on the owning thread for

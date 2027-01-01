@@ -8,6 +8,10 @@ fn main() {
     }
     let Some(build) = env::var_os("COLOSSUS_CEF_NATIVE_LIB_DIR") else {
         assert!(
+            env::var_os("CARGO_FEATURE_MACOS_BROWSER_FUNCTIONAL_PREVIEW").is_none(),
+            "Mac Desktop browser requires the linked release build"
+        );
+        assert!(
             env::var_os("CARGO_FEATURE_MACOS_OWNED_PROCESS_DEVELOPMENT").is_none(),
             "owned Main body requires explicit linked native archives and patched CEF"
         );
@@ -21,6 +25,15 @@ fn main() {
     let build = PathBuf::from(build)
         .canonicalize()
         .expect("native build must exist");
+    if env::var_os("CARGO_FEATURE_MACOS_BROWSER_FUNCTIONAL_PREVIEW").is_some() {
+        assert_eq!(target, "macos");
+        let marker = build.join("macos-functional-preview");
+        println!("cargo:rerun-if-changed={}", marker.display());
+        assert_eq!(
+            std::fs::read(marker).expect("Mac Desktop browser build"),
+            b"temporary-v1\n"
+        );
+    }
     if env::var_os("CARGO_FEATURE_MACOS_OWNED_PROCESS_DEVELOPMENT").is_some() {
         assert_eq!(target, "macos", "owned Main body requires macOS");
         assert_eq!(

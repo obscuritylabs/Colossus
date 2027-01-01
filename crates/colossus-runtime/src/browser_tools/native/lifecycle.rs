@@ -236,7 +236,10 @@ pub(in crate::browser_tools) fn suspend_run(
         }
         if let Ok(mut view) = entry.view.lock() {
             view.fenced = true;
-            #[cfg(windows)]
+            #[cfg(any(
+                windows,
+                all(target_os = "macos", feature = "macos-browser-functional-preview")
+            ))]
             {
                 view.viewer_detached = true;
             }
@@ -316,7 +319,10 @@ impl Runtime {
                                 .await
                                 .map_err(RuntimeNativeBrowserError::from)
                         };
-                        #[cfg(windows)]
+                        #[cfg(any(
+                            windows,
+                            all(target_os = "macos", feature = "macos-browser-functional-preview")
+                        ))]
                         let result = result.and_then(|()| {
                             owned
                                 .view

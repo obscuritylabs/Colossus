@@ -115,7 +115,7 @@ async fn apply(owner: &Arc<Owner>, revision: u64) -> Result<(), BrowserError> {
         super::trace_frame_channel_failure("viewport_observe", error, observed_at.elapsed());
         presentation_error(error)
     })?;
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
     let page = observed_page(owner, lease, &configure, &state);
     let ttl = remaining(owner, revision).inspect_err(|error| {
         trace_remaining(owner, lease, revision, "viewport_ttl_after_observe", *error);
@@ -167,7 +167,7 @@ async fn apply(owner: &Arc<Owner>, revision: u64) -> Result<(), BrowserError> {
         .map_err(presentation_error)
         .inspect_err(|error| trace_apply("viewport_configure", *error))?;
     let next = initialize_configured(&owner.state, configure, lease, async {
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         if owner.read_only.load(Ordering::Acquire) {
             owner.completed.observed(lease, page);
         }
@@ -180,7 +180,7 @@ async fn apply(owner: &Arc<Owner>, revision: u64) -> Result<(), BrowserError> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, feature = "macos-browser-functional-preview"))]
 fn observed_page(
     owner: &Owner,
     lease: colossus_browser_presentation::Lease,
@@ -252,7 +252,7 @@ async fn create_replacement(
         lease,
         owner.digest,
         !owner.read_only.load(Ordering::Acquire),
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "macos-browser-functional-preview"))]
         &owner.completed,
     )
     .await
